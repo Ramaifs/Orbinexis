@@ -1,0 +1,18 @@
+{
+  "manifest_version": 3,
+  "name": "Orbinexis · Переводчик",
+  "description": "Возвращает перевод из Google Translate в окно Orbinexis Runtime.",
+  "version": "0.1.3",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAl7lBYeQLmrxft6e9Hm3jw7n8UXfsCNpw3TIZ8YoDVME7dJuZ/WIpC7HXrz5Ji8Oz/GrfmJHsu0kHQ5PfAcZQZUfh5dpR5MRy+NYDGCD2E1IzuVLlPOUY0VZw2uv1TEZpmFcAh6zzFNA+4qVUpmyA+AhM3RFRP2j9yh2MEt7DPV0red2E+qfX9qwgOjHr7Hot6yikcD6zJ0+WBrj+La3ynaI7L1898pn0Q6aytVnCGljh3hXc4IdvfEHb/gAaspy3PbEJD20mxL5oQPIuWmPfCzGwsuG15AvfyPoB5imL/w6aOb9AA50BFGTMhh/Md++gNTrV78CVVkqZbMXJxRIX3QIDAQAB",
+  "permissions": ["nativeMessaging", "scripting", "storage"],
+  "host_permissions": ["https://translate.google.com/*"],
+  "background": { "scripts": ["google-page.js", "worker.js"], "service_worker": "worker.js" },
+  "browser_specific_settings": {
+    "gecko": {
+      "id": "translator@orbinexis.local",
+      "strict_min_version": "140.0",
+      "data_collection_permissions": { "required": ["websiteContent"] }
+    }
+  },
+  "action": { "default_popup": "popup.html" }
+}

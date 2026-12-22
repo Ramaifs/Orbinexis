@@ -1,0 +1,106 @@
+{
+  "ru": [
+    "Русский",
+    "Русский",
+    "Давай встретимся завтра после работы.",
+    "Давай увидимся завтра после работы!",
+    "Предлагаю встретиться завтра после работы.",
+    "Я пришлю адрес утром. Если планы изменятся, напиши мне, пожалуйста."
+  ],
+  "en": [
+    "Английский",
+    "English",
+    "Let's meet tomorrow after work.",
+    "Let's catch up after work tomorrow!",
+    "I suggest we meet tomorrow after work.",
+    "I'll send the address in the morning. Please let me know if your plans change."
+  ],
+  "de": [
+    "Немецкий",
+    "Deutsch",
+    "Treffen wir uns morgen nach der Arbeit.",
+    "Sehen wir uns morgen nach der Arbeit?",
+    "Ich schlage vor, dass wir uns morgen nach der Arbeit treffen.",
+    "Ich schicke dir morgen früh die Adresse. Sag mir bitte Bescheid, falls sich etwas ändert."
+  ],
+  "es": [
+    "Испанский",
+    "Español",
+    "Quedemos mañana después del trabajo.",
+    "¿Nos vemos mañana después del trabajo?",
+    "Propongo que nos reunamos mañana después del trabajo.",
+    "Te enviaré la dirección por la mañana. Avísame si cambian tus planes."
+  ],
+  "fr": [
+    "Французский",
+    "Français",
+    "Retrouvons-nous demain après le travail.",
+    "On se voit demain après le boulot ?",
+    "Je propose que nous nous rencontrions demain après le travail.",
+    "Je t’enverrai l’adresse demain matin. Préviens-moi si tes projets changent."
+  ],
+  "it": [
+    "Итальянский",
+    "Italiano",
+    "Vediamoci domani dopo il lavoro.",
+    "Ci vediamo domani dopo il lavoro?",
+    "Propongo di incontrarci domani dopo il lavoro.",
+    "Ti manderò l’indirizzo domattina. Avvisami se cambiano i tuoi programmi."
+  ],
+  "pt": [
+    "Португальский",
+    "Português",
+    "Vamos nos encontrar amanhã depois do trabalho.",
+    "A gente se vê amanhã depois do trabalho?",
+    "Sugiro que nos encontremos amanhã depois do trabalho.",
+    "Vou enviar o endereço de manhã. Avise se os planos mudarem."
+  ],
+  "uk": [
+    "Украинский",
+    "Українська",
+    "Давай зустрінемося завтра після роботи.",
+    "Побачимося завтра після роботи?",
+    "Пропоную зустрітися завтра після роботи.",
+    "Я надішлю адресу вранці. Напиши мені, будь ласка, якщо плани зміняться."
+  ],
+  "pl": [
+    "Польский",
+    "Polski",
+    "Spotkajmy się jutro po pracy.",
+    "Widzimy się jutro po pracy?",
+    "Proponuję spotkanie jutro po pracy.",
+    "Rano wyślę ci adres. Daj mi znać, jeśli plany się zmienią."
+  ],
+  "tr": [
+    "Турецкий",
+    "Türkçe",
+    "Yarın işten sonra buluşalım.",
+    "Yarın iş çıkışı görüşelim mi?",
+    "Yarın işten sonra buluşmayı öneriyorum.",
+    "Adresi sabah göndereceğim. Planların değişirse lütfen bana haber ver."
+  ],
+  "ja": [
+    "Японский",
+    "日本語",
+    "明日の仕事の後に会いましょう。",
+    "明日、仕事の後で会おうよ！",
+    "明日の仕事の後にお会いしませんか。",
+    "朝に住所を送ります。予定が変わったら教えてください。"
+  ],
+  "ko": [
+    "Корейский",
+    "한국어",
+    "내일 퇴근 후에 만나요.",
+    "내일 퇴근하고 만나자!",
+    "내일 퇴근 후에 만나는 것을 제안합니다.",
+    "아침에 주소를 보낼게요. 계획이 바뀌면 알려 주세요."
+  ],
+  "zh": [
+    "Китайский",
+    "中文",
+    "我们明天下班后见吧。",
+    "明天下班后碰个面吧！",
+    "我建议我们明天下班后见面。",
+    "我早上把地址发给你。如果计划有变，请告诉我。"
+  ]
+}

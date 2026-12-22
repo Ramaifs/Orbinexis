@@ -1,0 +1,127 @@
+import sys,json,sqlite3,re,zipfile,struct,gzip,html,os
+from pathlib import Path
+action=sys.argv[1]
+arg=json.load(sys.stdin)
+def clean(text):
+    return html.unescape(re.sub("<[^>]+>"," ",text)).strip()
+def entries(path):
+    ext=path.suffix.lower()
+    if ext==".dsl":
+        raw=path.read_bytes()
+        data=raw.decode("utf-16" if raw.startswith((b"\xff\xfe",b"\xfe\xff")) else "utf-8-sig")
+        keys=[];lines=[]
+        for line in data.splitlines()+["END"]:
+            if not line or line.startswith("#"):continue
+            if line[0].isspace():lines.append(re.sub(r"\[/?[^\]]+\]","",line.strip()))
+            else:
+                if lines:
+                    for key in keys:yield key,"\n".join(lines)
+                    keys=[];lines=[]
+                keys.append(line.strip())
+    elif ext==".zip":
+        def flatten(v):
+            if isinstance(v,list):return " ".join(map(flatten,v))
+            if isinstance(v,dict):return flatten(v.get("content",v.get("text","")))
+            return str(v)
+        with zipfile.ZipFile(path) as z:
+            if sum(f.file_size for f in z.infolist())>512*1024**2:raise ValueError("ZIP > 512 MB")
+            index=json.loads(z.read("index.json"))
+            if index.get("format",index.get("version")) not in (1,2,3):raise ValueError("Версия Yomitan не поддерживается")
+            for name in z.namelist():
+                if re.fullmatch(r"term_bank_\d+\.json",name):
+                    for row in json.loads(z.read(name)):
+                        yield row[0],(row[1]+" "+flatten(row[5])).strip()
+    elif ext==".ifo":
+        meta=path.read_text(encoding="utf-8")
+        idx=path.with_suffix(".idx").read_bytes()
+        base=path.with_suffix(".dict")
+        fmt=">QI" if "idxoffsetbits=64" in meta else ">II"
+        with (base.open("rb") if base.exists() else gzip.open(str(base)+".dz")) as f:
+            pos=0
+            while pos<len(idx):
+                end=idx.index(0,pos)
+                key=idx[pos:end].decode()
+                offset,length=struct.unpack_from(fmt,idx,end+1)
+                pos=end+1+struct.calcsize(fmt)
+                if length>4194304:continue
+                f.seek(offset)
+                raw=f.read(length)
+                if "sametypesequence=" not in meta:raw=raw[1:]
+                yield key,clean(raw.decode(errors="replace").replace("\0"," "))
+    elif ext==".mdx":
+        with path.open("rb") as f:
+            length=int.from_bytes(f.read(4),"big")
+            if length>1048576:raise ValueError("Неверный заголовок MDX")
+            header=f.read(length).decode("utf-16-le",errors="replace")
+            protected=re.search(r'Encrypted="([^"]+)"',header,re.I)
+            if protected and protected.group(1).lower() not in ("no","0"):
+                raise ValueError("Поддерживаются только открытые словари MDX")
+        from mdict_utils.base.readmdict import MDX
+        for key,value in MDX(str(path)).items():
+            yield key.decode(),clean(value.decode(errors="replace"))
+    else: raise ValueError("Неизвестный формат")
+def dictionary():
+    db=sqlite3.connect("articles.db")
+    db.execute("create table if not exists articles(word text,body text,source text)")
+    db.execute("create index if not exists byword on articles(word)")
+    if action=="import":
+        path=Path(arg)
+        with db:
+            db.execute("delete from articles where source=?",(path.name,))
+            rows=((k.casefold(),v[:16000],path.name) for k,v in entries(path) if k and v)
+            n=db.executemany("insert into articles values(?,?,?)",rows).rowcount
+            if not n:raise ValueError("Нет статей")
+        return f"{path.name} · {n} статей"
+    key=arg.casefold()
+    forms=[key]
+    if re.search("[а-яё]",key):
+        try:
+            import pymorphy3
+            forms.extend(r.normal_form for r in pymorphy3.MorphAnalyzer().parse(key))
+        except ImportError:pass
+    else:
+        forms.append({"went":"go","gone":"go","was":"be","were":"be","had":"have","did":"do","made":"make","took":"take","saw":"see"}.get(key,key))
+        for ending in ("s","es","ed","ing","ies"):
+            if key.endswith(ending):
+                stem=key[:-len(ending)]
+                forms.extend([stem,stem+"e",stem+"y" if ending=="ies" else stem])
+                if len(stem)>2 and stem[-1]==stem[-2]:forms.append(stem[:-1])
+    return "\n\n".join(f"{word} · {src}\n{body}" for word in dict.fromkeys(forms) for body,src in db.execute("select body,source from articles where word=? limit 4",(word,)))[:24000]
+def export():
+    import genanki
+    model=genanki.Model(1711384851,"Orbinexis",fields=[{"name":x} for x in ["Word","Answer","Context"]],templates=[{"name":"Card","qfmt":"{{Word}}<br>{{Context}}","afmt":"{{FrontSide}}<hr>{{Answer}}"}])
+    deck=genanki.Deck(1711384852,"Orbinexis")
+    for item in arg["cards"]:
+        deck.add_note(genanki.Note(model=model,fields=[html.escape(item[k]) for k in ("Word","Answer","Context")],guid=item["Id"]))
+    genanki.Package(deck).write_to_file(arg["path"])
+    return "Колода сохранена"
+def recognize():
+    import base64,tempfile
+    with tempfile.TemporaryDirectory() as d:
+        path=Path(d)/"frame.png"
+        path.write_bytes(base64.b64decode(arg["bytes"]))
+        rows=[]
+        if arg["engine"]=="Tesseract":
+            import subprocess,csv,io
+            lang={"en":"eng","ru":"rus"}.get(arg["lang"],"eng+rus")
+            raw=subprocess.check_output(["tesseract",str(path),"stdout","-l",lang,"tsv"],creationflags=0x08000000)
+            groups={}
+            for r in csv.DictReader(io.StringIO(raw.decode()),delimiter="\t",quoting=csv.QUOTE_NONE):
+                if not r["text"].strip():continue
+                x,y,w,h=[int(r[k]) for k in ("left","top","width","height")]
+                groups.setdefault(tuple(r[k] for k in ("block_num","par_num","line_num")),[]).append([x,y,w,h,r["text"]])
+            for group in groups.values():
+                x=min(w[0] for w in group);y=min(w[1] for w in group)
+                rows.append([x,y,max(w[0]+w[2] for w in group)-x,max(w[1]+w[3] for w in group)-y," ".join(w[4] for w in group),group])
+        else:
+            from paddleocr import PaddleOCR
+            ocr=PaddleOCR(lang=arg["lang"] or "ru",use_doc_orientation_classify=False,use_doc_unwarping=False,use_textline_orientation=False)
+            for page in ocr.predict(str(path)):
+                for box,text in zip(page["rec_boxes"],page["rec_texts"]):
+                    l,t,r,b=map(int,box)
+                    parts=text.split()
+                    words=[[l,t,r-l,b-t,text]] if len(parts)==1 else []
+                    rows.append([l,t,r-l,b-t,text,words])
+        return rows
+result=recognize() if action=="ocr" else export() if action=="anki" else dictionary()
+print("RESULT:"+json.dumps(result))

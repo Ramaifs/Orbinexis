@@ -1,0 +1,10 @@
+using System.IO;
+using System.Text.Json.Nodes;
+namespace Studio;
+public static class IconFiles {
+ public static bool Safe(string name)=>!string.IsNullOrWhiteSpace(name)&&name.Length<240&&!Path.IsPathRooted(name)&&!name.Contains(':')&&!name.Contains('%')&&!name.Contains('"')&&!name.Contains('\n')&&!name.Contains('\r')&&name.Replace('\\','/').Split('/').All(p=>p is not ("" or "." or ".."))&&name.EndsWith(".png",StringComparison.OrdinalIgnoreCase);
+ public static string Resolve(string projectDirectory,string root,string name){if(!Safe(name))return null;foreach(var folder in new[]{Path.Combine(projectDirectory??root,"resources","icons"),Path.Combine(root,"assets","icons"),Path.Combine(root,"upstream","src","icons")}){string file=Path.GetFullPath(Path.Combine(folder,name.Replace('/',Path.DirectorySeparatorChar)));if(file.StartsWith(Path.GetFullPath(folder)+Path.DirectorySeparatorChar,StringComparison.OrdinalIgnoreCase)&&File.Exists(file))return file;}return null;}
+ public static bool Png(string file){try{using var f=File.OpenRead(file);if(f.Length>8*1024*1024)return false;Span<byte> h=stackalloc byte[24];return f.Read(h)==24&&PngHeader(h);}catch(IOException){return false;}}
+ public static bool PngHeader(ReadOnlySpan<byte> h){if(h.Length<24||!h[..8].SequenceEqual(new byte[]{137,80,78,71,13,10,26,10}))return false;int w=System.Buffers.Binary.BinaryPrimitives.ReadInt32BigEndian(h[16..20]),height=System.Buffers.Binary.BinaryPrimitives.ReadInt32BigEndian(h[20..24]);return w>0&&height>0&&w<=1024&&height<=1024;}
+ public static void Stage(JsonObject settings,string directory,string projectDirectory,string root){string target=Path.Combine(directory,"icons");Directory.CreateDirectory(target);foreach(var action in AutomationModel.Actions(settings)){var icon=action["icon"] as JsonObject;if(icon==null)continue;string name=icon["filePath"]?.ToString(),source=Resolve(projectDirectory,root,name);if(source==null||!Png(source)){icon["filePath"]="";continue;}string file=Path.Combine(target,name.Replace('/',Path.DirectorySeparatorChar));Directory.CreateDirectory(Path.GetDirectoryName(file));File.Copy(source,file,true);}}
+}
