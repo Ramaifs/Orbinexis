@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <title>Переводчик Orbinexis</title>
+  <style>
+    body { color-scheme: dark; font: 14px "Segoe UI", sans-serif; background: #191c28;
+      color: #f0effb; width: 265px; padding: 11px 15px 15px; }
+    h1 { font-size: 17px; margin: 0 0 8px; }
+    p { color: #c4c6d9; min-height: 36px; line-height: 1.4; }
+    button { font: inherit; background: #c4b1ff; color: #211732; border: 0; border-radius: 7px;
+      padding: 8px 12px; cursor: pointer; }
+    button:focus-visible { outline: 2px solid white; outline-offset: 3px; }
+  </style>
+</head>
+<body>
+  <h1>Переводчик Orbinexis</h1>
+  <p id="status" role="status">Проверяю связь с Runtime…</p>
+  <button type="button" id="toggle">Подключить Runtime</button>
+  <script src="popup.js"></script>
+</body>
+</html>

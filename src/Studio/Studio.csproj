@@ -1,0 +1,25 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <PlatformTarget>x64</PlatformTarget>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Version>3.1.0</Version>
+    <ApplicationIcon>Assets/Orbinexis.ico</ApplicationIcon>
+  </PropertyGroup>
+  <ItemGroup>
+    <Content Include="../../assets/icons/Orbinexis/**/*.png" Link="assets/icons/Orbinexis/%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" ExcludeFromSingleFile="true" />
+    <Resource Include="$(ApplicationIcon)" />
+    <Resource Include="Assets/TranslatorPreview.png;Assets/TranslatorPreview.json" />
+    <EmbeddedResource Include="../../docs/HELP.md" LogicalName="Studio.Help" />
+    <EmbeddedResource Include="BrowserExtension/google-page.js" LogicalName="Studio.GoogleTranslatePage" />
+    <EmbeddedResource Include="WebTranslators/google-image-page.js" LogicalName="Studio.GoogleImagePage" />
+    <EmbeddedResource Include="WebTranslators/bing-page.js" LogicalName="Studio.BingTranslatePage" />
+    <EmbeddedResource Include="WebTranslators/deepl-page.js" LogicalName="Studio.DeepLTranslatePage" />
+    <EmbeddedResource Include="WebTranslators/yandex-page.js" LogicalName="Studio.YandexTranslatePage" />
+    <None Update="BrowserExtension/**/*" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" ExcludeFromSingleFile="true" />
+    <InternalsVisibleTo Include="TranslationChecks" />
+    <EmbeddedResource Include="TranslationWorker.py;TranslationModels.json;TranslationTools.py;TranslationCapture.py" />
+  </ItemGroup>
+</Project>

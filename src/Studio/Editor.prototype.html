@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="ru">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AutoHotPie Studio · Прототип редактора</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#101217;color:#eef1f7;font:15px "Segoe UI",sans-serif}header,nav,section,aside{padding:20px}header{display:flex;align-items:center;gap:16px;border-bottom:1px solid #2d3442}.grow{flex:1}button,select,input{font:inherit;color:inherit;background:#262d3a;border:1px solid #394457;border-radius:9px;padding:8px 12px}button{cursor:pointer}button:focus-visible,select:focus-visible,input:focus-visible{outline:2px solid #81a9ff;outline-offset:3px}button.selected{background:#32466a;border-color:#81a9ff}main{max-width:1450px;margin:auto;padding:16px 16px 92px;display:grid;gap:14px}section,aside,nav{background:#181d26;border:1px solid #2d3442;border-radius:14px}h1{font-size:21px;margin:0}h2{font-size:16px;margin:0 0 14px}nav button,.list button{display:block;width:100%;margin-bottom:8px;text-align:left}small,.hint{color:#b4bdce}.a{grid-template-columns:215px minmax(355px,1fr) 275px}.b{grid-template-columns:minmax(370px,1fr) 330px}.b nav{grid-column:1/-1;display:flex;gap:8px;align-items:center}.b nav button{width:auto;margin:0}.c{grid-template-columns:minmax(270px,1fr) minmax(360px,1.3fr)}.c aside{grid-column:2;grid-row:1/3}.c .list{grid-column:1}.radial{position:relative;min-height:312px;background:radial-gradient(circle,#242d3c,transparent 70%);margin-top:5px}.hub{position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);border:2px solid var(--accent);border-radius:50%;width:32px;height:32px;background:#151921}.sector{position:absolute;transform:translate(-50%,-50%);white-space:nowrap;display:flex;align-items:center;gap:6px;background:#232323}.sector.selected{border-color:var(--accent);background:#292c35}.tile{display:inline-grid;place-items:center;vertical-align:middle;width:26px;height:26px;border-radius:7px;background:color-mix(in srgb,var(--accent),#191d25 80%);margin-right:5px}.tile img{width:17px;height:17px;object-fit:contain;filter:grayscale(1) brightness(0) invert(1)}label{display:block;margin:12px 0 4px;color:#c7cfdf}input,select{width:100%}.switch{position:fixed;bottom:15px;left:50%;transform:translateX(-50%);padding:7px;background:#252e42;border:1px solid #586888;border-radius:14px;display:flex;gap:9px;align-items:center;white-space:nowrap}.notice{padding:0 20px;margin-top:12px}.list{margin-top:12px}.c .list{margin:0}@media(max-width:950px){.a,.b,.c{grid-template-columns:1fr 1fr}.a nav{grid-column:1/-1}.a nav button{display:inline-block;width:auto}.c aside{grid-column:2}}@media(max-width:720px){.a,.b,.c{display:flex;flex-direction:column}.b nav{flex-wrap:wrap}.sector{font-size:12px;padding:5px}.radial{min-height:265px}}
+</style>
+<header><div class="grow"><h1>AutoHotPie Studio</h1><small>Мой профиль · Ctrl + Space</small></div><button id="previewMenu">Открыть предпросмотр</button></header>
+<p class="notice hint">Прототип редактора. Выберите меню, затем сектор. Изменения действуют только в этом окне.</p>
+<main id="workspace"></main>
+<div class="switch" aria-label="Варианты интерфейса">
+  <button id="previous" aria-label="Предыдущий вариант">←</button><span id="variantLabel"></span><button id="next" aria-label="Следующий вариант">→</button>
+</div>
+<script>
+const modes = ['A · Три панели', 'B · Визуальный редактор', 'C · Список команд'];
+const current = new URL(location.href).searchParams.get('variant')?.toUpperCase();
+let variant = Math.max(0, ['A', 'B', 'C'].indexOf(current));
+const menus = [
+  {name:'Главное меню',accent:'#A6D85B',items:[['Adobe','SubmenuLine.png','Подменю'],['Частые папки','Folder.png','Подменю'],['Частые программы','Material Icons/apps_black_24dp.png','Подменю']]},
+  {name:'Adobe',accent:'#FB838A',items:[['Запуск','Material Icons/rocket_launch_black_24dp.png','Подменю'],['Папки','Folder.png','Подменю'],['Назад','SubmenuBack.png','Подменю']]},
+  {name:'Частые папки',accent:'#F3A74B',items:[['Видео','Material Icons/videocam_black_24dp.png','Открыть папку'],['Загрузки','Material Icons/arrow_downward_black_24dp.png','Открыть папку'],['Изображения','Material Icons/camera_alt_black_24dp.png','Открыть папку'],['Назад','SubmenuBack.png','Подменю']]},
+  {name:'Частые программы',accent:'#D994F4',items:[['zapret-1.10.2','RunScript.png','Запустить BAT / CMD'],['yt-dlp CMD','MenuSelect.png','Открыть папку'],['Happ.exe','Material Icons/dns_black_24dp.png','Открыть приложение'],['yt-dlp GUI','RunScript.png','Открыть приложение'],['zapret-1.9.9 VRC','RunScript.png','Запустить BAT / CMD'],['Назад','SubmenuBack.png','Подменю']]}
+];
+let menuIndex = 0, sectorIndex = 0;
+const workspace = document.getElementById('workspace');
+const escapeText = text => String(text).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[c]);
+const icon = path => '<span class="tile"><img alt="" src="../../upstream/src/icons/'+encodeURI(path)+'"></span>';
+function draw() {
+  const menu = menus[menuIndex], sector = menu.items[sectorIndex];
+  const list = menu.items.map(([name, path], i) => '<button data-sector="'+i+'" class="'+(sectorIndex===i?'selected':'')+'">'+icon(path)+escapeText(name)+'</button>').join('');
+  const navigation = '<nav aria-label="Меню профиля"><h2>Меню</h2>'+menus.map(({name},i) => '<button data-menu="'+i+'" class="'+(menuIndex===i?'selected':'')+'">'+name+'</button>').join('')+'</nav>';
+  const circle = '<div class="radial" aria-label="Предпросмотр меню"><span class="hub"></span>'+menu.items.map(([name,path],i) => {
+    const theta = -Math.PI/2 + i*2*Math.PI/menu.items.length;
+    return '<button data-sector="'+i+'" class="sector '+(sectorIndex===i?'selected':'')+'" style="left:'+(50+31*Math.cos(theta))+'%;top:'+(50+35*Math.sin(theta))+'%">'+icon(path)+escapeText(name)+'</button>';
+  }).join('')+'</div>';
+  const inspector = '<aside><h2>Настройки сектора</h2><label for="label">Подпись</label><input id="label" value="'+escapeText(sector[0])+'"><label for="kind">Действие</label><input id="kind" value="'+sector[2]+'" readonly><label>Значок</label>'+icon(sector[1])+'<label for="radius">Радиус меню</label><input id="radius" type="range" min="90" max="180" value="135"></aside>';
+  workspace.className = ['a','b','c'][variant];
+  workspace.style.setProperty('--accent',menu.accent);
+  workspace.innerHTML = variant===0 ? navigation+'<section><h2>'+menu.name+'</h2>'+circle+'</section>'+inspector :
+    variant===1 ? navigation+'<section><h2>'+menu.name+'</h2>'+circle+inspector.replace('<aside>','<div>').replace('</aside>','</div>')+'</section><aside><h2>Секторы меню</h2><div class="list">'+list+'</div></aside>' :
+    navigation+'<section class="list"><h2>Команды · '+menu.name+'</h2>'+list+'</section><aside><h2>Предпросмотр и настройки</h2>'+circle+inspector.replace('<aside>','<div>').replace('</aside>','</div>')+'</aside>';
+  document.getElementById('variantLabel').textContent = modes[variant];
+  workspace.querySelectorAll('[data-menu]').forEach(button => button.onclick = () => {menuIndex=Number(button.dataset.menu);sectorIndex=0;draw();});
+  workspace.querySelectorAll('[data-sector]').forEach(button => button.onclick = () => {sectorIndex=Number(button.dataset.sector);draw();document.getElementById('label').focus();});
+  document.getElementById('label').onchange = e => {sector[0]=e.target.value;draw();};
+  document.getElementById('radius').oninput = e => workspace.querySelectorAll('.sector').forEach(button => {
+    const theta=-Math.PI/2 + Number(button.dataset.sector)*2*Math.PI/menu.items.length;
+    const scale=Number(e.target.value)/135;
+    button.style.left=(50+31*scale*Math.cos(theta))+'%';
+    button.style.top=(50+35*scale*Math.sin(theta))+'%';
+  });
+}
+function cycle(direction) {
+  variant = (variant+direction+modes.length)%modes.length;
+  const url = new URL(location.href);
+  url.searchParams.set('variant', ['A','B','C'][variant]);
+  history.replaceState(null,'',url);
+  draw();
+}
+document.getElementById('previous').onclick = () => cycle(-1);
+document.getElementById('next').onclick = () => cycle(1);
+document.getElementById('previewMenu').onclick = () => workspace.querySelector('.sector.selected').focus();
+document.addEventListener('keydown', e => {
+  if(e.target.matches('input,textarea,select,[contenteditable]'))return;
+  if(e.key==='ArrowLeft'||e.key==='ArrowRight'){e.preventDefault();cycle(e.key==='ArrowLeft'?-1:1);}
+});
+draw();
+</script>
+</html>
