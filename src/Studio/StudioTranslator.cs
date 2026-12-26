@@ -29,10 +29,15 @@ internal sealed record TranslatorPreferences {
  public bool LiveScreen {get;init;}
  public bool WindowOnly {get;init;}
  public bool AllowImageUpload {get;init;}
+ public bool AutoPasteImageOnOpen {get;init;}=true;
  public bool NoHook {get;init;}
  public bool WordLookup {get;init;}
  public string OcrEngine {get;init;}="Windows";
  public bool ScreenFreezeFrame {get;init;}=true;
+ public bool ScreenSeamlessMode {get;init;}
+ public int ScreenBlockScale {get;init;}=100;
+ public int ScreenSeamlessScale {get;init;}=110;
+ public bool ScreenPreventOverlap {get;init;}
  public string Direction {get;init;}="auto";
  public int SchemaVersion {get;init;}
  public string DirectionMode {get;init;}
@@ -414,6 +419,7 @@ public sealed partial class StudioWindow {
   var live=AdvFlag("Живой перевод · повторное нажатие останавливает",preferences.LiveScreen);
   var windowOnly=AdvFlag("Активное окно · WGC изолирует, GDI и DXGI обрезают экран",preferences.WindowOnly);
   var noHook=AdvFlag("Без клавиатурного хука · без замены по Tab",preferences.NoHook);
+  var autoPasteImage=AdvFlag("Автовставка свежего скриншота при открытии перевода картинок",preferences.AutoPasteImageOnOpen);
   var upload=AdvFlag("Разрешить отправку картинок выбранному сервису",preferences.AllowImageUpload);
   var captureEngine=new ComboBox{ItemsSource=new[]{"GDI","WGC","DXGI"},SelectedItem=preferences.CaptureEngine};
   Field(advancedBody,"Захват монитора",captureEngine);
@@ -1247,6 +1253,26 @@ public sealed partial class StudioWindow {
   section.Children.Add(fontLabel);section.Children.Add(textSizeBox);
   var showOriginal=Flag("Показывать исходный текст",preferences.ShowOriginal);
   section.Children.Add(TranslatorSurface.Rule());
+  section.Children.Add(TranslatorSurface.Text("Перевод экрана",15,true));
+  var screenScaleBox=new Slider{Minimum=70,Maximum=150,TickFrequency=5,SmallChange=5,LargeChange=10,
+   IsSnapToTickEnabled=true,Value=Math.Clamp(preferences.ScreenBlockScale<=0?100:preferences.ScreenBlockScale,70,150)};
+  var screenScaleVal=TranslatorSurface.Text("",14,true);
+  var screenScaleLabel=new DockPanel{Margin=new(0,8,0,0)};
+  DockPanel.SetDock(screenScaleVal,Dock.Right);screenScaleLabel.Children.Add(screenScaleVal);
+  screenScaleLabel.Children.Add(TranslatorSurface.Text("Размер текста в блоках"));
+  AutomationProperties.SetName(screenScaleBox,"Размер текста в блоках");
+  section.Children.Add(screenScaleLabel);section.Children.Add(screenScaleBox);
+  var screenSeamlessScaleBox=new Slider{Minimum=70,Maximum=150,TickFrequency=5,SmallChange=5,LargeChange=10,
+   IsSnapToTickEnabled=true,Value=Math.Clamp(preferences.ScreenSeamlessScale<=0?110:preferences.ScreenSeamlessScale,70,150)};
+  var screenSeamlessScaleVal=TranslatorSurface.Text("",14,true);
+  var screenSeamlessScaleLabel=new DockPanel{Margin=new(0,8,0,0)};
+  DockPanel.SetDock(screenSeamlessScaleVal,Dock.Right);screenSeamlessScaleLabel.Children.Add(screenSeamlessScaleVal);
+  screenSeamlessScaleLabel.Children.Add(TranslatorSurface.Text("Размер текста в режиме «В тексте»"));
+  AutomationProperties.SetName(screenSeamlessScaleBox,"Размер текста в режиме «В тексте»");
+  section.Children.Add(screenSeamlessScaleLabel);section.Children.Add(screenSeamlessScaleBox);
+  section.Children.Add(TranslatorSurface.Text("Для режима «В тексте» 100% повторяет высоту исходных букв, 110% делает текст чуть крупнее и читаемее.",12.5,false,"OrbitMuted"));
+  var screenPreventOverlap=Flag("Смещать блоки, чтобы они не перекрывали друг друга",preferences.ScreenPreventOverlap);
+  section.Children.Add(TranslatorSurface.Rule());
   section.Children.Add(TranslatorSurface.Text("Закрытие окна",15,true));
   section.Children.Add(TranslatorSurface.Text("Окно не закрывается от случайных кликов и закрывается по Esc, кнопке × или после замены. Заменить текст можно, пока выделение сохраняется.",13,false,"OrbitMuted"));
   var preview=new TranslatorStudioPreview(value=>layout.SelectedValue=value,()=>tabs.SelectedIndex=2,
@@ -1265,6 +1291,10 @@ public sealed partial class StudioWindow {
   void RefreshPreview() {
    string mode=(string)layout.SelectedValue;
    fontSize.Text=$"{(int)textSizeBox.Value} px";
+   int sc=(int)screenScaleBox.Value;
+   screenScaleVal.Text=sc==100?"100% (по умолчанию)":$"{sc}%";
+   int ssc=(int)screenSeamlessScaleBox.Value;
+   screenSeamlessScaleVal.Text=ssc==110?"110% (по умолчанию)":ssc==100?"100% (оригинал)":$"{ssc}%";
    layoutHint.Text=mode switch {
     "minimal"=>"Одна строка действий для быстрого копирования или замены.",
     "expanded"=>"Сравнение формулировок и оригинала для длинных текстов.",
@@ -1359,10 +1389,12 @@ public sealed partial class StudioWindow {
   appFilterMode.SelectionChanged+=(_,_)=>{RefreshAppChips();markDraft();};
   foreach(var box in new[]{cloudModel,cloudEndpoint,localModel,localEndpoint,customInstruction})
    box.TextChanged+=(_,_)=>markDraft();
-  foreach(var box in new[]{automatic,cloud,showOriginal,screenFreeze,live,windowOnly,lookup,noHook,upload,openOnEmpty}) {
+  foreach(var box in new[]{automatic,cloud,showOriginal,screenPreventOverlap,screenFreeze,live,windowOnly,lookup,noHook,autoPasteImage,upload,openOnEmpty}) {
    box.Checked+=(_,_)=>markDraft();box.Unchecked+=(_,_)=>markDraft();
   }
   textSizeBox.ValueChanged+=(_,_)=>markDraft();
+  screenScaleBox.ValueChanged+=(_,_)=>markDraft();
+  screenSeamlessScaleBox.ValueChanged+=(_,_)=>markDraft();
   delay.ValueChanged+=(_,_)=>markDraft();
   var setupForMe=TranslatorSurface.ActionButton("sparkles","Настроить под меня",()=>{
    var wizard=new TranslatorSetupWizard(this,preferences with {
@@ -1426,8 +1458,10 @@ public sealed partial class StudioWindow {
     EmptyTranslateMode=string.Equals(emptyModeSegments.SelectedValue as string,"double",StringComparison.OrdinalIgnoreCase)?"double":"single",
     TranslateKey=first.ToString(),SpeakKey=second.ToString(),ImageKey=third.ToString(),
     ScreenKey=fourth.ToString(),WordLookupKey=fifth.ToString(),LiveScreen=live.IsChecked==true,WindowOnly=windowOnly.IsChecked==true,
-    NoHook=noHook.IsChecked==true,WordLookup=lookup.IsChecked==true,AllowImageUpload=upload.IsChecked==true,
-    CaptureEngine=captureEngine.SelectedItem as string??"GDI",OcrEngine=ocrEngine.SelectedItem as string??"Windows",ScreenFreezeFrame=screenFreeze.IsChecked==true,Provider=SelectedProvider(),
+    NoHook=noHook.IsChecked==true,WordLookup=lookup.IsChecked==true,AllowImageUpload=upload.IsChecked==true,AutoPasteImageOnOpen=autoPasteImage.IsChecked==true,
+    CaptureEngine=captureEngine.SelectedItem as string??"GDI",OcrEngine=ocrEngine.SelectedItem as string??"Windows",
+    ScreenFreezeFrame=screenFreeze.IsChecked==true,ScreenBlockScale=(int)screenScaleBox.Value,
+    ScreenSeamlessScale=(int)screenSeamlessScaleBox.Value,ScreenPreventOverlap=screenPreventOverlap.IsChecked==true,Provider=SelectedProvider(),
     GoogleMethod=googleMethod,MicrosoftMethod=microsoftMethod,DeepLMethod=deeplMethod,YandexMethod=yandexMethod,
     BackgroundBrowser=backgroundBrowser,BackgroundSpeedMode=backgroundSpeedMode,BackgroundIdleMinutes=backgroundIdleMinutes,
     ExtensionBrowser=extensionBrowser,

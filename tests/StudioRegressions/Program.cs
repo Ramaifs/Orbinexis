@@ -312,6 +312,15 @@ class Program {
    !(bool)watchableProc.Invoke(null,["chrome","whitelist",wl,bl]),
    "whitelist auto-filter allows only explicitly listed processes");
 
+  var richCheck=inputType.GetMethod("IsRichEditorClassOrProcess",internalStatic);
+  Check((bool)richCheck.Invoke(null,["Chrome_WidgetWin_1","Discord"])&&
+   (bool)richCheck.Invoke(null,["","Discord.exe"])&&
+   (bool)richCheck.Invoke(null,["MozillaWindowClass","firefox"])&&
+   !(bool)richCheck.Invoke(null,["Edit","notepad"]),
+   "rich-editor detector routes Discord/Chromium/Electron to safe paste replacement and keeps native Notepad on ValuePattern");
+  int inputStructSize=(int)inputType.GetProperty("NativeInputByteSize",internalStatic).GetValue(null);
+  Check(inputStructSize==40,$"Win32 SendInput x64 NativeInput struct size is exact 40 bytes (actual: {inputStructSize})");
+
   var wizType=studioAsm.GetType("Studio.TranslatorSetupWizard",true);
   var prefsType=studioAsm.GetType("Studio.TranslatorPreferences",true);
   var basePrefs=Activator.CreateInstance(prefsType);
@@ -332,6 +341,159 @@ class Program {
   for(int i=0;i<12;i++)recMethod.Invoke(hist,[$"word{i}",$"слово{i}","EN → RU","Google HTTP",(long)(50+i)]);
   var histItems=(System.Collections.ICollection)histType.GetProperty("Items",BindingFlags.Instance|BindingFlags.NonPublic).GetValue(hist);
   Check(histItems.Count==10,"session translation history caps cleanly at 10 most recent entries");
+
+  // Live stabilizer, adaptive contrast, watch zone persistence, and local in-image renderer checks
+  var stabType=studioAsm.GetType("Studio.TranslatorLiveStabilizer",true);
+  var simMethod=stabType.GetMethod("Similarity",internalStatic);
+  Check((double)simMethod.Invoke(null,["Press E to open","Press E to open."])>=0.86&&
+   (double)simMethod.Invoke(null,["Hello world","Completely different text"])<0.5,
+   "live stabilizer fuzzy similarity absorbs minor OCR jitter and distinguishes real text changes");
+
+  var ocrBlkType=studioAsm.GetType("Studio.TranslatorOcrBlock",true);
+  var b1=Activator.CreateInstance(ocrBlkType,[100.0,200.0,220.0,36.0,"Quest title"]);
+  var b2=Activator.CreateInstance(ocrBlkType,[104.0,202.0,218.0,36.0,"Quest title."]);
+  var b3=Activator.CreateInstance(ocrBlkType,[500.0,40.0,120.0,30.0,"Other"]);
+  var ovMethod=stabType.GetMethod("OverlapScore",internalStatic);
+  Check((double)ovMethod.Invoke(null,[b1,b2])>=0.60&&(double)ovMethod.Invoke(null,[b1,b3])==0.0,
+   "live stabilizer bounding-box overlap matches jittered blocks and separates distinct regions");
+
+  var sampleMethod=stabType.GetMethod("SampleAdaptiveColors",internalStatic);
+  var contrastMethod=stabType.GetMethod("ContrastRatio",internalStatic);
+  var darkPx=new byte[320*160*4];
+  for(int i=0;i<darkPx.Length;i+=4){darkPx[i]=24;darkPx[i+1]=18;darkPx[i+2]=16;darkPx[i+3]=255;}
+  var darkColors=sampleMethod.Invoke(null,[darkPx,320,160,320*4,Activator.CreateInstance(ocrBlkType,[40.0,40.0,180.0,30.0,"Dark"])]);
+  var darkBg=(Color)darkColors.GetType().GetProperty("Background").GetValue(darkColors);
+  var darkFg=(Color)darkColors.GetType().GetProperty("Foreground").GetValue(darkColors);
+  Check((double)contrastMethod.Invoke(null,[darkBg,darkFg])>=7.0&&darkFg.R>200,
+   "adaptive color sampler picks high-contrast light text on dark game frames");
+
+  var lightPx=new byte[320*160*4];
+  for(int i=0;i<lightPx.Length;i+=4){lightPx[i]=245;lightPx[i+1]=242;lightPx[i+2]=240;lightPx[i+3]=255;}
+  var lightColors=sampleMethod.Invoke(null,[lightPx,320,160,320*4,Activator.CreateInstance(ocrBlkType,[40.0,40.0,180.0,30.0,"Light"])]);
+  var lightBg=(Color)lightColors.GetType().GetProperty("Background").GetValue(lightColors);
+  var lightFg=(Color)lightColors.GetType().GetProperty("Foreground").GetValue(lightColors);
+  Check((double)contrastMethod.Invoke(null,[lightBg,lightFg])>=7.0&&lightFg.R<60,
+   "adaptive color sampler picks high-contrast dark text on bright pages");
+
+  var zoneStoreType=studioAsm.GetType("Studio.LiveZoneStore",true);
+  string tmpZoneFile=Path.Combine(Path.GetTempPath(),"orbinexis-live-zones-test.json");
+  if(File.Exists(tmpZoneFile))File.Delete(tmpZoneFile);
+  var fromPx=stabType.GetMethod("FromPixelRect",internalStatic);
+  var toPx=stabType.GetMethod("ToPixelRect",internalStatic);
+  var normZone=fromPx.Invoke(null,[new Int32Rect(200,700,800,180),1920,1080]);
+  zoneStoreType.GetMethod("Save",internalStatic).Invoke(null,["TestGame.exe",normZone,tmpZoneFile]);
+  var loadedZone=zoneStoreType.GetMethod("Load",internalStatic).Invoke(null,["testgame.exe",tmpZoneFile]);
+  var backRect=(Int32Rect)toPx.Invoke(null,[loadedZone,1920,1080]);
+  Check(loadedZone!=null&&Math.Abs(backRect.X-200)<=2&&Math.Abs(backRect.Width-800)<=2,
+   "live watch zone persists per process name and maps cleanly across pixel coordinates");
+  zoneStoreType.GetMethod("Clear",internalStatic).Invoke(null,["testgame.exe",tmpZoneFile]);
+  Check(zoneStoreType.GetMethod("Load",internalStatic).Invoke(null,["testgame.exe",tmpZoneFile])==null,
+   "clearing live watch zone removes process entry cleanly");
+
+  var runtimeType=studioAsm.GetType("Studio.TranslatorRuntime",true);
+  var changesZone=runtimeType.GetMethod("ChangesInZone",internalStatic);
+  var prevFrame=new byte[200*100*4];
+  var nextFrame=new byte[200*100*4];
+  nextFrame[5*200*4+10*4]=255; // change outside zone (10,5)
+  var watchZone=new Int32Rect(60,40,100,40);
+  var emptyDiff=(Int32Rect)changesZone.Invoke(null,[prevFrame,nextFrame,200,100,200*4,(Int32Rect?)watchZone]);
+  nextFrame[55*200*4+90*4]=255; // change inside zone (90,55)
+  var hitDiff=(Int32Rect)changesZone.Invoke(null,[prevFrame,nextFrame,200,100,200*4,(Int32Rect?)watchZone]);
+  Check(emptyDiff.IsEmpty&&!hitDiff.IsEmpty&&hitDiff.X>=watchZone.X&&hitDiff.Y>=watchZone.Y,
+   "watch-zone diff ignores background motion outside zone and isolates changes inside zone");
+
+  var rendererType=studioAsm.GetType("Studio.TranslatorImageRenderer",true);
+  var screenBlkType=studioAsm.GetType("Studio.ScreenTranslatedBlock",true);
+  var synthBmp=BitmapSource.Create(320,160,96,96,PixelFormats.Bgra32,null,darkPx,320*4);
+  synthBmp.Freeze();
+  var blockArr=Array.CreateInstance(screenBlkType,1);
+  blockArr.SetValue(Activator.CreateInstance(screenBlkType,[Activator.CreateInstance(ocrBlkType,[30.0,50.0,220.0,34.0,"Press Start"]),"Нажмите Старт"]),0);
+  var renderedPng=(byte[])rendererType.GetMethod("Render",internalStatic).Invoke(null,[synthBmp,blockArr]);
+  var ocrType=studioAsm.GetType("Studio.TranslatorOcr",true);
+  var decodedRendered=(BitmapImage)ocrType.GetMethod("DecodeImage",internalStatic).Invoke(null,[renderedPng]);
+  Check(renderedPng!=null&&renderedPng.Length>400&&decodedRendered.PixelWidth==320&&decodedRendered.PixelHeight==160,
+   "local in-image renderer paints translated blocks into a native-resolution PNG without cloud upload");
+  object[] enhanceArgs=[renderedPng,0.0];
+  var enhancedPng=(byte[])ocrType.GetMethod("EnhanceImageForOcr",internalStatic).Invoke(null,enhanceArgs);
+  Check(enhancedPng!=null&&enhancedPng.Length>200&&(double)enhanceArgs[1]>1.0,
+   "low-contrast OCR fallback upscales and normalizes small dark frames");
+
+  var scoreOcr=ocrType.GetMethod("ScoreOcrCandidate",internalStatic);
+  double ruClean=(double)scoreOcr.Invoke(null,["Главная Шорты Смотреть позже Подписки Сохранить www.youtube.com/shorts/abc Orbinexis","ru"]);
+  double enGibberish=(double)scoreOcr.Invoke(null,["rnaBHa9 WopTb1 CMOTPeTb nogxe nenncKM CoxpaHViTb www.youtube.com/shorts/abc Orbinexis","en-US"]);
+  Check(ruClean>0&&enGibberish<0&&ruClean>enGibberish+200,
+   $"word-quality OCR scorer prefers ru ({ruClean:F1}) over garbled en-US ({enGibberish:F1}) on Russian screens with URLs");
+  double enClean=(double)scoreOcr.Invoke(null,["Quest: Ancient Ruins. Press E to open the gate.","en-US"]);
+  double ruOnEn=(double)scoreOcr.Invoke(null,["Quest: Ancient Ruins. Press E to open the gate.","ru"]);
+  Check(enClean>ruOnEn,"word-quality OCR scorer still prefers en-US on pure English game screens");
+
+  var isTargetLang=ocrType.GetMethod("IsAlreadyTargetLanguage",internalStatic);
+  Check((bool)isTargetLang.Invoke(null,["Смотреть позже","ru","ru"])&&
+   (bool)isTargetLang.Invoke(null,["www.youtube.com/shorts/demo","ru","ru"])&&
+   (bool)isTargetLang.Invoke(null,["164","ru","ru"])&&
+   !(bool)isTargetLang.Invoke(null,["Welcome to Orbinexis Studio","ru","ru"]),
+   "target-language filter preserves Russian UI, URLs, and numbers while passing English text for translation");
+
+  // Verify 24-block cap is lifted (40 distinct blocks stay intact)
+  var manyLines=Array.CreateInstance(ocrBlkType,40);
+  for(int mi=0;mi<40;mi++)
+   manyLines.SetValue(Activator.CreateInstance(ocrBlkType,[20.0+(mi%4)*260.0,20.0+(mi/4)*80.0,180.0,24.0,$"Block line {mi+1}"]),mi);
+  var groupedMany=(Array)ocrType.GetMethod("GroupLinesIntoBlocks",internalStatic).Invoke(null,[manyLines]);
+  Check(groupedMany.Length==40,$"GroupLinesIntoBlocks preserves 40 distinct screen blocks without truncating at 24 (actual: {groupedMany.Length})");
+
+  // Verify multi-line grouped block preserves true single-line height (LineHeight) so font size doesn't blow up
+  var multiLines=Array.CreateInstance(ocrBlkType,3);
+  multiLines.SetValue(Activator.CreateInstance(ocrBlkType,[40.0,100.0,300.0,18.0,"Первая строка"]),0);
+  multiLines.SetValue(Activator.CreateInstance(ocrBlkType,[40.0,124.0,300.0,18.0,"Вторая строка"]),1);
+  multiLines.SetValue(Activator.CreateInstance(ocrBlkType,[40.0,148.0,260.0,18.0,"Третья строка"]),2);
+  var groupedMulti=(Array)ocrType.GetMethod("GroupLinesIntoBlocks",internalStatic).Invoke(null,[multiLines]);
+  double multiLineH=(double)ocrBlkType.GetProperty("LineHeight",BindingFlags.Instance|BindingFlags.NonPublic).GetValue(groupedMulti.GetValue(0));
+  double multiTotalH=(double)ocrBlkType.GetProperty("Height").GetValue(groupedMulti.GetValue(0));
+  Check(groupedMulti.Length==1&&Math.Abs(multiLineH-18.0)<0.5&&multiTotalH>=60.0,
+   $"multi-line OCR group keeps true single-line height ({multiLineH:F1} px) instead of total block height ({multiTotalH:F1} px)");
+
+  // Verify same-line horizontal fragments (RU text + inline EN code chips) merge into one line while distant columns stay separate
+  var sameRowLines=Array.CreateInstance(ocrBlkType,4);
+  sameRowLines.SetValue(Activator.CreateInstance(ocrBlkType,[20.0,300.0,140.0,18.0,"Боковая панель"]),0);
+  sameRowLines.SetValue(Activator.CreateInstance(ocrBlkType,[340.0,300.0,90.0,18.0,"Запустите"]),1);
+  sameRowLines.SetValue(Activator.CreateInstance(ocrBlkType,[442.0,299.0,160.0,19.0,"Studio.exe"]),2);
+  sameRowLines.SetValue(Activator.CreateInstance(ocrBlkType,[614.0,300.0,120.0,18.0,"и проверьте"]),3);
+  var groupedSameRow=(Array)ocrType.GetMethod("GroupLinesIntoBlocks",internalStatic).Invoke(null,[sameRowLines]);
+  var rowTexts=groupedSameRow.Cast<object>().Select(b=>ocrBlkType.GetProperty("Text").GetValue(b)?.ToString()??"").ToArray();
+  Check(groupedSameRow.Length==2&&rowTexts.Contains("Запустите Studio.exe и проверьте")&&rowTexts.Contains("Боковая панель"),
+   $"same-line RU+EN fragments merge cleanly into one block while distant sidebar stays separate (got {groupedSameRow.Length}: {string.Join(" | ",rowTexts)})");
+
+  // Verify OCR Latin-digit cleanup repairs ru OCR hallucinations without touching real version numbers or hex hashes
+  var cleanOcr=ocrType.GetMethod("CleanOcrLineText",internalStatic);
+  string cleaned=(string)cleanOcr.Invoke(null,["Res01veB10ckOver1aps dist/Re1ease-v3.1/ SHA256 D106ACDA Userprofi1e"]);
+  Check(cleaned=="ResolveBlockOverlaps dist/Release-v3.1/ SHA256 D106ACDA Userprofile",
+   $"OCR text sanitizer repairs mixed-language 1/0 glitches while preserving hashes/versions (actual: '{cleaned}')");
+
+  // Verify smart anti-overlap de-collision shifts colliding same-row and stacked blocks cleanly
+  var screenOverlayType=studioAsm.GetType("Studio.TranslatorScreenOverlay",true);
+  var resolveOverlap=screenOverlayType.GetMethod("ResolveBlockOverlaps",internalStatic);
+  var origRects=new[]{new Rect(100,100,220,24),new Rect(280,100,180,24),new Rect(100,118,220,24)};
+  var resolved=(Rect[])resolveOverlap.Invoke(null,[origRects,origRects,1280.0,720.0,4.0]);
+  Check(resolved[1].Left>=resolved[0].Right+3&&resolved[2].Top>=resolved[0].Bottom+2,
+   $"anti-overlap layout separates same-row ({resolved[0].Right:F0}->{resolved[1].Left:F0}) and stacked ({resolved[0].Bottom:F0}->{resolved[2].Top:F0}) blocks cleanly");
+
+  // Verify Lookupper-style seamless median background + interior text color sampler
+  var gamePx=new byte[320*120*4];
+  for(int y=0;y<120;y++)for(int x=0;x<320;x++) {
+   int p=y*320*4+x*4;
+   gamePx[p]=10;gamePx[p+1]=8;gamePx[p+2]=8;gamePx[p+3]=255; // #08080A dark game bg
+  }
+  // Draw bright warm golden strokes inside block (40..240, 40..76)
+  for(int y=46;y<70;y+=3)for(int x=50;x<220;x+=4) {
+   int p=y*320*4+x*4;
+   gamePx[p]=107;gamePx[p+1]=215;gamePx[p+2]=246;gamePx[p+3]=255; // #F6D76B gold text
+  }
+  var seamlessMethod=stabType.GetMethod("SampleSeamlessColors",internalStatic);
+  var seamlessRes=seamlessMethod.Invoke(null,[gamePx,320,120,320*4,Activator.CreateInstance(ocrBlkType,[40.0,40.0,200.0,36.0,"Good boy"])]);
+  var smBg=(Color)seamlessRes.GetType().GetField("Item1").GetValue(seamlessRes);
+  var smFg=(Color)seamlessRes.GetType().GetField("Item2").GetValue(seamlessRes);
+  Check(smBg.A==255&&smBg.R<=12&&smBg.G<=12&&smBg.B<=14&&smFg.R>=220&&smFg.G>=190,
+   $"seamless sampler extracts exact opaque game background (#{smBg.R:X2}{smBg.G:X2}{smBg.B:X2}) and original text color (#{smFg.R:X2}{smFg.G:X2}{smFg.B:X2})");
 
   bool portableBlocked=false;
   try {

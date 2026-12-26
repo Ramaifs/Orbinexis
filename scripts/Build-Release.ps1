@@ -1,4 +1,4 @@
-param(
+﻿param(
     [string]$SourcePackage = "dist\OrbinexisStudio-V3.1-Translation",
     [string]$ReleaseOutput = "dist\Release-v3.1",
     [string]$PersonalInstallDir = "",
@@ -196,7 +196,7 @@ Orbinexis Studio v$Version
 2. При первом запуске откроется мастер первоначальной настройки (4 шага):
    - выбор темы и акцентного цвета Studio;
    - выбор стартовых примеров меню («Быстрые действия» и «Навигация и медиа»), чистого профиля или импорта вашего JSON;
-   - включение встроенного переводчика (Ctrl + E — текст, Ctrl + Shift + Y — экран/игры, Ctrl + Shift + E — картинки, Ctrl + Y — озвучка);
+   - включение встроенного переводчика (Ctrl + E - текст, Ctrl + Shift + Y - экран/игры, Ctrl + Shift + E - картинки, Ctrl + Y - озвучка);
    - настройка автозапуска Runtime.
 3. Нажмите «Запустить меню» в правом верхнем углу Studio, чтобы активировать радиальные меню и горячие клавиши переводчика.
 
@@ -270,7 +270,7 @@ $releaseFeed = ([ordered]@{
     releasesUrl = "$RepoUrl/releases/tag/v$Version"
     installerUrl = "$RepoUrl/releases/download/v$Version/OrbinexisStudio-v$Version-Setup.exe"
     sha256 = $setupHash
-    notes = "Orbinexis Studio v$Version — single-file installer, portable ZIP, first-time onboarding wizard, and Translation Engine v3.1."
+    notes = "Orbinexis Studio v$Version - single-file installer, portable ZIP, first-time onboarding wizard, and Translation Engine v3.1."
 }) | ConvertTo-Json -Depth 4
 [System.IO.File]::WriteAllText((Join-Path $releaseDir "latest-release.json"), $releaseFeed, $utf8NoBom)
 

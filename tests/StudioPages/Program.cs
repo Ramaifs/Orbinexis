@@ -990,6 +990,9 @@ partial class Program {
    Check(popup.IsVisible&&!(bool)type.GetProperty("CanReplace",members).GetValue(popup)&&
     All<Button>(popup).Any(button=>button.Content?.ToString()=="Скопировать"&&button.IsVisible),
     "losing selection or focus disables replacement and switches to Copy without closing the overlay");
+   type.GetMethod("CopyCurrentResult",members).Invoke(popup,null);Pump();
+   Check(All<Button>(popup).Any(button=>button.Content?.ToString()=="✓ Скопировано"&&button.IsVisible),
+    "CopyCurrentResult (Tab copy hotkey) copies translation and shows checkmark feedback");
    Present("standard");
    type.GetMethod("ShowReplaceError",members).Invoke(popup,["Исходный текст изменился."]);Pump();
    Check(Visible("Исходный текст изменился.")&&All<Button>(popup).Any(button=>button.Content?.ToString()=="Скопировать"&&button.IsVisible),
@@ -1049,6 +1052,24 @@ partial class Program {
   string ocrText=(string)ocrRes.GetType().GetProperty("Text").GetValue(ocrRes);
   Check(ocrText.Contains("Orbinexis",StringComparison.OrdinalIgnoreCase)&&ocrText.Contains("Start",StringComparison.OrdinalIgnoreCase),
    $"live Windows OCR recognized image text: {ocrText.Replace('\n',' ')}");
+  // Verify persistent warm Windows OCR worker completes 2nd call rapidly without cold startup
+  var warmSw=System.Diagnostics.Stopwatch.StartNew();
+  var warmTask=(Task)ocrType.GetMethod("RecognizeLayoutAsync",members).Invoke(null,[pngBytes,"en",ttsTimeout.Token,true]);
+  warmTask.GetAwaiter().GetResult();
+  warmSw.Stop();
+  object warmRes=warmTask.GetType().GetProperty("Result").GetValue(warmTask);
+  var warmBlocks=(Array)warmRes.GetType().GetProperty("Blocks").GetValue(warmRes);
+  Check(warmBlocks.Length>0&&warmSw.ElapsedMilliseconds<1500,
+   $"persistent warm Windows OCR completed 2nd recognition in {warmSw.ElapsedMilliseconds} ms ({warmBlocks.Length} blocks)");
+  // Render local in-image translated PNG for preview & split-slider tests
+  var rendererType=assembly.GetType("Studio.TranslatorImageRenderer",true);
+  var screenBlkType=assembly.GetType("Studio.ScreenTranslatedBlock",true);
+  var localBlocks=Array.CreateInstance(screenBlkType,warmBlocks.Length);
+  for(int bi=0;bi<warmBlocks.Length;bi++)
+   localBlocks.SetValue(Activator.CreateInstance(screenBlkType,[warmBlocks.GetValue(bi),"Добро пожаловать в Orbinexis Studio.\nНажмите «Старт», чтобы начать."]),bi);
+  byte[] localTranslatedPng=(byte[])rendererType.GetMethod("Render",members).Invoke(null,[rtb,localBlocks]);
+  Check(localTranslatedPng!=null&&localTranslatedPng.Length>1000,
+   $"local in-image renderer generated translated PNG ({localTranslatedPng?.Length} bytes)");
   // 5. Render and verify TranslatorImageWindow (drop zone, dark result, light result)
   var imgWinType=assembly.GetType("Studio.TranslatorImageWindow",true);
   var payloadType=assembly.GetType("Studio.TranslatorImagePayload",true);
@@ -1085,9 +1106,20 @@ partial class Program {
    imgWinType.GetMethod("ShowResult",members).Invoke(imgWin,[
     "Welcome to Orbinexis Studio.\nPress Start to begin.",
     "Добро пожаловать в Orbinexis Studio.\nНажмите «Старт», чтобы начать.",
-    null,tonesArr,Enum.Parse(toneType,"Neutral"),18]);
+    localTranslatedPng,tonesArr,Enum.Parse(toneType,"Neutral"),18]);
+   imgWinType.GetMethod("SetImageExtras",members).Invoke(imgWin,[$"{warmSw.ElapsedMilliseconds} мс · {warmBlocks.Length} бл.",false]);
    Pump();
    Screenshot(imgWin,Path.Combine(root,"translator-image-result-dark.png"));
+   Check(All<Button>(imgWin).Any(b=>AutomationProperties.GetName(b)=="На картинке")&&
+    All<Button>(imgWin).Any(b=>AutomationProperties.GetName(b)=="Скопировать переведённую картинку")&&
+    All<Button>(imgWin).Any(b=>AutomationProperties.GetName(b)=="Вырезать область экрана"),
+    "TranslatorImageWindow exposes in-image mode, copy translated image, and screen snip buttons");
+   var splitBtn=All<Button>(imgWin).Single(b=>AutomationProperties.GetName(b)=="Шторка до и после");
+   splitBtn.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));Pump();
+   var splitSlider=All<System.Windows.Controls.Slider>(imgWin).Single(s=>AutomationProperties.GetName(s)=="Шторка сравнения оригинала и перевода");
+   Check(splitSlider.IsVisible,"clicking split mode reveals before/after comparison slider");
+   Screenshot(imgWin,Path.Combine(root,"translator-image-split-dark.png"));
+   All<Button>(imgWin).Single(b=>AutomationProperties.GetName(b)=="На картинке").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));Pump();
    var srcBtn=All<Button>(imgWin).Single(b=>AutomationProperties.GetName(b)=="Озвучить распознанный текст");
    var resBtn=All<Button>(imgWin).Single(b=>AutomationProperties.GetName(b)=="Озвучить перевод");
    srcBtn.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
@@ -1116,8 +1148,11 @@ partial class Program {
   var prefsType=assembly.GetType("Studio.TranslatorPreferences",true);
   object defPrefs=Activator.CreateInstance(prefsType);
   Check((string)prefsType.GetProperty("ScreenKey").GetValue(defPrefs)=="Ctrl + Shift + Y"&&
-   (bool)prefsType.GetProperty("ScreenFreezeFrame").GetValue(defPrefs),
-   "TranslatorPreferences defaults ScreenKey to Ctrl + Shift + Y and ScreenFreezeFrame to true");
+   (bool)prefsType.GetProperty("ScreenFreezeFrame").GetValue(defPrefs)&&
+   (int)prefsType.GetProperty("ScreenBlockScale").GetValue(defPrefs)==100&&
+   (int)prefsType.GetProperty("ScreenSeamlessScale").GetValue(defPrefs)==110&&
+   !(bool)prefsType.GetProperty("ScreenPreventOverlap").GetValue(defPrefs),
+   "TranslatorPreferences defaults ScreenKey, ScreenFreezeFrame, ScreenBlockScale (100%), ScreenSeamlessScale (110%) and ScreenPreventOverlap (false)");
   // Check batch pack/unpack
   var ocrType=assembly.GetType("Studio.TranslatorOcr",true);
   string packed=(string)ocrType.GetMethod("PackBatch",members).Invoke(null,[new[]{"Explore the ruins","Press E to open the gate"}]);
@@ -1172,6 +1207,31 @@ partial class Program {
    Screenshot(screenWin,Path.Combine(root,"translator-game-screen-overlay.png"));
    Check(All<Border>(screenWin).Count(b=>AutomationProperties.GetName(b).StartsWith("Перевод блока"))==2,
     "TranslatorScreenOverlay renders translated in-place badges over every detected game block");
+   var posBefore=(Point)screenType.GetMethod("GetCardPosition",members).Invoke(screenWin,[0]);
+   screenType.GetMethod("MoveCardTo",members).Invoke(screenWin,[0,posBefore.X+120,posBefore.Y+45]);
+   Pump();
+   var posAfter=(Point)screenType.GetMethod("GetCardPosition",members).Invoke(screenWin,[0]);
+   Check(Math.Abs((posAfter.X-posBefore.X)-120)<2&&Math.Abs((posAfter.Y-posBefore.Y)-45)<2,
+    "TranslatorScreenOverlay allows dragging translated blocks cleanly across the screen");
+   screenType.GetMethod("MoveCardTo",members).Invoke(screenWin,[0,-500,99999]);
+   var posClamped=(Point)screenType.GetMethod("GetCardPosition",members).Invoke(screenWin,[0]);
+   Check(posClamped.X>=4&&posClamped.Y>=4&&posClamped.Y<screenWin.Height,
+    "moving a translated block clamps its position inside visible monitor bounds");
+   bool quickAltClicked=false;
+   bool seamlessToggled=false;
+   screenType.GetMethod("ConfigureExtras",members).Invoke(screenWin,[(Action)(()=>quickAltClicked=true),(Action<bool>)(v=>seamlessToggled=v),false,100,true,110]);
+   screenType.GetMethod("ShowSameLanguageHint",members).Invoke(screenWin,["На экране уже русский язык · 2 бл.","Перевести на EN"]);
+   Pump();
+   var quickAltBtn=All<Button>(screenWin).Single(b=>AutomationProperties.GetName(b)=="Перевести на EN");
+   Check(quickAltBtn.IsVisible,"same-language hint exposes 1-click Перевести на EN action button");
+   quickAltBtn.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+   Check(quickAltClicked,"clicking Перевести на EN routes quick alternate translation callback");
+   var seamlessBtn=All<Button>(screenWin).Single(b=>AutomationProperties.GetName(b)=="В тексте");
+   seamlessBtn.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));Pump();
+   Check(seamlessToggled,"clicking В тексте toggles Lookupper-style seamless in-place replacement mode");
+   Screenshot(screenWin,Path.Combine(root,"translator-game-screen-seamless.png"));
+   Check(All<Border>(screenWin).Where(b=>AutomationProperties.GetName(b).StartsWith("Перевод блока")).All(b=>b.Effect==null),
+    "seamless mode renders borderless shadow-free in-place text replacements over original game background");
    All<Button>(screenWin).Single(b=>AutomationProperties.GetName(b)=="Новый кадр").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
    All<Button>(screenWin).Single(b=>AutomationProperties.GetName(b)=="Заморозка").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
    All<Button>(screenWin).Single(b=>AutomationProperties.GetName(b)=="Озвучить перевод").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
@@ -1179,6 +1239,35 @@ partial class Program {
    Check(recaptured&&toggledFreeze&&spokeScreen&&closedScreen,
     "TranslatorScreenOverlay routes recapture, freeze toggle, TTS speaker and close actions");
   }finally{screenWin.Close();}
+  // Verify auto-language Windows OCR chooses ru (not en-US gibberish) on Russian UI containing an English URL
+  var ruVisual=new DrawingVisual();
+  using(var dc=ruVisual.RenderOpen()) {
+   dc.DrawRectangle(Brushes.White,null,new Rect(0,0,760,240));
+   var ruFt=new FormattedText("Главная\nСмотреть позже\nПодписки и история\nwww.youtube.com/shorts/demo",
+    System.Globalization.CultureInfo.InvariantCulture,FlowDirection.LeftToRight,
+    new Typeface("Segoe UI"),28,Brushes.Black,1.0);
+   dc.DrawText(ruFt,new Point(28,24));
+  }
+  var ruRtb=new RenderTargetBitmap(760,240,96,96,PixelFormats.Pbgra32);
+  ruRtb.Render(ruVisual);
+  byte[] ruPng=(byte[])ocrType.GetMethod("EncodeBitmapSourceAsPng",members).Invoke(null,[ruRtb,false]);
+  var ruTask=(Task)ocrType.GetMethod("RecognizeLayoutAsync",members).Invoke(null,[ruPng,null,timeout.Token,true]);
+  ruTask.GetAwaiter().GetResult();
+  object ruRes=ruTask.GetType().GetProperty("Result").GetValue(ruTask);
+  string ruLang=(string)ruRes.GetType().GetProperty("DetectedLanguage").GetValue(ruRes);
+  var ruBlocks=(Array)ruRes.GetType().GetProperty("Blocks").GetValue(ruRes);
+  string ruJoined=string.Join(" ",ruBlocks.Cast<object>().Select(b=>b.GetType().GetProperty("Text").GetValue(b)?.ToString()??""));
+  Check(ruLang=="ru"&&ruJoined.Contains("Главная",StringComparison.OrdinalIgnoreCase)&&ruJoined.Contains("Смотреть",StringComparison.OrdinalIgnoreCase),
+   $"auto-detect Windows OCR picks ru (not en-US gibberish) on Russian screen with URL: lang={ruLang}, text={ruJoined}");
+  // Also verify fixed preferredLang="en" (e.g. EN -> RU mode) automatically rescues Russian text instead of returning en-US gibberish
+  var ruFixedTask=(Task)ocrType.GetMethod("RecognizeLayoutAsync",members).Invoke(null,[ruPng,"en",timeout.Token,true]);
+  ruFixedTask.GetAwaiter().GetResult();
+  object ruFixedRes=ruFixedTask.GetType().GetProperty("Result").GetValue(ruFixedTask);
+  string ruFixedLang=(string)ruFixedRes.GetType().GetProperty("DetectedLanguage").GetValue(ruFixedRes);
+  var ruFixedBlocks=(Array)ruFixedRes.GetType().GetProperty("Blocks").GetValue(ruFixedRes);
+  string ruFixedJoined=string.Join(" ",ruFixedBlocks.Cast<object>().Select(b=>b.GetType().GetProperty("Text").GetValue(b)?.ToString()??""));
+  Check(ruFixedLang=="ru"&&ruFixedJoined.Contains("Главная",StringComparison.OrdinalIgnoreCase)&&ruFixedJoined.Contains("Смотреть",StringComparison.OrdinalIgnoreCase),
+   $"fixed EN->RU Windows OCR automatically rescues ru on Russian text instead of gibberish: lang={ruFixedLang}, text={ruFixedJoined}");
  }
  static void CheckTranslatorMigration(string root) {
   const BindingFlags members=BindingFlags.Instance|BindingFlags.Static|BindingFlags.NonPublic;

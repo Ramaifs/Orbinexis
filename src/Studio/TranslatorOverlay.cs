@@ -89,7 +89,10 @@ internal sealed class TranslatorOverlay : Window {
  TranslatorTone[] activeTones=TranslatorLanguages.SingleTone;
  internal bool CanReplace=>replace.IsEnabled;
  internal bool IsPinned=>isPinned;
+ internal bool HasLayoutHint=>currentLayoutHint!=null&&layoutBanner.Visibility==Visibility.Visible;
+ internal bool IsSourceFocused=>source.IsKeyboardFocused;
  internal bool OwnsHandle(IntPtr hwnd)=>hwnd!=IntPtr.Zero&&hwnd==handle;
+ internal void CopyCurrentResult()=>CopyText(result.Text);
 
  internal void ConfigureExtras(
   Func<string,string,bool> saveWordAction,
@@ -276,10 +279,17 @@ internal sealed class TranslatorOverlay : Window {
    }));
   });
   source.PreviewKeyDown+=(_,e)=>{
-   if(e.Key==Key.Tab&&currentLayoutHint!=null&&layoutBanner.Visibility==Visibility.Visible) {
-    e.Handled=true;
-    AcceptLayoutSuggestion();
-    return;
+   if(e.Key==Key.Tab) {
+    if(currentLayoutHint!=null&&layoutBanner.Visibility==Visibility.Visible) {
+     e.Handled=true;
+     AcceptLayoutSuggestion();
+     return;
+    }
+    if(!CanReplace&&!string.IsNullOrWhiteSpace(result.Text)&&copyResult.Visibility==Visibility.Visible) {
+     e.Handled=true;
+     CopyText(result.Text);
+     return;
+    }
    }
    if(e.Key==Key.Enter&&(Keyboard.Modifiers&ModifierKeys.Shift)==0) {
     e.Handled=true;
@@ -353,6 +363,7 @@ internal sealed class TranslatorOverlay : Window {
   configureError.Click+=(_,_)=>openSettings();
   replace.Click+=(_,_)=>apply();
   copy.Click+=(_,_)=>CopyText(result.Text);
+  copyResult.ToolTip="Скопировать перевод · Tab";
   copyResult.Click+=(_,_)=>CopyText(result.Text);
 
   var body=new ScrollViewer{Content=panel,VerticalScrollBarVisibility=ScrollBarVisibility.Auto,
@@ -624,6 +635,7 @@ internal sealed class TranslatorOverlay : Window {
   }
 
   SetResultAction(hasResult,canReplace);
+  if(copyFeedbackTimer.IsEnabled){copyFeedbackTimer.Stop();RestoreCopyVisuals();}
   speakResult.Visibility=hasResult&&!busy?Visibility.Visible:Visibility.Collapsed;
   speakResult.IsEnabled=hasResult&&!busy;
   speakResult.ToolTip=$"Озвучить перевод ({speechEngine})";

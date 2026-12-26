@@ -1,7 +1,7 @@
 import sys,json,sqlite3,re,zipfile,struct,gzip,html,os
 from pathlib import Path
 action=sys.argv[1]
-arg=json.load(sys.stdin)
+arg=None
 def clean(text):
     return html.unescape(re.sub("<[^>]+>"," ",text)).strip()
 def entries(path):
@@ -95,15 +95,17 @@ def export():
         deck.add_note(genanki.Note(model=model,fields=[html.escape(item[k]) for k in ("Word","Answer","Context")],guid=item["Id"]))
     genanki.Package(deck).write_to_file(arg["path"])
     return "Колода сохранена"
-def recognize():
+_paddle_cache={}
+def recognize_one(payload):
     import base64,tempfile
-    with tempfile.TemporaryDirectory() as d:
-        path=Path(d)/"frame.png"
-        path.write_bytes(base64.b64decode(arg["bytes"]))
-        rows=[]
-        if arg["engine"]=="Tesseract":
+    raw_bytes=base64.b64decode(payload["bytes"])
+    rows=[]
+    if payload["engine"]=="Tesseract":
+        with tempfile.TemporaryDirectory() as d:
+            path=Path(d)/"frame.png"
+            path.write_bytes(raw_bytes)
             import subprocess,csv,io
-            lang={"en":"eng","ru":"rus"}.get(arg["lang"],"eng+rus")
+            lang={"en":"eng","ru":"rus"}.get(payload["lang"],"eng+rus")
             raw=subprocess.check_output(["tesseract",str(path),"stdout","-l",lang,"tsv"],creationflags=0x08000000)
             groups={}
             for r in csv.DictReader(io.StringIO(raw.decode()),delimiter="\t",quoting=csv.QUOTE_NONE):
@@ -113,15 +115,45 @@ def recognize():
             for group in groups.values():
                 x=min(w[0] for w in group);y=min(w[1] for w in group)
                 rows.append([x,y,max(w[0]+w[2] for w in group)-x,max(w[1]+w[3] for w in group)-y," ".join(w[4] for w in group),group])
-        else:
+    else:
+        lang_key=payload["lang"] or "ru"
+        ocr=_paddle_cache.get(lang_key)
+        if ocr is None:
             from paddleocr import PaddleOCR
-            ocr=PaddleOCR(lang=arg["lang"] or "ru",use_doc_orientation_classify=False,use_doc_unwarping=False,use_textline_orientation=False)
-            for page in ocr.predict(str(path)):
-                for box,text in zip(page["rec_boxes"],page["rec_texts"]):
-                    l,t,r,b=map(int,box)
-                    parts=text.split()
-                    words=[[l,t,r-l,b-t,text]] if len(parts)==1 else []
-                    rows.append([l,t,r-l,b-t,text,words])
-        return rows
-result=recognize() if action=="ocr" else export() if action=="anki" else dictionary()
-print("RESULT:"+json.dumps(result))
+            ocr=PaddleOCR(lang=lang_key,use_doc_orientation_classify=False,use_doc_unwarping=False,use_textline_orientation=False)
+            _paddle_cache[lang_key]=ocr
+        src_img=None
+        try:
+            import numpy as np,cv2
+            arr=np.frombuffer(raw_bytes,dtype=np.uint8)
+            src_img=cv2.imdecode(arr,cv2.IMREAD_COLOR)
+        except Exception:
+            src_img=None
+        if src_img is not None:
+            pages=ocr.predict(src_img)
+        else:
+            with tempfile.TemporaryDirectory() as d:
+                path=Path(d)/"frame.png"
+                path.write_bytes(raw_bytes)
+                pages=list(ocr.predict(str(path)))
+        for page in pages:
+            for box,text in zip(page["rec_boxes"],page["rec_texts"]):
+                l,t,r,b=map(int,box)
+                parts=text.split()
+                words=[[l,t,r-l,b-t,text]] if len(parts)==1 else []
+                rows.append([l,t,r-l,b-t,text,words])
+    return rows
+if action=="ocr-daemon":
+    print("READY",flush=True)
+    for line in sys.stdin:
+        line=line.strip()
+        if not line:continue
+        try:
+            res=recognize_one(json.loads(line))
+            print("RESULT:"+json.dumps(res),flush=True)
+        except Exception as exc:
+            print("ERROR:"+json.dumps(str(exc)),flush=True)
+else:
+    arg=json.load(sys.stdin)
+    result=recognize_one(arg) if action=="ocr" else export() if action=="anki" else dictionary()
+    print("RESULT:"+json.dumps(result))

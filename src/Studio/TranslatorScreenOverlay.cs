@@ -38,6 +38,7 @@ internal sealed class TranslatorScreenOverlay : Window {
  readonly Button swapBtn;
  readonly Button recaptureBtn;
  readonly Button freezeBtn;
+ readonly Button seamlessBtn;
  readonly Button speakBtn;
  readonly Button copyBtn;
  readonly Button closeBtn;
@@ -46,6 +47,7 @@ internal sealed class TranslatorScreenOverlay : Window {
  readonly ProgressBar progress=new(){IsIndeterminate=true,Width=68,Height=3,Margin=new(0,0,8,0),VerticalAlignment=VerticalAlignment.Center,Visibility=Visibility.Collapsed};
  readonly TextBlock statusText=new(){FontSize=12,VerticalAlignment=VerticalAlignment.Center};
  readonly Button retryBtn;
+ readonly Button quickTranslateAltBtn;
 
  readonly IntPtr handle;
  readonly Action onRecapture;
@@ -56,12 +58,28 @@ internal sealed class TranslatorScreenOverlay : Window {
  readonly Action<string> onSpeak;
  readonly Action onRetry;
  readonly Action onClose;
+ Action onQuickTranslateAlt;
+ Action<bool> onToggleSeamless;
 
  ScreenCaptureResult currentCapture;
+ byte[] captureBgra;
+ int captureW,captureH,captureStride;
  ScreenTranslatedBlock[] currentBlocks=[];
+ string lastProviderCaption="";
+ bool lastWasRegion;
+ string pendingHintMessage,pendingHintButton;
  readonly List<Border> renderedCards=[];
  int selectedIndex=-1;
+ int topCardZIndex;
+ int dragCardIndex=-1;
+ Point dragCardOriginMouse;
+ double dragCardOriginLeft,dragCardOriginTop;
+ bool dragCardMoved;
  bool freezeEnabled=true;
+ bool seamlessEnabled;
+ int blockScalePercent=100;
+ int seamlessScalePercent=110;
+ bool preventOverlap;
  bool currentLight;
  bool speaking;
  bool dragging;
@@ -186,6 +204,19 @@ internal sealed class TranslatorScreenOverlay : Window {
   },"Заморозить кадр игры на время чтения перевода");
   freezeBtn.Margin=new(0,0,5,0);
 
+  seamlessBtn=MakeActionButton("sparkles","В тексте",()=>{
+   seamlessEnabled=!seamlessEnabled;
+   ApplyFreezeVisual();
+   ApplySeamlessButtonStyle();
+   onToggleSeamless?.Invoke(seamlessEnabled);
+   if(currentBlocks.Length>0) {
+    string hMsg=pendingHintMessage,hBtn=pendingHintButton;
+    ShowBlocks(currentBlocks,lastProviderCaption,lastWasRegion);
+    if(!string.IsNullOrEmpty(hMsg)&&!string.IsNullOrEmpty(hBtn))ShowSameLanguageHint(hMsg,hBtn);
+   }
+  },"Заменять буквы прямо в игре/программе без рамок (как в Lookupper)");
+  seamlessBtn.Margin=new(0,0,5,0);
+
   speakBtn=MakeIconButton("volume","Озвучить перевод",14,28);
   speakBtn.Margin=new(0,0,5,0);
   speakBtn.Click+=(_,_)=>{
@@ -207,6 +238,7 @@ internal sealed class TranslatorScreenOverlay : Window {
   hudRow.Children.Add(swapBtn);
   hudRow.Children.Add(recaptureBtn);
   hudRow.Children.Add(freezeBtn);
+  hudRow.Children.Add(seamlessBtn);
   hudRow.Children.Add(speakBtn);
   hudRow.Children.Add(copyBtn);
   hudRow.Children.Add(closeBtn);
@@ -222,10 +254,15 @@ internal sealed class TranslatorScreenOverlay : Window {
   retryBtn.Margin=new(8,0,0,0);
   retryBtn.Visibility=Visibility.Collapsed;
 
+  quickTranslateAltBtn=MakeActionButton("arrow","Перевести на EN",()=>onQuickTranslateAlt?.Invoke(),"Переключить направление и перевести экран");
+  quickTranslateAltBtn.Margin=new(8,0,0,0);
+  quickTranslateAltBtn.Visibility=Visibility.Collapsed;
+
   var statusRow=new StackPanel{Orientation=Orientation.Horizontal,VerticalAlignment=VerticalAlignment.Center};
   statusRow.Children.Add(progress);
   statusRow.Children.Add(statusText);
   statusRow.Children.Add(retryBtn);
+  statusRow.Children.Add(quickTranslateAltBtn);
 
   statusPill=new Border{
    CornerRadius=new(12),Padding=new(13,5,13,5),BorderThickness=new(1),Margin=new(0,8,0,0),
@@ -259,8 +296,10 @@ internal sealed class TranslatorScreenOverlay : Window {
 
  internal void OpenForCapture(ScreenCaptureResult capture,string languageCaption,bool canSwap,bool freeze,bool light,string speechEngine) {
   currentCapture=capture;
+  captureBgra=null;captureW=0;captureH=0;captureStride=0;
   freezeEnabled=freeze;
   currentBlocks=[];
+  pendingHintMessage=null;pendingHintButton=null;
   selectedIndex=-1;
   blocksCanvas.Children.Clear();
   renderedCards.Clear();
@@ -298,10 +337,45 @@ internal sealed class TranslatorScreenOverlay : Window {
   ApplySpeechButtonStyle();
  }
 
+ internal void ConfigureExtras(Action quickTranslateAlt,Action<bool> toggleSeamless=null,bool seamless=false,int blockScale=100,bool avoidOverlap=false,int seamlessScale=110) {
+  onQuickTranslateAlt=quickTranslateAlt;
+  onToggleSeamless=toggleSeamless;
+  seamlessEnabled=seamless;
+  blockScalePercent=Math.Clamp(blockScale<=0?100:blockScale,70,150);
+  seamlessScalePercent=Math.Clamp(seamlessScale<=0?110:seamlessScale,70,150);
+  preventOverlap=avoidOverlap;
+  ApplySeamlessButtonStyle();
+  ApplyFreezeVisual();
+ }
+
+ internal void ShowSameLanguageHint(string message,string buttonCaption) {
+  pendingHintMessage=message;
+  pendingHintButton=buttonCaption;
+  statusText.Text=message;
+  quickTranslateAltBtn.Content=TranslatorIcons.WithText("arrow",buttonCaption,12,12,true,gap:5);
+  AutomationProperties.SetName(quickTranslateAltBtn,buttonCaption);
+  quickTranslateAltBtn.Visibility=onQuickTranslateAlt!=null?Visibility.Visible:Visibility.Collapsed;
+  statusPill.Visibility=Visibility.Visible;
+ }
+
+ void EnsureCapturePixels() {
+  if(captureBgra!=null||currentCapture?.Bitmap==null)return;
+  try {
+   var bmp=currentCapture.Bitmap;
+   var bgra=bmp.Format==PixelFormats.Bgra32?bmp:new System.Windows.Media.Imaging.FormatConvertedBitmap(bmp,PixelFormats.Bgra32,null,0);
+   captureW=bgra.PixelWidth;captureH=bgra.PixelHeight;captureStride=captureW*4;
+   captureBgra=new byte[captureH*captureStride];
+   bgra.CopyPixels(captureBgra,captureStride,0);
+  }catch {
+   captureBgra=null;
+  }
+ }
+
  internal void ShowBusy(string message) {
   progress.Visibility=Visibility.Visible;
   statusText.Text=message;
   retryBtn.Visibility=Visibility.Collapsed;
+  quickTranslateAltBtn.Visibility=Visibility.Collapsed;
   statusPill.Visibility=Visibility.Visible;
   languagePill.IsEnabled=false;
   swapBtn.IsEnabled=false;
@@ -314,6 +388,7 @@ internal sealed class TranslatorScreenOverlay : Window {
   progress.Visibility=Visibility.Collapsed;
   statusText.Text=message;
   retryBtn.Visibility=canRetry?Visibility.Visible:Visibility.Collapsed;
+  quickTranslateAltBtn.Visibility=Visibility.Collapsed;
   statusPill.Visibility=Visibility.Visible;
   languagePill.IsEnabled=true;
   swapBtn.IsEnabled=true;
@@ -324,12 +399,19 @@ internal sealed class TranslatorScreenOverlay : Window {
 
  internal void ShowBlocks(ScreenTranslatedBlock[] blocks,string providerCaption,bool isRegion=false) {
   currentBlocks=blocks??[];
+  lastProviderCaption=providerCaption??"";
+  lastWasRegion=isRegion;
+  pendingHintMessage=null;pendingHintButton=null;
   selectedIndex=-1;
+  topCardZIndex=0;
+  dragCardIndex=-1;
+  dragCardMoved=false;
   blocksCanvas.Children.Clear();
   renderedCards.Clear();
 
   progress.Visibility=Visibility.Collapsed;
   retryBtn.Visibility=Visibility.Collapsed;
+  quickTranslateAltBtn.Visibility=Visibility.Collapsed;
   languagePill.IsEnabled=true;
   swapBtn.IsEnabled=true;
   recaptureBtn.IsEnabled=true;
@@ -347,78 +429,238 @@ internal sealed class TranslatorScreenOverlay : Window {
   double sx=currentCapture!=null&&currentCapture.PixelWidth>0?canvasW/currentCapture.PixelWidth:1.0;
   double sy=currentCapture!=null&&currentCapture.PixelHeight>0?canvasH/currentCapture.PixelHeight:1.0;
 
-  var cardBg=Brush(currentLight?"#FAFFFFFF":"#F7151722");
-  var cardBorder=Brush(currentLight?"#A89A84CC":"#AA7E6BB8");
-  var cardFg=Brush(currentLight?"#1D1E30":"#F6F5FF");
+  if(seamlessEnabled)EnsureCapturePixels();
+
+  var defaultCardBg=Brush(currentLight?"#FAFFFFFF":"#F7151722");
+  var defaultCardBorder=Brush(currentLight?"#A89A84CC":"#AA7E6BB8");
+  var defaultCardFg=Brush(currentLight?"#1D1E30":"#F6F5FF");
+  var hoverBorder=Brush(currentLight?"#6841C7":"#C4B2FF");
+  double cardScale=Math.Clamp(blockScalePercent,70,150)/100.0;
+  double seamlessScale=Math.Clamp(seamlessScalePercent,70,150)/100.0;
+  double activeScale=seamlessEnabled?seamlessScale:cardScale;
+  double topMinY=seamlessEnabled?4:76;
+  var originals=new Rect[currentBlocks.Length];
+  var placedRects=new Rect[currentBlocks.Length];
 
   for(int i=0;i<currentBlocks.Length;i++) {
    var blk=currentBlocks[i];
-   double x=Math.Max(8,blk.Source.X*sx-6);
-   double y=Math.Max(78,blk.Source.Y*sy-4);
-   double origW=Math.Max(80,blk.Source.Width*sx+16);
-   double origH=Math.Max(22,blk.Source.Height*sy+8);
-   double maxW=Math.Clamp(Math.Max(origW*1.25,240),180,Math.Max(240,canvasW-x-16));
-   double fontSize=Math.Clamp(origH*0.58,13,22);
-   if(blk.Translated.Length>120)fontSize=Math.Min(fontSize,15);
+   double rawW=Math.Max(16,blk.Source.Width*sx);
+   double rawH=Math.Max(12,blk.Source.Height*sy);
+   double padH=seamlessEnabled?6:Math.Clamp(16*cardScale,8,20);
+   double padV=seamlessEnabled?3:Math.Clamp(8*cardScale,4,12);
+   double origW=Math.Max(seamlessEnabled?22:80,rawW+padH);
+   double origH=Math.Max(seamlessEnabled?16:22,rawH+padV);
+   double x=Math.Max(seamlessEnabled?2:8,blk.Source.X*sx-(seamlessEnabled?2:6));
+   double y=Math.Max(topMinY,blk.Source.Y*sy-(seamlessEnabled?1:4));
+   double maxW=seamlessEnabled
+    ?Math.Clamp(Math.Max(origW*1.18,origW+28),Math.Max(origW,48),Math.Max(100,canvasW-x-6))
+    :Math.Clamp(Math.Max(origW*1.25,240),180,Math.Max(240,canvasW-x-16));
+
+   double lineDipH;
+   if(blk.Source.LineHeight>0) {
+    lineDipH=blk.Source.LineHeight*sy;
+   }else {
+    int explicitLines=Math.Max(1,blk.Source.Text.Split('\n').Length);
+    lineDipH=rawH/explicitLines;
+    if(explicitLines==1&&rawH>=34&&blk.Source.Text.Length>=24&&rawW/Math.Max(1,rawH)<10.0)
+     lineDipH=rawH/Math.Max(2,(int)Math.Round(rawH/22.0));
+   }
+   double fontSize;
+   if(seamlessEnabled) {
+    // Windows OCR tight glyph height is ~0.92..1.05x WPF Segoe UI FontSize -> 0.94 matches original size at 100%, 110% default is crisp and slightly larger.
+    fontSize=Math.Clamp(lineDipH*0.94*seamlessScale,10.5,42.0);
+    if(blk.Translated.Length>blk.Source.Text.Length*1.4&&blk.Translated.Length>24&&seamlessScale<=1.15)
+     fontSize=Math.Max(10.5,fontSize*0.93);
+   }else {
+    // Preserve classic readable card font sizing (13..22 px base) scaled by user's block scale slider.
+    double classicBase=Math.Clamp(Math.Max(22,lineDipH+8)*0.62,13.0,22.0);
+    if(blk.Translated.Length>120)classicBase=Math.Min(classicBase,15.0);
+    fontSize=Math.Clamp(classicBase*cardScale,10.0,34.0);
+   }
+
+   Brush cardBg=defaultCardBg,cardBorder=defaultCardBorder,cardFg=defaultCardFg;
+   if(seamlessEnabled) {
+    var sampled=TranslatorLiveStabilizer.SampleSeamlessColors(captureBgra,captureW,captureH,captureStride,blk.Source);
+    var sbBg=new SolidColorBrush(sampled.Background);sbBg.Freeze();
+    var sbFg=new SolidColorBrush(sampled.Foreground);sbFg.Freeze();
+    cardBg=sbBg;
+    cardFg=sbFg;
+    cardBorder=Brushes.Transparent;
+   }
 
    var textBlock=new TextBlock {
     Text=blk.Translated,
     Foreground=cardFg,
     FontSize=fontSize,
-    FontWeight=FontWeights.Medium,
+    FontWeight=seamlessEnabled?FontWeights.Normal:FontWeights.Medium,
     TextWrapping=TextWrapping.Wrap,
-    LineHeight=fontSize*1.28
+    LineHeight=fontSize*(seamlessEnabled?1.2:1.28),
+    VerticalAlignment=VerticalAlignment.Center
    };
    var card=new Border {
     Background=cardBg,
     BorderBrush=cardBorder,
-    BorderThickness=new(1.2),
-    CornerRadius=new(8),
-    Padding=new(9,5,9,6),
+    BorderThickness=new(seamlessEnabled?1.0:1.2),
+    CornerRadius=new(seamlessEnabled?2:8),
+    Padding=seamlessEnabled?new Thickness(3,1,4,1):new Thickness(Math.Clamp(9*activeScale,5,12),Math.Clamp(5*activeScale,3,8),Math.Clamp(9*activeScale,5,12),Math.Clamp(6*activeScale,3,9)),
     MinWidth=Math.Min(origW,maxW),
     MaxWidth=maxW,
     MinHeight=origH,
     Child=textBlock,
-    Cursor=Cursors.Hand,
-    ToolTip=$"Оригинал: {blk.Source.Text}\nКлик — выбрать · Двойной клик — копировать",
-    Effect=new DropShadowEffect{BlurRadius=12,ShadowDepth=2,Opacity=.38,Color=Colors.Black}
+    Cursor=Cursors.SizeAll,
+    ToolTip=$"Оригинал: {blk.Source.Text}\nПеретягивание - переместить · Клик - выбрать · Двойной клик - копировать",
+    Effect=seamlessEnabled?null:new DropShadowEffect{BlurRadius=10,ShadowDepth=2,Opacity=.34,Color=Colors.Black}
    };
    AutomationProperties.SetName(card,$"Перевод блока {i+1}");
 
    int idx=i;
-   card.MouseEnter+=(_,_)=>{if(selectedIndex!=idx)card.BorderBrush=Brush(currentLight?"#6841C7":"#C4B2FF");};
-   card.MouseLeave+=(_,_)=>{if(selectedIndex!=idx)card.BorderBrush=cardBorder;};
+   Brush idleBorder=cardBorder;
+   card.MouseEnter+=(_,_)=>{if(selectedIndex!=idx)card.BorderBrush=hoverBorder;};
+   card.MouseLeave+=(_,_)=>{if(selectedIndex!=idx&&dragCardIndex!=idx)card.BorderBrush=idleBorder;};
    card.MouseLeftButtonDown+=(_,e)=>{
     e.Handled=true;
+    Panel.SetZIndex(card,++topCardZIndex);
     if(e.ClickCount>=2) {
+     dragCardIndex=-1;
+     dragCardMoved=false;
      SelectBlock(idx);
      CopyCurrent();
-    }else {
-     SelectBlock(selectedIndex==idx?-1:idx);
+     return;
     }
+    dragCardIndex=idx;
+    dragCardMoved=false;
+    dragCardOriginMouse=e.GetPosition(blocksCanvas);
+    dragCardOriginLeft=Canvas.GetLeft(card);
+    dragCardOriginTop=Canvas.GetTop(card);
+    if(double.IsNaN(dragCardOriginLeft))dragCardOriginLeft=0;
+    if(double.IsNaN(dragCardOriginTop))dragCardOriginTop=0;
+    card.CaptureMouse();
+   };
+   card.MouseMove+=(_,e)=>{
+    if(dragCardIndex!=idx||!card.IsMouseCaptured)return;
+    e.Handled=true;
+    var pos=e.GetPosition(blocksCanvas);
+    double dx=pos.X-dragCardOriginMouse.X;
+    double dy=pos.Y-dragCardOriginMouse.Y;
+    if(!dragCardMoved&&Math.Abs(dx)<4&&Math.Abs(dy)<4)return;
+    if(!dragCardMoved) {
+     dragCardMoved=true;
+     SelectBlock(idx);
+    }
+    MoveCardTo(idx,dragCardOriginLeft+dx,dragCardOriginTop+dy);
+   };
+   card.MouseLeftButtonUp+=(_,e)=>{
+    if(dragCardIndex!=idx)return;
+    e.Handled=true;
+    bool moved=dragCardMoved;
+    dragCardIndex=-1;
+    dragCardMoved=false;
+    if(card.IsMouseCaptured)card.ReleaseMouseCapture();
+    if(!moved)SelectBlock(selectedIndex==idx?-1:idx);
+   };
+   card.LostMouseCapture+=(_,_)=>{
+    if(dragCardIndex==idx){dragCardIndex=-1;dragCardMoved=false;}
    };
 
-   double clampedX=Math.Clamp(x,8,Math.Max(8,canvasW-Math.Min(maxW,320)-12));
-   double clampedY=Math.Clamp(y,76,Math.Max(76,canvasH-origH-14));
-   Canvas.SetLeft(card,clampedX);
-   Canvas.SetTop(card,clampedY);
+   card.Measure(new Size(maxW,double.PositiveInfinity));
+   double measuredW=Math.Max(card.MinWidth,card.DesiredSize.Width);
+   double measuredH=Math.Max(card.MinHeight,card.DesiredSize.Height);
+   double clampedX=Math.Clamp(x,seamlessEnabled?2:6,Math.Max(seamlessEnabled?2:6,canvasW-measuredW-4));
+   double clampedY=Math.Clamp(y,topMinY,Math.Max(topMinY,canvasH-measuredH-4));
+   originals[i]=new Rect(clampedX,clampedY,measuredW,measuredH);
+   placedRects[i]=originals[i];
    blocksCanvas.Children.Add(card);
    renderedCards.Add(card);
   }
 
-  string modeLabel=isRegion?"область":$"{currentBlocks.Length} {PluralBlocks(currentBlocks.Length)}";
-  statusText.Text=$"{providerCaption} · {modeLabel} · выделите область мышью или Esc";
+  if(preventOverlap&&placedRects.Length>1) {
+   placedRects=ResolveBlockOverlaps(placedRects,originals,canvasW,canvasH,topMinY);
+  }
+  for(int i=0;i<renderedCards.Count;i++) {
+   Canvas.SetLeft(renderedCards[i],placedRects[i].X);
+   Canvas.SetTop(renderedCards[i],placedRects[i].Y);
+  }
+
+  string countLabel=$"{currentBlocks.Length} {PluralBlocks(currentBlocks.Length)}";
+  string modeLabel=isRegion?$"область · {countLabel}":countLabel;
+  statusText.Text=$"{providerCaption} · {modeLabel} · блоки можно перетягивать · выделите область или Esc";
   statusPill.Visibility=Visibility.Visible;
+ }
+
+ internal static Rect[] ResolveBlockOverlaps(Rect[] rects,Rect[] originals,double canvasW,double canvasH,double topMinY=4) {
+  if(rects==null||rects.Length<=1)return rects??[];
+  var result=(Rect[])rects.Clone();
+  var order=Enumerable.Range(0,result.Length)
+   .OrderBy(i=>originals[i].Top)
+   .ThenBy(i=>originals[i].Left)
+   .ToArray();
+  var placed=new List<int>(result.Length);
+  const double gapX=4.0,gapY=3.0;
+
+  foreach(int idx in order) {
+   var r=result[idx];
+   for(int iter=0;iter<8;iter++) {
+    int hit=-1;
+    foreach(int p in placed) {
+     var pr=result[p];
+     if(r.Left<pr.Right+1&&r.Right+1>pr.Left&&r.Top<pr.Bottom+1&&r.Bottom+1>pr.Top) {
+      hit=p;
+      break;
+     }
+    }
+    if(hit<0)break;
+    var prHit=result[hit];
+    double origCy=originals[idx].Top+originals[idx].Height*0.5;
+    double hitCy=originals[hit].Top+originals[hit].Height*0.5;
+    bool sameRow=Math.Abs(origCy-hitCy)<=Math.Max(originals[idx].Height,originals[hit].Height)*0.55;
+    if(sameRow&&originals[idx].Left>=originals[hit].Left-4) {
+     double tryX=prHit.Right+gapX;
+     if(tryX+r.Width<=canvasW-4){r.X=tryX;continue;}
+    }
+    double tryY=prHit.Bottom+gapY;
+    if(tryY+r.Height<=canvasH-4) {
+     r.Y=tryY;
+    }else {
+     double tryRight=prHit.Right+gapX;
+     if(tryRight+r.Width<=canvasW-4)r.X=tryRight;
+     else break;
+    }
+   }
+   r.X=Math.Clamp(r.X,4,Math.Max(4,canvasW-r.Width-4));
+   r.Y=Math.Clamp(r.Y,topMinY,Math.Max(topMinY,canvasH-r.Height-4));
+   result[idx]=r;
+   placed.Add(idx);
+  }
+  return result;
+ }
+
+ internal void MoveCardTo(int index,double targetX,double targetY) {
+  if(index<0||index>=renderedCards.Count)return;
+  var card=renderedCards[index];
+  double cw=ActualWidth>0?ActualWidth:Width;
+  double ch=ActualHeight>0?ActualHeight:Height;
+  double cardW=card.ActualWidth>0?card.ActualWidth:card.MinWidth;
+  double cardH=card.ActualHeight>0?card.ActualHeight:card.MinHeight;
+  double clampedX=Math.Clamp(targetX,4,Math.Max(4,cw-cardW-4));
+  double clampedY=Math.Clamp(targetY,4,Math.Max(4,ch-cardH-4));
+  Canvas.SetLeft(card,clampedX);
+  Canvas.SetTop(card,clampedY);
+  Panel.SetZIndex(card,++topCardZIndex);
+ }
+
+ internal Point GetCardPosition(int index) {
+  if(index<0||index>=renderedCards.Count)return new Point(double.NaN,double.NaN);
+  return new Point(Canvas.GetLeft(renderedCards[index]),Canvas.GetTop(renderedCards[index]));
  }
 
  void SelectBlock(int index) {
   selectedIndex=index;
-  var normal=Brush(currentLight?"#A89A84CC":"#AA7E6BB8");
+  var normal=seamlessEnabled?Brushes.Transparent:Brush(currentLight?"#A89A84CC":"#AA7E6BB8");
   var active=Brush(currentLight?"#6841C7":"#C4B2FF");
   for(int i=0;i<renderedCards.Count;i++) {
    bool isSel=i==selectedIndex;
    renderedCards[i].BorderBrush=isSel?active:normal;
-   renderedCards[i].BorderThickness=new(isSel?2.0:1.2);
+   renderedCards[i].BorderThickness=new(isSel?2.0:(seamlessEnabled?1.0:1.2));
   }
  }
 
@@ -435,8 +677,17 @@ internal sealed class TranslatorScreenOverlay : Window {
 
  void ApplyFreezeVisual() {
   freezeImage.Visibility=freezeEnabled?Visibility.Visible:Visibility.Collapsed;
-  scrim.Background=Brush(freezeEnabled?"#30080A14":"#08000000");
+  scrim.Background=Brush(freezeEnabled?(seamlessEnabled?"#06000000":"#30080A14"):"#08000000");
   ApplyFreezeButtonStyle();
+ }
+
+ void ApplySeamlessButtonStyle() {
+  var activeBg=Brush(currentLight?"#EFE8FF":"#2F284A");
+  var activeFg=Brush(currentLight?"#6841C7":"#D7C7FF");
+  var idleBg=Brush(currentLight?"#EAEBF5":"#26293B");
+  var idleFg=Brush(currentLight?"#202133":"#F4F4FB");
+  seamlessBtn.Background=seamlessEnabled?activeBg:idleBg;
+  seamlessBtn.Foreground=seamlessEnabled?activeFg:idleFg;
  }
 
  void ApplyTheme(bool light) {
@@ -470,7 +721,10 @@ internal sealed class TranslatorScreenOverlay : Window {
    btn.Background=control;
    btn.Foreground=fg;
   }
+  quickTranslateAltBtn.Background=accent;
+  quickTranslateAltBtn.Foreground=Brush(light?"#FFFFFF":"#211735");
   ApplyFreezeButtonStyle();
+  ApplySeamlessButtonStyle();
   ApplySpeechButtonStyle();
  }
 

@@ -56,7 +56,10 @@ internal static class TranslatorIcons {
   ["history"]="M 3 12 A 9 9 0 1 0 6 5.5 M 3 4 L 3 9 L 8 9 M 12 7 L 12 12 L 15.5 14",
   ["keyboard"]="M 3 6 L 21 6 Q 22 6 22 7 L 22 17 Q 22 18 21 18 L 3 18 Q 2 18 2 17 L 2 7 Q 2 6 3 6 M 6 10 L 6.3 10 M 10 10 L 10.3 10 M 14 10 L 14.3 10 M 18 10 L 18.3 10 M 7 14 L 17 14",
   ["chevron-right"]="M 9 6 L 15 12 L 9 18",
-  ["chevron-down"]="M 6 9 L 12 15 L 18 9"
+  ["chevron-down"]="M 6 9 L 12 15 L 18 9",
+  ["eye"]="M 2 12 Q 12 4 22 12 Q 12 20 2 12 M 15 12 A 3 3 0 1 0 9 12 A 3 3 0 1 0 15 12",
+  ["split"]="M 12 3 L 12 21 M 4 6 L 9 6 Q 10 6 10 7 L 10 17 Q 10 18 9 18 L 4 18 Q 3 18 3 17 L 3 7 Q 3 6 4 6 M 15 6 L 20 6 Q 21 6 21 7 L 21 17 Q 21 18 20 18 L 15 18 Q 14 18 14 17 L 14 7 Q 14 6 15 6",
+  ["minus"]="M 5 12 L 19 12"
  };
 
  static readonly Dictionary<string,Geometry> cache=new();

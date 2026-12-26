@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.IO;
 using System.Text;
 using System.Text.Json;
@@ -55,8 +56,66 @@ internal static class TranslationLibrary {
   if(p.ExitCode!=0||line==null)throw new IOException((await errors).Trim().Split('\n').LastOrDefault()??"Ошибка обработки.");
   return JsonSerializer.Deserialize<JsonElement>(line[7..]);
  }
+ static readonly SemaphoreSlim ocrDaemonGate=new(1,1);
+ static Process ocrDaemon;
+ static System.Threading.Timer ocrDaemonIdle;
+ static readonly TimeSpan OcrDaemonIdleTimeout=TimeSpan.FromSeconds(90);
+
+ static void KillOcrDaemonUnsafe() {
+  ocrDaemonIdle?.Dispose();ocrDaemonIdle=null;
+  if(ocrDaemon!=null) {
+   try{if(!ocrDaemon.HasExited)ocrDaemon.Kill(true);}catch{}
+   try{ocrDaemon.Dispose();}catch{}
+   ocrDaemon=null;
+  }
+ }
+ static void ScheduleOcrDaemonIdle() {
+  ocrDaemonIdle?.Dispose();
+  ocrDaemonIdle=new System.Threading.Timer(_=>{
+   if(!ocrDaemonGate.Wait(0))return;
+   try{KillOcrDaemonUnsafe();}
+   finally{ocrDaemonGate.Release();}
+  },null,OcrDaemonIdleTimeout,Timeout.InfiniteTimeSpan);
+ }
+ static async Task<JsonElement> RunWarmOcrAsync(string engine,byte[] bytes,string lang,CancellationToken cancel) {
+  string payload=JsonSerializer.Serialize(new{engine,bytes,lang});
+  await ocrDaemonGate.WaitAsync(cancel).ConfigureAwait(false);
+  try {
+   for(int attempt=0;attempt<2;attempt++) {
+    try {
+     if(ocrDaemon==null||ocrDaemon.HasExited) {
+      KillOcrDaemonUnsafe();
+      ocrDaemon=TranslationModels.Start(File.Exists(ToolsPython)?ToolsPython:"python.exe","-I","-X","utf8","-c",TranslationModels.Resource("TranslationTools.py"),"ocr-daemon");
+      string ready=await ocrDaemon.StandardOutput.ReadLineAsync(cancel).ConfigureAwait(false);
+      if(!string.Equals(ready,"READY",StringComparison.Ordinal)) {
+       string err=await ocrDaemon.StandardError.ReadToEndAsync(CancellationToken.None).ConfigureAwait(false);
+       KillOcrDaemonUnsafe();
+       throw new IOException(err.Trim().Split('\n').LastOrDefault()??"Не удалось запустить OCR-воркер.");
+      }
+     }
+     ocrDaemonIdle?.Change(Timeout.Infinite,Timeout.Infinite);
+     await ocrDaemon.StandardInput.WriteLineAsync(payload).ConfigureAwait(false);
+     await ocrDaemon.StandardInput.FlushAsync(cancel).ConfigureAwait(false);
+     string line=await ocrDaemon.StandardOutput.ReadLineAsync(cancel).ConfigureAwait(false);
+     if(line==null)throw new IOException("OCR-воркер неожиданно завершился.");
+     if(line.StartsWith("ERROR:",StringComparison.Ordinal))
+      throw new IOException(JsonSerializer.Deserialize<string>(line[6..])??"Ошибка OCR.");
+     if(!line.StartsWith("RESULT:",StringComparison.Ordinal))
+      throw new IOException("Неверный ответ OCR-воркера.");
+     ScheduleOcrDaemonIdle();
+     return JsonSerializer.Deserialize<JsonElement>(line[7..]);
+    }catch(OperationCanceledException) {
+     KillOcrDaemonUnsafe();
+     throw;
+    }catch when(attempt==0) {
+     KillOcrDaemonUnsafe();
+    }
+   }
+   throw new IOException("Не удалось выполнить OCR.");
+  }finally {ocrDaemonGate.Release();}
+ }
  internal static async Task<TranslatorOcrLayoutResult> Ocr(string engine,byte[] bytes,string lang,CancellationToken cancel,bool group){
-  var rows=await Run("ocr",new{engine,bytes,lang},cancel);
+  var rows=await RunWarmOcrAsync(engine,bytes,lang,cancel).ConfigureAwait(false);
   TranslatorOcrBlock Block(JsonElement v)=>new(v[0].GetDouble(),v[1].GetDouble(),v[2].GetDouble(),v[3].GetDouble(),v[4].GetString());
   var lines=rows.EnumerateArray().Select(Block).ToArray();
   return new(group?TranslatorOcr.GroupLinesIntoBlocks(lines):lines,lang,[],0,0){Words=rows.EnumerateArray().SelectMany(r=>r[5].EnumerateArray()).Select(Block).ToArray()};

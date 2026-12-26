@@ -1,5 +1,6 @@
 using System.IO;
 using System.Runtime.InteropServices;
+using System.Security.Cryptography;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
@@ -41,16 +42,32 @@ internal sealed class TranslatorImageWindow : Window {
  readonly Border clipboardNotice;
  readonly TextBlock clipboardNoticeText=new(){FontSize=12,FontWeight=FontWeights.SemiBold,VerticalAlignment=VerticalAlignment.Center};
  readonly Button pastePrimary;
+ readonly Button snipDropButton;
  readonly Button pickFileButton;
 
  readonly StackPanel workspace=new(){Visibility=Visibility.Collapsed};
  readonly Border imageCard;
- readonly Image previewImage=new(){MaxHeight=220,Stretch=Stretch.Uniform,HorizontalAlignment=HorizontalAlignment.Center};
+ readonly ScrollViewer previewScroll=new(){MaxHeight=360,HorizontalScrollBarVisibility=ScrollBarVisibility.Disabled,VerticalScrollBarVisibility=ScrollBarVisibility.Disabled,Background=Brushes.Transparent};
+ readonly Grid previewHost=new(){HorizontalAlignment=HorizontalAlignment.Center,VerticalAlignment=VerticalAlignment.Center};
+ readonly ScaleTransform previewZoom=new(1,1);
+ readonly Image originalPreviewLayer=new(){MaxHeight=344,Stretch=Stretch.Uniform,StretchDirection=StretchDirection.DownOnly,HorizontalAlignment=HorizontalAlignment.Center,Visibility=Visibility.Collapsed};
+ readonly Image previewImage=new(){MaxHeight=344,Stretch=Stretch.Uniform,StretchDirection=StretchDirection.DownOnly,HorizontalAlignment=HorizontalAlignment.Center};
+ readonly Rectangle splitDivider=new(){Width=2,Fill=Brushes.White,HorizontalAlignment=HorizontalAlignment.Left,IsHitTestVisible=false,Visibility=Visibility.Collapsed};
+ readonly DockPanel splitSliderBar=new(){Margin=new(0,8,0,0),Visibility=Visibility.Collapsed};
+ readonly TextBlock splitOrigLabel=new(){Text="Оригинал",FontSize=11,VerticalAlignment=VerticalAlignment.Center,Margin=new(0,0,8,0)};
+ readonly TextBlock splitTransLabel=new(){Text="Перевод",FontSize=11,VerticalAlignment=VerticalAlignment.Center,Margin=new(8,0,0,0)};
+ readonly Slider splitSlider=new(){Minimum=0,Maximum=100,Value=50,VerticalAlignment=VerticalAlignment.Center};
  readonly TextBlock imageMeta=new(){FontSize=11.5,VerticalAlignment=VerticalAlignment.Center,TextTrimming=TextTrimming.CharacterEllipsis};
  readonly StackPanel imageTogglePanel=new(){Orientation=Orientation.Horizontal,Visibility=Visibility.Collapsed};
  readonly Button showTranslatedImgBtn;
  readonly Button showOriginalImgBtn;
+ readonly Button showSplitImgBtn;
+ readonly Button copyTranslatedImgBtn;
  readonly Button saveTranslatedImgBtn;
+ readonly Button zoomOutBtn;
+ readonly Button zoomResetBtn;
+ readonly Button zoomInBtn;
+ readonly Button snipAnotherBtn;
  readonly Button pasteAnotherBtn;
  readonly Button pickAnotherBtn;
 
@@ -64,17 +81,19 @@ internal sealed class TranslatorImageWindow : Window {
  readonly Border sourceCard;
  readonly TextBlock sourceHeader=new(){Text="Распознанный текст",FontSize=11.5,FontWeight=FontWeights.SemiBold};
  readonly TextBox sourceBox=new(){TextWrapping=TextWrapping.Wrap,AcceptsReturn=true,BorderThickness=new(0),
-  Background=Brushes.Transparent,Padding=new(0),MaxHeight=92,VerticalScrollBarVisibility=ScrollBarVisibility.Auto,
+  Background=Brushes.Transparent,Padding=new(0),MaxHeight=96,VerticalScrollBarVisibility=ScrollBarVisibility.Auto,
   HorizontalScrollBarVisibility=ScrollBarVisibility.Disabled,MaxLength=TranslatorInput.Limit,FontSize=13.5};
  readonly Button speakSourceBtn;
  readonly Button applySourceBtn;
 
  readonly Border resultCard;
- readonly TextBlock resultHeader=new(){Text="Перевод",FontSize=11.5,FontWeight=FontWeights.SemiBold};
+ readonly TextBlock resultHeader=new(){Text="Перевод",FontSize=11.5,FontWeight=FontWeights.SemiBold,VerticalAlignment=VerticalAlignment.Center};
+ readonly TextBlock timingBadge=new(){FontSize=11,VerticalAlignment=VerticalAlignment.Center,Margin=new(8,0,0,0),Visibility=Visibility.Collapsed};
  readonly TextBox resultBox=new(){IsReadOnly=true,IsReadOnlyCaretVisible=false,TextWrapping=TextWrapping.Wrap,
-  BorderThickness=new(0),Background=Brushes.Transparent,Padding=new(0),MaxHeight=165,
+  BorderThickness=new(0),Background=Brushes.Transparent,Padding=new(0),MaxHeight=175,
   VerticalScrollBarVisibility=ScrollBarVisibility.Auto,FontSize=18};
  readonly ComboBox stylePicker=new(){MinWidth=120,Margin=new(0,0,8,0),DisplayMemberPath="Name",SelectedValuePath="Tone",Visibility=Visibility.Collapsed};
+ readonly Button saveWordBtn;
  readonly Button speakResultBtn;
  readonly Button copyResultBtn;
  readonly TextBlock copyFeedback=new(){FontSize=12,FontWeight=FontWeights.SemiBold,VerticalAlignment=VerticalAlignment.Center,Margin=new(0,0,8,0),Visibility=Visibility.Collapsed};
@@ -92,10 +111,16 @@ internal sealed class TranslatorImageWindow : Window {
  readonly Action onSpeakSource;
  readonly Action onSpeakResult;
  readonly Action onClose;
+ Action onSnipScreen;
+ Func<string,string,bool> onSaveWord;
 
  byte[] originalImageBytes;
  byte[] translatedImageBytes;
- bool showingTranslatedImage;
+ BitmapImage decodedOriginal;
+ BitmapImage decodedTranslated;
+ int imageViewMode; // 0 = original, 1 = translated, 2 = split
+ double zoomFactor=1.0;
+ bool wordSaved;
  string submittedSource="";
  string speakingTarget;
  bool currentLight;
@@ -105,6 +130,21 @@ internal sealed class TranslatorImageWindow : Window {
  internal bool OwnsHandle(IntPtr hwnd)=>hwnd!=IntPtr.Zero&&hwnd==handle;
  internal string CurrentSourceText=>sourceBox.Text.Trim();
  internal string CurrentResultText=>resultBox.Text.Trim();
+
+ internal void ConfigureExtras(Action snipScreen,Func<string,string,bool> saveWord) {
+  onSnipScreen=snipScreen;
+  onSaveWord=saveWord;
+  snipDropButton.Visibility=snipScreen!=null?Visibility.Visible:Visibility.Collapsed;
+  snipAnotherBtn.Visibility=snipScreen!=null?Visibility.Visible:Visibility.Collapsed;
+  saveWordBtn.Visibility=saveWord!=null?Visibility.Visible:Visibility.Collapsed;
+ }
+
+ internal void SetImageExtras(string timingCaption,bool saved) {
+  timingBadge.Text=timingCaption??"";
+  timingBadge.Visibility=string.IsNullOrWhiteSpace(timingCaption)?Visibility.Collapsed:Visibility.Visible;
+  wordSaved=saved;
+  ApplySaveWordStyle();
+ }
 
  internal TranslatorImageWindow(
   Action<TranslatorImagePayload> onImageLoaded,
@@ -136,8 +176,8 @@ internal sealed class TranslatorImageWindow : Window {
   SizeToContent=SizeToContent.Height;
   AllowsTransparency=true;
   AllowDrop=true;
-  Width=620;
-  MaxHeight=740;
+  Width=680;
+  MaxHeight=820;
   Background=Brushes.Transparent;
   FontFamily=new FontFamily("Segoe UI");
 
@@ -209,13 +249,17 @@ internal sealed class TranslatorImageWindow : Window {
   };
 
   pastePrimary=MakeActionButton("clipboard","Вставить из буфера · Ctrl + V",true,()=>PasteFromClipboard());
+  snipDropButton=MakeActionButton("crop","Вырезать область экрана",false,()=>onSnipScreen?.Invoke());
   pickFileButton=MakeActionButton("upload","Выбрать файл…",false,()=>PickImageFile());
   var dropButtons=new WrapPanel{HorizontalAlignment=HorizontalAlignment.Center,Margin=new(0,16,0,0)};
-  pastePrimary.Margin=new(0,0,8,0);
+  pastePrimary.Margin=new(0,0,8,6);
+  snipDropButton.Margin=new(0,0,8,6);
+  pickFileButton.Margin=new(0,0,0,6);
   dropButtons.Children.Add(pastePrimary);
+  dropButtons.Children.Add(snipDropButton);
   dropButtons.Children.Add(pickFileButton);
 
-  var dropStack=new StackPanel{Margin=new(22,26,22,26),HorizontalAlignment=HorizontalAlignment.Center};
+  var dropStack=new StackPanel{Margin=new(22,24,22,22),HorizontalAlignment=HorizontalAlignment.Center};
   dropStack.Children.Add(dropIconBadge);
   dropStack.Children.Add(dropTitle);
   dropStack.Children.Add(dropHint);
@@ -228,24 +272,50 @@ internal sealed class TranslatorImageWindow : Window {
   dropZone=new Border{CornerRadius=new(13),Child=dropGrid,Margin=new(0,2,0,0)};
 
   // Loaded image card
-  showTranslatedImgBtn=MakeMiniButton("Перевод",()=>ShowImageVariant(true));
-  showOriginalImgBtn=MakeMiniButton("Оригинал",()=>ShowImageVariant(false));
+  showTranslatedImgBtn=MakeMiniButton("На картинке",()=>SetImageViewMode(1));
+  showOriginalImgBtn=MakeMiniButton("Оригинал",()=>SetImageViewMode(0));
+  showSplitImgBtn=MakeMiniButton("Шторка",()=>SetImageViewMode(2));
+  AutomationProperties.SetName(showTranslatedImgBtn,"На картинке");
+  AutomationProperties.SetName(showOriginalImgBtn,"Оригинал");
+  AutomationProperties.SetName(showSplitImgBtn,"Шторка до и после");
+
+  copyTranslatedImgBtn=MakeIconButton("copy","Скопировать переведённую картинку",13,28);
+  copyTranslatedImgBtn.Margin=new(4,0,0,0);
+  copyTranslatedImgBtn.Click+=(_,_)=>CopyTranslatedImage();
   saveTranslatedImgBtn=MakeIconButton("download","Сохранить переведённую картинку",13,28);
-  saveTranslatedImgBtn.Margin=new(6,0,0,0);
+  saveTranslatedImgBtn.Margin=new(4,0,0,0);
   saveTranslatedImgBtn.Click+=(_,_)=>SaveTranslatedImage();
   imageTogglePanel.Children.Add(showTranslatedImgBtn);
   imageTogglePanel.Children.Add(showOriginalImgBtn);
+  imageTogglePanel.Children.Add(showSplitImgBtn);
+  imageTogglePanel.Children.Add(copyTranslatedImgBtn);
   imageTogglePanel.Children.Add(saveTranslatedImgBtn);
 
+  zoomOutBtn=MakeIconButton("minus","Уменьшить масштаб",12,26);
+  zoomOutBtn.Margin=new(6,0,0,0);
+  zoomOutBtn.Click+=(_,_)=>SetZoom(zoomFactor-0.25);
+  zoomResetBtn=MakeMiniButton("100%",()=>SetZoom(1.0));
+  zoomResetBtn.Margin=new(3,0,3,0);
+  AutomationProperties.SetName(zoomResetBtn,"Сбросить масштаб");
+  zoomInBtn=MakeIconButton("add","Увеличить масштаб",12,26);
+  zoomInBtn.Click+=(_,_)=>SetZoom(zoomFactor+0.25);
+
+  snipAnotherBtn=MakeIconButton("crop","Вырезать область экрана",13,28);
+  snipAnotherBtn.Margin=new(6,0,0,0);
+  snipAnotherBtn.Click+=(_,_)=>onSnipScreen?.Invoke();
   pasteAnotherBtn=MakeIconButton("clipboard","Вставить новую картинку (Ctrl + V)",13,28);
-  pasteAnotherBtn.Margin=new(6,0,0,0);
+  pasteAnotherBtn.Margin=new(4,0,0,0);
   pasteAnotherBtn.Click+=(_,_)=>PasteFromClipboard();
   pickAnotherBtn=MakeIconButton("upload","Выбрать другой файл",13,28);
-  pickAnotherBtn.Margin=new(5,0,0,0);
+  pickAnotherBtn.Margin=new(4,0,0,0);
   pickAnotherBtn.Click+=(_,_)=>PickImageFile();
 
   var imgBarRight=new StackPanel{Orientation=Orientation.Horizontal,VerticalAlignment=VerticalAlignment.Center};
   imgBarRight.Children.Add(imageTogglePanel);
+  imgBarRight.Children.Add(zoomOutBtn);
+  imgBarRight.Children.Add(zoomResetBtn);
+  imgBarRight.Children.Add(zoomInBtn);
+  imgBarRight.Children.Add(snipAnotherBtn);
   imgBarRight.Children.Add(pasteAnotherBtn);
   imgBarRight.Children.Add(pickAnotherBtn);
 
@@ -254,10 +324,32 @@ internal sealed class TranslatorImageWindow : Window {
   imgBar.Children.Add(imgBarRight);
   imgBar.Children.Add(imageMeta);
 
+  previewHost.LayoutTransform=previewZoom;
+  previewHost.Children.Add(originalPreviewLayer);
+  previewHost.Children.Add(previewImage);
+  previewHost.Children.Add(splitDivider);
+  previewImage.SizeChanged+=(_,_)=>UpdateSplitClip();
+  previewHost.SizeChanged+=(_,_)=>UpdateSplitClip();
+  previewScroll.Content=previewHost;
+  previewScroll.PreviewMouseWheel+=(_,e)=>{
+   if((Keyboard.Modifiers&ModifierKeys.Control)==0)return;
+   e.Handled=true;
+   SetZoom(zoomFactor+(e.Delta>0?0.25:-0.25));
+  };
+
+  DockPanel.SetDock(splitOrigLabel,Dock.Left);
+  DockPanel.SetDock(splitTransLabel,Dock.Right);
+  splitSliderBar.Children.Add(splitOrigLabel);
+  splitSliderBar.Children.Add(splitTransLabel);
+  splitSliderBar.Children.Add(splitSlider);
+  splitSlider.ValueChanged+=(_,_)=>UpdateSplitClip();
+  AutomationProperties.SetName(splitSlider,"Шторка сравнения оригинала и перевода");
+
   var imgStack=new StackPanel();
   imgStack.Children.Add(imgBar);
-  var imgFrame=new Border{CornerRadius=new(9),ClipToBounds=true,Child=previewImage};
+  var imgFrame=new Border{CornerRadius=new(9),ClipToBounds=true,Child=previewScroll};
   imgStack.Children.Add(imgFrame);
+  imgStack.Children.Add(splitSliderBar);
   imageCard=new Border{CornerRadius=new(12),Padding=new(12,10,12,12),BorderThickness=new(1),Child=imgStack};
 
   // Status + errors
@@ -278,6 +370,8 @@ internal sealed class TranslatorImageWindow : Window {
   applySourceBtn.Visibility=Visibility.Collapsed;
   applySourceBtn.Click+=(_,_)=>SubmitSourceEdit();
 
+  sourceBox.Template=BorderlessTextBoxTemplate();
+  resultBox.Template=BorderlessTextBoxTemplate();
   sourceBox.TextChanged+=(_,_)=>{if(!updating)UpdateApplyVisibility();};
   sourceBox.PreviewKeyDown+=(_,e)=>{
    if(e.Key==Key.Enter&&(Keyboard.Modifiers&ModifierKeys.Shift)==0) {
@@ -301,6 +395,13 @@ internal sealed class TranslatorImageWindow : Window {
   sourceCard=new Border{CornerRadius=new(12),Padding=new(12,10,12,10),BorderThickness=new(1),Margin=new(0,10,0,0),Child=srcStack,Visibility=Visibility.Collapsed};
 
   // Result translation card
+  saveWordBtn=MakeIconButton("star","Сохранить в «Мои слова»",14,30);
+  saveWordBtn.Margin=new(0,0,6,0);
+  saveWordBtn.Visibility=Visibility.Collapsed;
+  saveWordBtn.Click+=(_,_)=>{
+   if(onSaveWord==null||string.IsNullOrWhiteSpace(CurrentResultText))return;
+   if(onSaveWord(CurrentSourceText,CurrentResultText)){wordSaved=true;ApplySaveWordStyle();}
+  };
   speakResultBtn=MakeIconButton("volume","Озвучить перевод",14,30);
   speakResultBtn.Margin=new(0,0,6,0);
   speakResultBtn.Click+=(_,_)=>onSpeakResult();
@@ -312,12 +413,16 @@ internal sealed class TranslatorImageWindow : Window {
   AutomationProperties.SetName(stylePicker,"Стиль перевода");
   AutomationProperties.SetName(resultBox,"Перевод текста с картинки");
 
+  var resHeadRow=new StackPanel{Orientation=Orientation.Horizontal,VerticalAlignment=VerticalAlignment.Center};
+  resHeadRow.Children.Add(resultHeader);
+  resHeadRow.Children.Add(timingBadge);
   var resHeadDock=new DockPanel{Margin=new(0,0,0,6)};
-  resHeadDock.Children.Add(resultHeader);
+  resHeadDock.Children.Add(resHeadRow);
 
   var resFooter=new DockPanel{Margin=new(0,10,0,0)};
   var resActions=new StackPanel{Orientation=Orientation.Horizontal,VerticalAlignment=VerticalAlignment.Center};
   resActions.Children.Add(copyFeedback);
+  resActions.Children.Add(saveWordBtn);
   resActions.Children.Add(speakResultBtn);
   resActions.Children.Add(copyResultBtn);
   DockPanel.SetDock(resActions,Dock.Right);
@@ -343,7 +448,7 @@ internal sealed class TranslatorImageWindow : Window {
    Content=bodyContent,
    VerticalScrollBarVisibility=ScrollBarVisibility.Auto,
    HorizontalScrollBarVisibility=ScrollBarVisibility.Disabled,
-   MaxHeight=650
+   MaxHeight=730
   };
 
   var shell=new DockPanel();
@@ -426,19 +531,32 @@ internal sealed class TranslatorImageWindow : Window {
  internal void ShowImagePreview(byte[] bytes,string label) {
   originalImageBytes=bytes;
   translatedImageBytes=null;
-  showingTranslatedImage=false;
+  decodedTranslated=null;
+  imageViewMode=0;
+  wordSaved=false;
+  timingBadge.Visibility=Visibility.Collapsed;
   imageTogglePanel.Visibility=Visibility.Collapsed;
+  splitSliderBar.Visibility=Visibility.Collapsed;
+  originalPreviewLayer.Visibility=Visibility.Collapsed;
+  splitDivider.Visibility=Visibility.Collapsed;
+  previewImage.Clip=null;
+  SetZoom(1.0);
   imageMeta.Text=label;
   try {
-   previewImage.Source=TranslatorOcr.DecodeImage(bytes);
+   decodedOriginal=TranslatorOcr.DecodeImage(bytes);
+   previewImage.Source=decodedOriginal;
+   originalPreviewLayer.Source=decodedOriginal;
   }catch {
+   decodedOriginal=null;
    previewImage.Source=null;
+   originalPreviewLayer.Source=null;
   }
   dropZone.Visibility=Visibility.Collapsed;
   workspace.Visibility=Visibility.Visible;
   sourceCard.Visibility=Visibility.Collapsed;
   resultCard.Visibility=Visibility.Collapsed;
   copyFeedback.Visibility=Visibility.Collapsed;
+  ApplySaveWordStyle();
   UpdateLayout();
  }
 
@@ -472,11 +590,14 @@ internal sealed class TranslatorImageWindow : Window {
 
   if(translatedImage!=null&&translatedImage.Length>0) {
    translatedImageBytes=translatedImage;
-   imageTogglePanel.Visibility=Visibility.Visible;
-   ShowImageVariant(true);
+   try{decodedTranslated=TranslatorOcr.DecodeImage(translatedImage);}catch{decodedTranslated=null;}
+   imageTogglePanel.Visibility=decodedTranslated!=null?Visibility.Visible:Visibility.Collapsed;
+   SetImageViewMode(decodedTranslated!=null?1:0);
   }else {
    translatedImageBytes=null;
+   decodedTranslated=null;
    imageTogglePanel.Visibility=Visibility.Collapsed;
+   SetImageViewMode(0);
   }
 
   submittedSource=(recognizedSource??"").Trim();
@@ -517,14 +638,42 @@ internal sealed class TranslatorImageWindow : Window {
  internal void ResetToDropZone() {
   originalImageBytes=null;
   translatedImageBytes=null;
-  showingTranslatedImage=false;
+  decodedOriginal=null;
+  decodedTranslated=null;
+  imageViewMode=0;
+  wordSaved=false;
   previewImage.Source=null;
+  originalPreviewLayer.Source=null;
+  previewImage.Clip=null;
+  splitSliderBar.Visibility=Visibility.Collapsed;
+  splitDivider.Visibility=Visibility.Collapsed;
+  originalPreviewLayer.Visibility=Visibility.Collapsed;
+  SetZoom(1.0);
   submittedSource="";
   sourceBox.Text="";
   resultBox.Text="";
+  timingBadge.Visibility=Visibility.Collapsed;
   workspace.Visibility=Visibility.Collapsed;
   dropZone.Visibility=Visibility.Visible;
   RefreshClipboardHint();
+ }
+
+ internal bool TryAutoPasteFreshClipboard(ref string lastHash) {
+  try {
+   if(!Clipboard.ContainsImage())return false;
+   var bmp=Clipboard.GetImage();
+   if(bmp==null)return false;
+   byte[] png=TranslatorOcr.EncodeBitmapSourceAsPng(bmp);
+   string hash=Convert.ToHexString(SHA256.HashData(png));
+   if(string.Equals(hash,lastHash,StringComparison.Ordinal))return false;
+   lastHash=hash;
+   string label=$"Из буфера · {bmp.PixelWidth}×{bmp.PixelHeight}";
+   ShowImagePreview(png,label);
+   onImageLoaded?.Invoke(new(png,"image/png",label));
+   return true;
+  }catch(ExternalException) {
+   return false;
+  }
  }
 
  internal Rect GetWindowScreenRect() {
@@ -542,18 +691,69 @@ internal sealed class TranslatorImageWindow : Window {
    Math.Max(1,(bottomRight.X-topLeft.X)/dpi.DpiScaleX),Math.Max(1,(bottomRight.Y-topLeft.Y)/dpi.DpiScaleY));
  }
 
- void ShowImageVariant(bool translated) {
-  showingTranslatedImage=translated&&translatedImageBytes!=null;
-  byte[] data=showingTranslatedImage?translatedImageBytes:originalImageBytes;
-  if(data!=null) {
-   try{previewImage.Source=TranslatorOcr.DecodeImage(data);}catch{}
+ void SetImageViewMode(int mode) {
+  if(decodedTranslated==null)mode=0;
+  imageViewMode=mode;
+  if(mode==0) {
+   originalPreviewLayer.Visibility=Visibility.Collapsed;
+   splitDivider.Visibility=Visibility.Collapsed;
+   splitSliderBar.Visibility=Visibility.Collapsed;
+   previewImage.Clip=null;
+   previewImage.Source=decodedOriginal;
+  }else if(mode==1) {
+   originalPreviewLayer.Visibility=Visibility.Collapsed;
+   splitDivider.Visibility=Visibility.Collapsed;
+   splitSliderBar.Visibility=Visibility.Collapsed;
+   previewImage.Clip=null;
+   previewImage.Source=decodedTranslated;
+  }else {
+   originalPreviewLayer.Source=decodedOriginal;
+   originalPreviewLayer.Visibility=Visibility.Visible;
+   previewImage.Source=decodedTranslated;
+   splitDivider.Visibility=Visibility.Visible;
+   splitSliderBar.Visibility=Visibility.Visible;
+   UpdateSplitClip();
   }
   ApplyToggleStyles();
  }
 
+ void UpdateSplitClip() {
+  if(imageViewMode!=2){previewImage.Clip=null;return;}
+  double w=previewImage.ActualWidth>0?previewImage.ActualWidth:previewHost.ActualWidth;
+  double h=previewImage.ActualHeight>0?previewImage.ActualHeight:previewHost.ActualHeight;
+  if(w<=0||h<=0)return;
+  double splitX=w*(splitSlider.Value/100.0);
+  previewImage.Clip=new RectangleGeometry(new Rect(splitX,0,Math.Max(0,w-splitX),h));
+  splitDivider.Margin=new Thickness(splitX-1,0,0,0);
+  splitDivider.Height=h;
+ }
+
+ void SetZoom(double factor) {
+  zoomFactor=Math.Clamp(Math.Round(factor*4)/4.0,0.5,3.0);
+  previewZoom.ScaleX=zoomFactor;
+  previewZoom.ScaleY=zoomFactor;
+  var sb=zoomFactor>1.01?ScrollBarVisibility.Auto:ScrollBarVisibility.Disabled;
+  previewScroll.HorizontalScrollBarVisibility=sb;
+  previewScroll.VerticalScrollBarVisibility=sb;
+  zoomResetBtn.Content=$"{(int)Math.Round(zoomFactor*100)}%";
+  Dispatcher.BeginInvoke(new Action(UpdateSplitClip),System.Windows.Threading.DispatcherPriority.Loaded);
+ }
+
+ void CopyTranslatedImage() {
+  var img=decodedTranslated??decodedOriginal;
+  if(img==null)return;
+  try {
+   Clipboard.SetImage(img);
+   copyTranslatedImgBtn.Content=TranslatorIcons.Create("check",13,Brush("#36D399"));
+   var timer=new System.Windows.Threading.DispatcherTimer{Interval=TimeSpan.FromMilliseconds(1400)};
+   timer.Tick+=(_,_)=>{timer.Stop();copyTranslatedImgBtn.Content=TranslatorIcons.Create("copy",13);};
+   timer.Start();
+  }catch(ExternalException){}
+ }
+
  void RefreshClipboardHint() {
   bool has=HasClipboardImageOrImageFile();
-  clipboardNoticeText.Text="В буфере есть картинка — нажмите Ctrl + V";
+  clipboardNoticeText.Text="В буфере есть картинка - нажмите Ctrl + V";
   clipboardNotice.Visibility=has?Visibility.Visible:Visibility.Collapsed;
  }
 
@@ -673,7 +873,7 @@ internal sealed class TranslatorImageWindow : Window {
   if(string.IsNullOrWhiteSpace(resultBox.Text))return;
   try {
    Clipboard.SetText(resultBox.Text);
-   copyFeedback.Text="Скопировано";
+   copyFeedback.Text="✓ Скопировано";
    copyFeedback.Visibility=Visibility.Visible;
   }catch(ExternalException) {
    copyFeedback.Text="Ошибка копирования";
@@ -725,6 +925,10 @@ internal sealed class TranslatorImageWindow : Window {
   imageCard.Background=well;
   imageCard.BorderBrush=border;
   imageMeta.Foreground=muted;
+  splitOrigLabel.Foreground=muted;
+  splitTransLabel.Foreground=accent;
+  splitDivider.Fill=accent;
+  timingBadge.Foreground=muted;
 
   progress.Foreground=accent;
   progress.Background=control;
@@ -747,12 +951,13 @@ internal sealed class TranslatorImageWindow : Window {
   retryBtn.Background=accent;retryBtn.Foreground=accentText;
   applySourceBtn.Background=accent;applySourceBtn.Foreground=accentText;
 
-  foreach(var btn in new[]{pickFileButton,configureBtn,settingsButton,closeButton,quickSwap,pasteAnotherBtn,pickAnotherBtn,saveTranslatedImgBtn,speakSourceBtn,speakResultBtn}) {
+  foreach(var btn in new[]{pickFileButton,snipDropButton,configureBtn,settingsButton,closeButton,quickSwap,snipAnotherBtn,pasteAnotherBtn,pickAnotherBtn,copyTranslatedImgBtn,saveTranslatedImgBtn,zoomOutBtn,zoomResetBtn,zoomInBtn,speakSourceBtn,speakResultBtn}) {
    btn.Background=control;
    btn.Foreground=fg;
   }
   ApplyToggleStyles();
   ApplySpeechButtonStyle();
+  ApplySaveWordStyle();
  }
 
  void ApplyToggleStyles() {
@@ -760,10 +965,33 @@ internal sealed class TranslatorImageWindow : Window {
   var activeFg=Brush(currentLight?"#FFFFFF":"#211735");
   var idleBg=Brush(currentLight?"#EAEBF5":"#282C3E");
   var idleFg=Brush(currentLight?"#202133":"#F4F4FB");
-  showTranslatedImgBtn.Background=showingTranslatedImage?activeBg:idleBg;
-  showTranslatedImgBtn.Foreground=showingTranslatedImage?activeFg:idleFg;
-  showOriginalImgBtn.Background=!showingTranslatedImage?activeBg:idleBg;
-  showOriginalImgBtn.Foreground=!showingTranslatedImage?activeFg:idleFg;
+  showTranslatedImgBtn.Background=imageViewMode==1?activeBg:idleBg;
+  showTranslatedImgBtn.Foreground=imageViewMode==1?activeFg:idleFg;
+  showOriginalImgBtn.Background=imageViewMode==0?activeBg:idleBg;
+  showOriginalImgBtn.Foreground=imageViewMode==0?activeFg:idleFg;
+  showSplitImgBtn.Background=imageViewMode==2?activeBg:idleBg;
+  showSplitImgBtn.Foreground=imageViewMode==2?activeFg:idleFg;
+ }
+
+ void ApplySaveWordStyle() {
+  var activeBg=Brush(currentLight?"#6841C7":"#C4B2FF");
+  var activeFg=Brush(currentLight?"#FFFFFF":"#211735");
+  var idleBg=Brush(currentLight?"#EAEBF5":"#282C3E");
+  var idleFg=Brush(currentLight?"#202133":"#F4F4FB");
+  saveWordBtn.Background=wordSaved?activeBg:idleBg;
+  saveWordBtn.Foreground=wordSaved?activeFg:idleFg;
+  saveWordBtn.ToolTip=wordSaved?"Сохранено в «Мои слова»":"Сохранить в «Мои слова»";
+ }
+
+ static ControlTemplate BorderlessTextBoxTemplate() {
+  var template=new ControlTemplate(typeof(TextBox));
+  var host=new FrameworkElementFactory(typeof(ScrollViewer));
+  host.Name="PART_ContentHost";
+  host.SetValue(Control.BackgroundProperty,Brushes.Transparent);
+  host.SetValue(Control.BorderThicknessProperty,new Thickness(0));
+  host.SetValue(Control.PaddingProperty,new Thickness(0));
+  template.VisualTree=host;
+  return template;
  }
 
  void ApplySpeechButtonStyle() {
