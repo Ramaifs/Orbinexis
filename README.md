@@ -8,7 +8,7 @@
 
 <p>
   <a href="https://github.com/Ramaifs/Orbinexis/releases/latest">
-    <img src="https://img.shields.io/badge/Release-v3.1.0-8B78E6?style=for-the-badge&logo=github" alt="Release v3.1.0" />
+    <img src="https://img.shields.io/badge/Release-v3.2.0-8B78E6?style=for-the-badge&logo=github" alt="Release v3.2.0" />
   </a>
   <img src="https://img.shields.io/badge/Windows-10%20%7C%2011%20x64-0078D6?style=for-the-badge&logo=windows11&logoColor=white" alt="Windows 10 / 11" />
   <img src="https://img.shields.io/badge/.NET-10.0%20WPF-512BD4?style=for-the-badge&logo=dotnet&logoColor=white" alt=".NET 10 WPF" />
@@ -192,11 +192,11 @@ Orbinexis Studio поставляется с 6 продуманными цвет
 
 Скачайте последний релиз со страницы [GitHub Releases](https://github.com/Ramaifs/Orbinexis/releases/latest).
 
-1. **Установщик (`OrbinexisStudio-v3.1.0-Setup.exe`)** - рекомендуется для повседневной работы.\
+1. **Установщик (`OrbinexisStudio-v3.2.0-Setup.exe`)** - рекомендуется для повседневной работы.\
    Позволяет выбрать папку, стандартные примеры меню или чистую установку без профилей, а также поддерживает **автоматическое обновление** прямо из Studio с проверкой `SHA-256`.
-2. **Портативный архив (`OrbinexisStudio-v3.1.0-Portable.zip`)** - распакуйте в любую папку и запустите `Studio.exe`.\
+2. **Портативный архив (`OrbinexisStudio-v3.2.0-Portable.zip`)** - распакуйте в любую папку и запустите `Studio.exe`.\
    Содержит стартовые нейтральные меню и уведомляет о выходе новых версий ссылкой на GitHub.
-3. **Чистая портативная сборка (`OrbinexisStudio-v3.1.0-Clean-Portable.zip`)** - без предустановленных профилей.\
+3. **Чистая портативная сборка (`OrbinexisStudio-v3.2.0-Clean-Portable.zip`)** - без предустановленных профилей.\
    При первом запуске откроется мастер первоначальной настройки, где можно создать своё меню с нуля или использовать только модуль переводчика.
 
 ---

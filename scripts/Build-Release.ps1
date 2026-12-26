@@ -2,7 +2,7 @@
     [string]$SourcePackage = "dist\OrbinexisStudio-V3.1-Translation",
     [string]$ReleaseOutput = "dist\Release-v3.1",
     [string]$PersonalInstallDir = "",
-    [string]$Version = "3.1.0",
+    [string]$Version = "3.2.0",
     [string]$RepoUrl = "https://github.com/Ramaifs/Orbinexis"
 )
 
