@@ -212,7 +212,7 @@
            <Border x:Name="ThumbSurface" Background="{DynamicResource OrbitStroke}" CornerRadius="3" />
            <ControlTemplate.Triggers>
             <Trigger Property="IsMouseOver" Value="True">
-             <Setter TargetName="ThumbSurface" Property="Background" Value="{DynamicResource OrbitMuted}" />
+             <Setter TargetName="ThumbSurface" Property="Background" Value="{DynamicResource OrbitSelectionBorder}" />
             </Trigger>
             <Trigger Property="IsDragging" Value="True">
              <Setter TargetName="ThumbSurface" Property="Background" Value="{DynamicResource OrbitFocus}" />
@@ -522,7 +522,7 @@
       </Trigger>
       <Trigger Property="IsSelected" Value="True">
        <Setter TargetName="Row" Property="Background" Value="{DynamicResource OrbitSelection}" />
-       <Setter TargetName="Row" Property="BorderBrush" Value="{DynamicResource OrbitStroke}" />
+       <Setter TargetName="Row" Property="BorderBrush" Value="{DynamicResource OrbitSelectionBorder}" />
       </Trigger>
       <Trigger Property="IsKeyboardFocused" Value="True">
        <Setter TargetName="Row" Property="BorderBrush" Value="{DynamicResource OrbitStroke}" />
@@ -581,7 +581,7 @@
       </Trigger>
       <Trigger Property="IsSelected" Value="True">
        <Setter TargetName="Row" Property="Background" Value="{DynamicResource OrbitSelection}" />
-       <Setter TargetName="Row" Property="BorderBrush" Value="{DynamicResource OrbitStroke}" />
+       <Setter TargetName="Row" Property="BorderBrush" Value="{DynamicResource OrbitSelectionBorder}" />
       </Trigger>
       <Trigger Property="IsKeyboardFocused" Value="True">
        <Setter TargetName="Row" Property="BorderBrush" Value="{DynamicResource OrbitStroke}" />
@@ -717,9 +717,9 @@
    <Setter.Value>
     <ControlTemplate TargetType="CheckBox">
      <Grid>
-      <Border x:Name="Row" Background="Transparent" CornerRadius="6" Padding="{TemplateBinding Padding}" Tag="{DynamicResource {x:Static SystemParameters.ClientAreaAnimationKey}}">
+      <Border x:Name="Row" Background="Transparent" BorderBrush="Transparent" BorderThickness="1" CornerRadius="10" Padding="{TemplateBinding Padding}" Tag="{DynamicResource {x:Static SystemParameters.ClientAreaAnimationKey}}">
        <DockPanel>
-        <Border x:Name="Track" DockPanel.Dock="Right" Width="40" Height="22" CornerRadius="11" BorderThickness="1" BorderBrush="{DynamicResource OrbitMuted}" Background="{DynamicResource OrbitControl}" Margin="10,0,0,0" VerticalAlignment="Center">
+        <Border x:Name="Track" DockPanel.Dock="Right" Width="40" Height="22" CornerRadius="11" BorderThickness="1" BorderBrush="{DynamicResource OrbitMuted}" Background="{DynamicResource OrbitControl}" Margin="12,0,0,0" VerticalAlignment="Center">
          <Ellipse x:Name="Thumb" Width="14" Height="14" Margin="3,0,0,0" HorizontalAlignment="Left" Fill="{DynamicResource OrbitText}">
           <Ellipse.RenderTransform>
            <TranslateTransform />
@@ -729,17 +729,20 @@
         <ContentPresenter VerticalAlignment="Center" RecognizesAccessKey="True" />
        </DockPanel>
       </Border>
-      <Border x:Name="FocusRing" CornerRadius="6" BorderThickness="2" IsHitTestVisible="False" />
+      <Border x:Name="FocusRing" CornerRadius="10" BorderThickness="1.5" BorderBrush="Transparent" IsHitTestVisible="False" />
      </Grid>
      <ControlTemplate.Triggers>
       <Trigger Property="IsMouseOver" Value="True">
        <Setter TargetName="Row" Property="Background" Value="{DynamicResource OrbitControl}" />
+       <Setter TargetName="Row" Property="BorderBrush" Value="{DynamicResource OrbitStroke}" />
       </Trigger>
       <Trigger Property="IsPressed" Value="True">
        <Setter TargetName="Row" Property="Background" Value="{DynamicResource OrbitSelection}" />
+       <Setter TargetName="Row" Property="BorderBrush" Value="{DynamicResource OrbitStroke}" />
       </Trigger>
       <Trigger Property="IsChecked" Value="True">
        <Setter TargetName="Track" Property="Background" Value="{DynamicResource OrbitAccent}" />
+       <Setter TargetName="Track" Property="BorderBrush" Value="{DynamicResource OrbitAccent}" />
        <Setter TargetName="Thumb" Property="Fill" Value="{DynamicResource OrbitAccentText}" />
        <Setter TargetName="Thumb" Property="RenderTransform">
         <Setter.Value>
@@ -776,7 +779,8 @@
        </MultiDataTrigger.EnterActions>
       </MultiDataTrigger>
       <Trigger Property="IsKeyboardFocused" Value="True">
-       <Setter TargetName="FocusRing" Property="BorderBrush" Value="{DynamicResource OrbitControlFocus}" />
+       <Setter TargetName="Row" Property="Background" Value="{DynamicResource OrbitControl}" />
+       <Setter TargetName="FocusRing" Property="BorderBrush" Value="{DynamicResource OrbitStroke}" />
       </Trigger>
       <Trigger Property="Validation.HasError" Value="True">
        <Setter TargetName="FocusRing" Property="BorderBrush" Value="{DynamicResource OrbitError}" />

@@ -11,12 +11,22 @@ using System.Text.Json.Nodes;
 namespace Studio;
 
 public sealed partial class StudioWindow {
- enum EditorLayoutMode { Standard, Compact, Focus, Expert, Custom }
  enum EditorViewMode { Editor, Preview, List }
- sealed record EditorPanels(double Left,double Right,double ListHeight,bool TreeOpen=true,bool InspectorOpen=true);
+ sealed record EditorPanels(double Left,double Right,double ListHeight,bool TreeOpen=true,bool InspectorOpen=true,double Zoom=1.0);
+ sealed record LayoutPresetItem(string Name,bool BuiltIn,bool Modified) {
+  public string Label=>Modified?Name+" *":Name;
+  public override string ToString()=>Label;
+ }
  sealed record CanvasMenuItem(int Index,string Label);
  sealed record SectorKeyOption(string Value,string Label);
  static readonly EditorPanels standardPanels=new(248,316,300);
+ static readonly (string Name,EditorPanels Panels)[] BuiltInLayoutPresets=[
+  ("Standard",standardPanels),
+  ("Compact",new EditorPanels(164,244,120)),
+  ("Comfort",standardPanels with {TreeOpen=false,InspectorOpen=false}),
+  ("Expert",new EditorPanels(178,268,180))
+ ];
+ static readonly HashSet<string> BuiltInPresetNames=new(BuiltInLayoutPresets.Select(p=>p.Name),StringComparer.OrdinalIgnoreCase);
  static readonly SectorKeyOption[] standardSectorKeys=[
   new("","Без клавиши"),
   new("1","1"),new("2","2"),new("3","3"),new("4","4"),new("5","5"),
@@ -26,7 +36,7 @@ public sealed partial class StudioWindow {
   new("z","Z"),new("x","X"),new("c","C"),new("v","V"),
   new("Backspace","Backspace"),new("Space","Space"),new("Tab","Tab"),new("Enter","Enter")
  ];
- EditorLayoutMode editorLayoutMode;
+ string activeLayoutPreset="Standard";
  EditorViewMode editorViewMode=EditorViewMode.Editor;
  readonly TextBlock breadcrumb=new(){FontSize=12.5,TextTrimming=TextTrimming.CharacterEllipsis};
  readonly ComboBox submenuTarget=new(){DisplayMemberPath="Name"};
@@ -41,7 +51,9 @@ public sealed partial class StudioWindow {
  TextBlock canvasHotkeyText,canvasStatusCount,canvasStatusConflict,sectorHotkeyStatus,inspectorAppearanceSource,inspectorUsageCount;
  Border canvasHotkeyChip,floatingZoomBar,floatingSectorBar,sectorHotkeyConflictBar;
  ContentControl sectorIconPreviewHost;
- Button sectorIconPreviewButton,sectorHotkeyFixBtn,inspectorMoveBack,inspectorMoveNext,inspectorDuplicateBtn,inspectorDeleteBtn,inspectorUsageBtn;
+ Button sectorIconPreviewButton,sectorHotkeyFixBtn,inspectorMoveBack,inspectorMoveNext,inspectorDuplicateBtn,inspectorDeleteBtn,inspectorUsageBtn,sectorCardColorSwatch,sectorCardColorReset;
+ TextBlock sectorCardColorLabel;
+ Border sectorCardColorSection;
  StackPanel inspectorUsageList;
  Popup inspectorUsagePopup;
  bool syncingCanvasMenu,syncingSectorHotkey;
@@ -288,11 +300,17 @@ public sealed partial class StudioWindow {
   navigationArea.RowDefinitions.Add(new(){Height=new GridLength(listDividerHeight)});
   var sectorRow=new RowDefinition{Height=new GridLength(standardPanels.ListHeight),MinHeight=minListHeight};
   navigationArea.RowDefinitions.Add(sectorRow);
-  var chosenBorder=StudioTheme.Brush(StudioColor.Mix(StudioTheme.Palette.Border,StudioTheme.Palette.Accent,.42));
-  foreach(var host in new ItemsControl[]{menus,sectors}) {
-   host.Resources["OrbitStroke"]=chosenBorder;
-   host.Resources["OrbitSelection"]=StudioTheme.Brush(StudioColor.Mix(StudioTheme.Palette.Surface,StudioTheme.Palette.Accent,.14));
+  void RefreshWorkspaceTreePalette() {
+   var sel=StudioTheme.Brush(StudioColor.Mix(StudioTheme.Palette.Surface,StudioTheme.Palette.Accent,.18));
+   sel.Freeze();
+   foreach(var host in new ItemsControl[]{menus,sectors}) {
+    host.Resources.Remove("OrbitStroke");
+    host.Resources["OrbitSelection"]=sel;
+   }
   }
+  RefreshWorkspaceTreePalette();
+  StudioTheme.Changed+=RefreshWorkspaceTreePalette;
+  Closed+=(_,_)=>StudioTheme.Changed-=RefreshWorkspaceTreePalette;
   navigationArea.Children.Add(menus);
   var sectorPanel=new DockPanel();
   var sectorHeading=new TextBlock{Text="С Е К Т О Р Ы",FontSize=10.5,Margin=new Thickness(12,6,10,4),FontWeight=FontWeights.SemiBold};
@@ -422,53 +440,243 @@ public sealed partial class StudioWindow {
   };
   center.Children.Add(centerStage);
 
-  // Restore / save layout state (unchanged contract with Studio.layout.json).
+  // Restore / save Adobe-style workspace presets (Studio.layout.json).
   string previousLayout=System.IO.Path.Combine(AppContext.BaseDirectory,"Studio.layout.json");
   string portableSettingsDir=System.IO.Path.Combine(AppContext.BaseDirectory,"Settings");
   string layoutPath=System.IO.Path.Combine(Environment.GetEnvironmentVariable("ORBINEXIS_LAYOUT_ROOT")
    ??Environment.GetEnvironmentVariable("ORBINEXIS_SETTINGS_ROOT")
    ??(System.IO.Directory.Exists(portableSettingsDir)?portableSettingsDir:AppContext.BaseDirectory),"Studio.layout.json");
   JsonObject savedLayout=null;
-  var customPanels=standardPanels;
-  JsonObject CurrentLayout()=>new(){
-   ["mode"]=editorLayoutMode.ToString(),["left"]=customPanels.Left,["right"]=customPanels.Right,["list"]=customPanels.ListHeight,
-   ["treeOpen"]=customPanels.TreeOpen,["inspectorOpen"]=customPanels.InspectorOpen,["zoom"]=previewZoom
+  var userPresets=new Dictionary<string,EditorPanels>(StringComparer.OrdinalIgnoreCase);
+  var workingOverrides=new Dictionary<string,EditorPanels>(StringComparer.OrdinalIgnoreCase);
+  static EditorPanels BuiltInDefault(string name)=>
+   BuiltInLayoutPresets.FirstOrDefault(p=>string.Equals(p.Name,name,StringComparison.OrdinalIgnoreCase)).Panels??standardPanels;
+  EditorPanels BaselinePanels(string name)=>
+   BuiltInPresetNames.Contains(name)?BuiltInDefault(name):userPresets.TryGetValue(name,out var saved)?saved:standardPanels;
+  EditorPanels ActivePanels()=>
+   workingOverrides.TryGetValue(activeLayoutPreset,out var modified)?modified:BaselinePanels(activeLayoutPreset);
+  static bool PanelsEqual(EditorPanels a,EditorPanels b)=>
+   Math.Abs(a.Left-b.Left)<.5&&Math.Abs(a.Right-b.Right)<.5&&Math.Abs(a.ListHeight-b.ListHeight)<.5&&
+   a.TreeOpen==b.TreeOpen&&a.InspectorOpen==b.InspectorOpen;
+  bool IsPresetModified(string name)=>
+   workingOverrides.TryGetValue(name,out var modified)&&!PanelsEqual(modified,BaselinePanels(name));
+  static EditorPanels ReadPanelsObj(JsonObject obj,EditorPanels fallback) {
+   double ReadSize(string field,double fb,double min,double max)=>
+    obj[field] is JsonValue value&&value.TryGetValue<double>(out var number)&&double.IsFinite(number)?Math.Clamp(number,min,max):fb;
+   bool ReadVisibility(string field,bool fb)=>obj[field] is JsonValue value&&value.TryGetValue<bool>(out var open)?open:fb;
+   return new(ReadSize("left",fallback.Left,minLeft,1200),ReadSize("right",fallback.Right,minRight,1200),
+    ReadSize("list",fallback.ListHeight,minListHeight,600),ReadVisibility("treeOpen",fallback.TreeOpen),
+    ReadVisibility("inspectorOpen",fallback.InspectorOpen),ReadSize("zoom",fallback.Zoom,.6,1.5));
+  }
+  static JsonObject WritePanelsObj(EditorPanels p)=>new() {
+   ["left"]=Math.Round(p.Left,1),["right"]=Math.Round(p.Right,1),["list"]=Math.Round(p.ListHeight,1),
+   ["treeOpen"]=p.TreeOpen,["inspectorOpen"]=p.InspectorOpen,["zoom"]=Math.Round(p.Zoom,2)
   };
+  JsonObject CurrentLayout() {
+   var live=ActivePanels() with {Zoom=previewZoom};
+   var obj=new JsonObject {
+    ["activePreset"]=activeLayoutPreset,["mode"]=activeLayoutPreset,
+    ["left"]=live.Left,["right"]=live.Right,["list"]=live.ListHeight,
+    ["treeOpen"]=live.TreeOpen,["inspectorOpen"]=live.InspectorOpen,["zoom"]=previewZoom
+   };
+   var userNode=new JsonObject();
+   foreach(var (name,panels) in userPresets)userNode[name]=WritePanelsObj(panels);
+   obj["userPresets"]=userNode;
+   var workNode=new JsonObject();
+   foreach(var (name,panels) in workingOverrides)if(!PanelsEqual(panels,BaselinePanels(name)))workNode[name]=WritePanelsObj(panels);
+   obj["working"]=workNode;
+   return obj;
+  }
+  bool customLayoutRoot=!string.IsNullOrEmpty(Environment.GetEnvironmentVariable("ORBINEXIS_LAYOUT_ROOT"))||
+   !string.IsNullOrEmpty(Environment.GetEnvironmentVariable("ORBINEXIS_SETTINGS_ROOT"));
   try {
-   string source=System.IO.File.Exists(layoutPath)?layoutPath:previousLayout;
+   string source=System.IO.File.Exists(layoutPath)||customLayoutRoot?layoutPath:previousLayout;
    if(System.IO.File.Exists(source)&&JsonNode.Parse(System.IO.File.ReadAllText(source)) is JsonObject saved) {
-    double ReadSize(string field,double fallback,double min,double max)=>
-     saved[field] is JsonValue value&&value.TryGetValue<double>(out var number)&&double.IsFinite(number)?Math.Clamp(number,min,max):fallback;
-    bool ReadVisibility(string field)=>saved[field] is not JsonValue value||!value.TryGetValue<bool>(out var open)||open;
-    customPanels=new(ReadSize("left",standardPanels.Left,minLeft,1200),ReadSize("right",standardPanels.Right,minRight,1200),
-     ReadSize("list",standardPanels.ListHeight,minListHeight,600),ReadVisibility("treeOpen"),ReadVisibility("inspectorOpen"));
-    var changedLegacyLayout=customPanels!=standardPanels?EditorLayoutMode.Custom:EditorLayoutMode.Standard;
-    editorLayoutMode=saved["mode"] is JsonValue savedMode&&savedMode.TryGetValue<string>(out var name)&&
-     Enum.TryParse<EditorLayoutMode>(name,out var parsed)&&Enum.IsDefined(parsed)?parsed:changedLegacyLayout;
-    SetPreviewZoom(ReadSize("zoom",1,.6,1.5));
+    if(saved["userPresets"] is JsonObject savedUsers) {
+     foreach(var kv in savedUsers) {
+      if(!string.IsNullOrWhiteSpace(kv.Key)&&!BuiltInPresetNames.Contains(kv.Key)&&kv.Value is JsonObject po)
+       userPresets[kv.Key.Trim()]=ReadPanelsObj(po,standardPanels);
+     }
+    }
+    if(saved["working"] is JsonObject savedWork) {
+     foreach(var kv in savedWork) {
+      if(kv.Value is JsonObject wo) {
+       string mappedKey=string.Equals(kv.Key,"Focus",StringComparison.OrdinalIgnoreCase)?"Comfort":kv.Key;
+       workingOverrides[mappedKey]=ReadPanelsObj(wo,BaselinePanels(mappedKey));
+      }
+     }
+    }
+    var legacyPanels=ReadPanelsObj(saved,standardPanels);
+    string rawMode=saved["activePreset"]?.ToString()??saved["mode"]?.ToString();
+    if(string.Equals(rawMode,"Focus",StringComparison.OrdinalIgnoreCase))rawMode="Comfort";
+    if(string.Equals(rawMode,"Custom",StringComparison.OrdinalIgnoreCase)) {
+     if(!userPresets.ContainsKey("Custom"))userPresets["Custom"]=legacyPanels;
+     activeLayoutPreset="Custom";
+    } else if(!string.IsNullOrWhiteSpace(rawMode)&&(BuiltInPresetNames.Contains(rawMode)||userPresets.ContainsKey(rawMode))) {
+     activeLayoutPreset=BuiltInLayoutPresets.FirstOrDefault(p=>string.Equals(p.Name,rawMode,StringComparison.OrdinalIgnoreCase)).Name
+      ??userPresets.Keys.First(k=>string.Equals(k,rawMode,StringComparison.OrdinalIgnoreCase));
+     if(saved["working"]==null&&!PanelsEqual(legacyPanels,BaselinePanels(activeLayoutPreset)))
+      workingOverrides[activeLayoutPreset]=legacyPanels;
+    } else if(!PanelsEqual(legacyPanels,standardPanels)) {
+     userPresets["Custom"]=legacyPanels;
+     activeLayoutPreset="Custom";
+    } else {
+     activeLayoutPreset="Standard";
+    }
+    SetPreviewZoom(legacyPanels.Zoom);
     savedLayout=saved;
    }
   } catch(Exception error)when(error is System.IO.IOException or System.UnauthorizedAccessException or System.Text.Json.JsonException){}
   var initialLayout=CurrentLayout();
-  Closed+=(_,_)=>{
+  void PersistLayoutNow() {
    try {
     var layout=CurrentLayout();
-    if(System.IO.File.Exists(layoutPath)&&JsonNode.DeepEquals(initialLayout,layout))return;
     System.IO.Directory.CreateDirectory(System.IO.Path.GetDirectoryName(System.IO.Path.GetFullPath(layoutPath)));
     var next=savedLayout??new JsonObject();
     foreach(var field in layout)next[field.Key]=field.Value?.DeepClone();
     WorkspaceDocument.WriteAtomic(layoutPath,next);
+    savedLayout=next;
+    initialLayout=(JsonObject)layout.DeepClone();
    } catch(Exception error)when(error is System.IO.IOException or System.UnauthorizedAccessException){}
+  }
+  Closed+=(_,_)=>{
+   var layout=CurrentLayout();
+   if(System.IO.File.Exists(layoutPath)&&JsonNode.DeepEquals(initialLayout,layout))return;
+   PersistLayoutNow();
   };
 
   // Right inspector card (no redundant "Инспектор" heading above tabs).
   var right=new DockPanel();var inspectorCard=Card(right,"OrbitSurface");inspectorCard.CornerRadius=new CornerRadius(14);Grid.SetColumn(inspectorCard,4);columns.Children.Add(inspectorCard);
 
-  // Header controls: layout picker, compact panel toggles, undo/redo, safe test menu.
-  var layoutPicker=new ComboBox{ItemsSource=Enum.GetValues<EditorLayoutMode>(),MinWidth=108,MinHeight=32,
-   Margin=new Thickness(0,0,6,0),VerticalAlignment=VerticalAlignment.Center,ToolTip="Компоновка редактора"};
+  // Header controls: Adobe-style workspace preset picker, reset button, save/manage menu, panel toggles, undo/redo, safe test menu.
+  var layoutPicker=new ComboBox{MinWidth=118,MinHeight=32,Margin=new Thickness(0,0,4,0),VerticalAlignment=VerticalAlignment.Center,ToolTip="Профиль компоновки окон (можно изменять размеры перетаскиванием разделителей)"};
   AutomationProperties.SetName(layoutPicker,"Компоновка редактора");
   headerTools.Children.Add(layoutPicker);
+
+  bool syncingLayoutPicker=false;
+  Button resetLayoutBtn=null,manageLayoutBtn=null;
+  var layoutManagePanel=new StackPanel{MinWidth=225};
+  Button saveNewPresetItem=null,updatePresetItem=null,resetPresetMenuItem=null,deletePresetItem=null;
+  Action refreshLayoutPicker=null;
+  Action applyLayoutAction=null;
+
+  void UpdateWorkingPanels(Func<EditorPanels,EditorPanels> mutator) {
+   var next=mutator(ActivePanels());
+   if(PanelsEqual(next,BaselinePanels(activeLayoutPreset)))workingOverrides.Remove(activeLayoutPreset);
+   else workingOverrides[activeLayoutPreset]=next;
+   refreshLayoutPicker?.Invoke();
+  }
+
+  void ResetActivePreset() {
+   workingOverrides.Remove(activeLayoutPreset);
+   applyLayoutAction?.Invoke();
+   PersistLayoutNow();
+   status.Text=$"Профиль «{activeLayoutPreset}» сброшен к значениям по умолчанию.";
+  }
+
+  void SaveAsNewLayoutPreset() {
+   var dialog=CatalogWindow("Сохранить профиль компоновки",430,235);
+   StudioTheme.Apply(dialog);
+   var panel=new StackPanel{Margin=new Thickness(20)};
+   dialog.Content=panel;
+   panel.Children.Add(new TextBlock{Text="Новый профиль компоновки",FontSize=18,FontWeight=FontWeights.SemiBold,Margin=new Thickness(0,0,0,6)});
+   var hint=new TextBlock{Text="Сохранит текущие ширины панелей, высоту списка секторов, их видимость и масштаб. Встроенные профили останутся неизменными.",FontSize=12.5,TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,0,0,12)};
+   hint.SetResourceReference(TextBlock.ForegroundProperty,"OrbitMuted");
+   panel.Children.Add(hint);
+   var nameBox=new TextBox{Text=""};
+   StudioV31Theme.SetHint(nameBox,"Например: Монитор 2K или Компактный");
+   AutomationProperties.SetName(nameBox,"Название нового пресета компоновки");
+   panel.Children.Add(nameBox);
+   var err=new TextBlock{FontSize=12,Margin=new Thickness(0,6,0,0),Visibility=Visibility.Collapsed};
+   err.SetResourceReference(TextBlock.ForegroundProperty,"OrbitError");
+   panel.Children.Add(err);
+   var btns=new WrapPanel{HorizontalAlignment=HorizontalAlignment.Right,Margin=new Thickness(0,14,0,0)};
+   Command(btns,"Отмена",()=>dialog.DialogResult=false).IsCancel=true;
+   var saveBtn=Command(btns,"Сохранить",()=>{
+    string name=nameBox.Text.Trim();
+    if(string.IsNullOrWhiteSpace(name)){err.Text="Введите название пресета.";err.Visibility=Visibility.Visible;return;}
+    if(BuiltInPresetNames.Contains(name)){err.Text="Встроенные профили (Standard, Compact, Comfort, Expert) нельзя перезаписывать. Выберите другое имя.";err.Visibility=Visibility.Visible;return;}
+    if(name.Length>40){err.Text="Название должно быть не длиннее 40 символов.";err.Visibility=Visibility.Visible;return;}
+    var snapshot=new EditorPanels(leftWidth,rightWidth,requestedListHeight,treeOpen,inspectorOpen,previewZoom);
+    userPresets[name]=snapshot;
+    workingOverrides.Remove(name);
+    activeLayoutPreset=name;
+    refreshLayoutPicker?.Invoke();
+    PersistLayoutNow();
+    status.Text=$"Профиль компоновки «{name}» сохранён.";
+    dialog.DialogResult=true;
+   });
+   saveBtn.IsDefault=true;
+   saveBtn.SetResourceReference(StyleProperty,"OrbitPrimaryButton");
+   panel.Children.Add(btns);
+   nameBox.Loaded+=(_,_)=>nameBox.Focus();
+   dialog.ShowDialog();
+  }
+
+  void UpdateCurrentUserPreset() {
+   if(BuiltInPresetNames.Contains(activeLayoutPreset))return;
+   userPresets[activeLayoutPreset]=new EditorPanels(leftWidth,rightWidth,requestedListHeight,treeOpen,inspectorOpen,previewZoom);
+   workingOverrides.Remove(activeLayoutPreset);
+   refreshLayoutPicker?.Invoke();
+   PersistLayoutNow();
+   status.Text=$"Изменения сохранены в профиль «{activeLayoutPreset}».";
+  }
+
+  void DeleteCurrentUserPreset() {
+   if(BuiltInPresetNames.Contains(activeLayoutPreset))return;
+   string removed=activeLayoutPreset;
+   userPresets.Remove(removed);
+   workingOverrides.Remove(removed);
+   activeLayoutPreset="Standard";
+   applyLayoutAction?.Invoke();
+   PersistLayoutNow();
+   status.Text=$"Пользовательский профиль «{removed}» удалён.";
+  }
+
+  resetLayoutBtn=Command(headerTools,"",ResetActivePreset);
+  resetLayoutBtn.SetResourceReference(StyleProperty,"OrbitIconButton");
+  resetLayoutBtn.Content=SvgGlyph("M3 12 A9 9 0 1 0 6 5.6 L3 8 M3 3 V8 H8",14,null);
+  resetLayoutBtn.Margin=new Thickness(0,0,4,0);
+  resetLayoutBtn.ToolTip="Сбросить профиль компоновки к значениям по умолчанию";
+  AutomationProperties.SetName(resetLayoutBtn,"Сбросить профиль");
+
+  saveNewPresetItem=Command(layoutManagePanel,"Сохранить как новый пресет…",SaveAsNewLayoutPreset);
+  updatePresetItem=Command(layoutManagePanel,"Обновить текущий пресет",UpdateCurrentUserPreset);
+  resetPresetMenuItem=Command(layoutManagePanel,"Сбросить профиль по умолчанию",ResetActivePreset);
+  deletePresetItem=Command(layoutManagePanel,"Удалить пресет",DeleteCurrentUserPreset);
+  deletePresetItem.SetResourceReference(StyleProperty,"OrbitDangerButton");
+  foreach(var item in new[]{saveNewPresetItem,updatePresetItem,resetPresetMenuItem,deletePresetItem}) {
+   item.HorizontalAlignment=HorizontalAlignment.Stretch;item.Margin=new Thickness(0,0,0,4);
+  }
+  manageLayoutBtn=Dropdown(headerTools,"",layoutManagePanel,"Управление пресетами компоновки");
+  manageLayoutBtn.SetResourceReference(StyleProperty,"OrbitIconButton");
+  manageLayoutBtn.Content=SvgGlyph("M12 5 V19 M5 12 H19",14,null);
+  manageLayoutBtn.Margin=new Thickness(0,0,6,0);
+  manageLayoutBtn.ToolTip="Сохранить как новый пресет или управлять профилями компоновки";
+
+  refreshLayoutPicker=()=>{
+   syncingLayoutPicker=true;
+   try {
+    var list=new List<LayoutPresetItem>();
+    foreach(var p in BuiltInLayoutPresets)
+     list.Add(new(p.Name,true,IsPresetModified(p.Name)));
+    foreach(var name in userPresets.Keys.OrderBy(k=>k,StringComparer.CurrentCultureIgnoreCase))
+     list.Add(new(name,false,IsPresetModified(name)));
+    layoutPicker.ItemsSource=list;
+    layoutPicker.SelectedItem=list.FirstOrDefault(i=>string.Equals(i.Name,activeLayoutPreset,StringComparison.OrdinalIgnoreCase))??list[0];
+    bool isBuiltIn=BuiltInPresetNames.Contains(activeLayoutPreset);
+    bool modified=IsPresetModified(activeLayoutPreset);
+    resetLayoutBtn.IsEnabled=modified;
+    resetLayoutBtn.ToolTip=modified
+     ?$"Сбросить «{activeLayoutPreset}» к значениям по умолчанию"
+     :$"Профиль «{activeLayoutPreset}» соответствует исходным настройкам";
+    updatePresetItem.IsEnabled=!isBuiltIn&&modified;
+    updatePresetItem.Content=isBuiltIn?"Встроенный профиль нельзя перезаписать":$"Обновить «{activeLayoutPreset}»";
+    resetPresetMenuItem.IsEnabled=modified;
+    deletePresetItem.IsEnabled=!isBuiltIn;
+    deletePresetItem.Visibility=isBuiltIn?Visibility.Collapsed:Visibility.Visible;
+   } finally {syncingLayoutPicker=false;}
+  };
 
   var panelOffsets=new Dictionary<Border,(ScrollViewer View,double Left,double Top)[]>();
   static IEnumerable<ScrollViewer> ScrollViews(DependencyObject node) {
@@ -538,8 +746,8 @@ public sealed partial class StudioWindow {
    }
    treeOpen=showTree;inspectorOpen=showInspector;
    if(!userAction)peekTree=peekInspector=false;
-   if(userAction&&editorLayoutMode==EditorLayoutMode.Custom)
-    customPanels=customPanels with {TreeOpen=treeOpen,InspectorOpen=inspectorOpen};
+   if(userAction)
+    UpdateWorkingPanels(p=>p with {TreeOpen=treeOpen,InspectorOpen=inspectorOpen});
    RefreshPanels();
   }
   void RefreshPanels() {
@@ -549,32 +757,29 @@ public sealed partial class StudioWindow {
    SizeWorkspace();
   }
   void ApplyLayout() {
-   var panels=editorLayoutMode switch {
-    EditorLayoutMode.Compact=>new EditorPanels(164,244,120),
-    EditorLayoutMode.Focus=>standardPanels with {TreeOpen=false,InspectorOpen=false},
-    EditorLayoutMode.Expert=>new EditorPanels(178,268,180),
-    EditorLayoutMode.Custom=>customPanels,
-    _=>standardPanels
-   };
+   var panels=ActivePanels();
    leftWidth=panels.Left;rightWidth=panels.Right;
    requestedListHeight=panels.ListHeight;
    SizeSectorList();
-   bool adjustable=editorLayoutMode==EditorLayoutMode.Custom;
-   leftSplitter.IsEnabled=rightSplitter.IsEnabled=listDivider.IsEnabled=adjustable;
-   expertContext.Visibility=editorLayoutMode==EditorLayoutMode.Expert?Visibility.Visible:Visibility.Collapsed;
-   bool dense=editorLayoutMode is EditorLayoutMode.Compact or EditorLayoutMode.Expert;
+   // Adobe-style workspaces: splitters are always adjustable in every preset.
+   leftSplitter.IsEnabled=rightSplitter.IsEnabled=listDivider.IsEnabled=true;
+   bool isExpert=string.Equals(activeLayoutPreset,"Expert",StringComparison.OrdinalIgnoreCase);
+   bool dense=isExpert||string.Equals(activeLayoutPreset,"Compact",StringComparison.OrdinalIgnoreCase);
+   expertContext.Visibility=isExpert?Visibility.Visible:Visibility.Collapsed;
    header.Margin=new Thickness(0,0,0,dense?6:10);
    menuHeader.Margin=dense?new Thickness(10,8,10,4):new Thickness(12,10,12,6);
    canvasTopBar.Margin=dense?new Thickness(10,7,10,5):new Thickness(12,10,12,8);
    SetPanels(panels.TreeOpen,panels.InspectorOpen,false);
+   refreshLayoutPicker?.Invoke();
    refreshEditorRail();
   }
+  applyLayoutAction=ApplyLayout;
   // Save the requested dimensions separately from the widths squeezed into a narrow viewport.
   void SaveWidth(ColumnDefinition column,bool left) {
    double width=column.Width.Value;
    if(Math.Abs(width-(left?displayedLeft:displayedRight))<.01)return;
-   if(left) {displayedLeft=width;leftWidth=Math.Clamp(width,minLeft,1200);customPanels=customPanels with {Left=leftWidth};}
-   else {displayedRight=width;rightWidth=Math.Clamp(width,minRight,1200);customPanels=customPanels with {Right=rightWidth};}
+   if(left) {displayedLeft=width;leftWidth=Math.Clamp(width,minLeft,1200);UpdateWorkingPanels(p=>p with {Left=leftWidth});}
+   else {displayedRight=width;rightWidth=Math.Clamp(width,minRight,1200);UpdateWorkingPanels(p=>p with {Right=rightWidth});}
   }
   void TrackResize(GridSplitter splitter,Action remember) {
    splitter.DragCompleted+=(_,e)=>{if(splitter.IsEnabled&&!e.Canceled)remember();};
@@ -586,12 +791,13 @@ public sealed partial class StudioWindow {
    if(Math.Abs(sectorRow.Height.Value-displayedListHeight)<.01)return;
    displayedListHeight=sectorRow.Height.Value;
    requestedListHeight=Math.Clamp(displayedListHeight,minListHeight,600);
-   customPanels=customPanels with {ListHeight=requestedListHeight};
+   UpdateWorkingPanels(p=>p with {ListHeight=requestedListHeight});
   });
-  layoutPicker.SelectedItem=editorLayoutMode;
   layoutPicker.SelectionChanged+=(_,_)=>{
-   if(layoutPicker.SelectedItem is not EditorLayoutMode selected)return;
-   editorLayoutMode=selected;ApplyLayout();
+   if(syncingLayoutPicker||layoutPicker.SelectedItem is not LayoutPresetItem selected)return;
+   if(string.Equals(selected.Name,activeLayoutPreset,StringComparison.OrdinalIgnoreCase))return;
+   activeLayoutPreset=selected.Name;
+   ApplyLayout();
   };
   PreviewKeyDown+=(_,e)=>{
    if(currentPage!=StudioPage.Menus||capturingHotkey||Keyboard.Modifiers!=(ModifierKeys.Control|ModifierKeys.Shift))return;
@@ -719,6 +925,35 @@ public sealed partial class StudioWindow {
   sectorHotkeyConflictBar.SetResourceReference(Border.BorderBrushProperty,"OrbitError");
   inspector.Children.Add(sectorHotkeyConflictBar);
 
+  // Per-sector individual card color picker (optional override independent of menu/submenu color)
+  var cardColorBody=new StackPanel();
+  var cardColorHead=new DockPanel{Margin=new Thickness(0,0,0,5)};
+  sectorCardColorReset=Command(cardColorHead,"Как у меню",()=>SetSectorCardColor(null));
+  sectorCardColorReset.SetResourceReference(StyleProperty,"OrbitGhostButton");
+  sectorCardColorReset.MinHeight=22;sectorCardColorReset.Padding=new Thickness(6,1,6,1);sectorCardColorReset.Margin=new Thickness(0);sectorCardColorReset.FontSize=11.5;
+  DockPanel.SetDock(sectorCardColorReset,Dock.Right);
+  sectorCardColorLabel=new TextBlock{Text="Цвет карточки",FontSize=12,VerticalAlignment=VerticalAlignment.Center};
+  sectorCardColorLabel.SetResourceReference(TextBlock.ForegroundProperty,"OrbitMuted");
+  cardColorHead.Children.Add(sectorCardColorLabel);
+  cardColorBody.Children.Add(cardColorHead);
+  var cardColorWrap=new WrapPanel{VerticalAlignment=VerticalAlignment.Center};
+  sectorCardColorSwatch=ColorSwatch("Выбрать индивидуальный цвет карточки",EditSectorCardColor);
+  sectorCardColorSwatch.Width=26;sectorCardColorSwatch.Height=26;sectorCardColorSwatch.MinWidth=26;sectorCardColorSwatch.MinHeight=26;sectorCardColorSwatch.Margin=new Thickness(0,0,6,4);
+  cardColorWrap.Children.Add(sectorCardColorSwatch);
+  foreach(string hex in new[]{"#AF9BFF","#58B6FF","#51C796","#9BEA42","#FFBD59","#F07592","#FF6B6B"}) {
+   string c=hex;
+   var dot=new Button{
+    Content=new Ellipse{Width=14,Height=14,Fill=StudioTheme.Brush(c)},
+    Width=24,Height=24,MinWidth=24,MinHeight=24,Padding=new Thickness(2),Margin=new Thickness(0,0,5,4),ToolTip="Цвет карточки "+c
+   };
+   AutomationProperties.SetName(dot,"Цвет карточки "+c);
+   dot.Click+=(_,_)=>SetSectorCardColor(c);
+   cardColorWrap.Children.Add(dot);
+  }
+  cardColorBody.Children.Add(cardColorWrap);
+  sectorCardColorSection=new Border{Margin=new Thickness(0,10,0,0),Child=cardColorBody};
+  inspector.Children.Add(sectorCardColorSection);
+
   // Compact summary links: appearance inheritance source + usage jump list.
   var linksDivider=new Border{Height=1,Margin=new Thickness(0,12,0,8)};
   linksDivider.SetResourceReference(Border.BackgroundProperty,"OrbitStroke");
@@ -793,6 +1028,7 @@ public sealed partial class StudioWindow {
    sectorIconPreviewButton.ToolTip=string.IsNullOrWhiteSpace(iconFile)?"Выбрать иконку сектора (Библиотека иконок…)":$"Иконка: {iconFile} · Нажмите для выбора";
   }
   RefreshSectorHotkey(current,selected);
+  RefreshSectorCardColor(current,selected);
   if(inspectorAppearanceSource!=null) {
    var ownerProfile=current.Key.Parent?.Parent as JsonObject;
    var resolved=MenuAppearance.ResolveWithSources(document.Settings,current.Menu,ownerProfile,true,true);
@@ -836,6 +1072,37 @@ public sealed partial class StudioWindow {
    canvasStatusConflict.Text="✓ Нет повторов клавиш";
    canvasStatusConflict.SetResourceReference(TextBlock.ForegroundProperty,"OrbitHomeStatusOk");
   }
+ }
+
+ void SetSectorCardColor(string hex) {
+  if(sectors.SelectedItem is not Sector selected||selected.Index<=0)return;
+  int idx=selected.Index;
+  Edit(menu=>{
+   var fn=SettingsDocument.Array(menu,"functions")[idx].AsObject();
+   if(string.IsNullOrWhiteSpace(hex))fn.Remove("cardColor");
+   else fn["cardColor"]=hex.ToUpperInvariant();
+  });
+  status.Text=string.IsNullOrWhiteSpace(hex)?"Цвет карточки сброшен к цвету меню.":"Задан индивидуальный цвет карточки: "+hex.ToUpperInvariant();
+ }
+
+ void EditSectorCardColor() {
+  if(document==null||menus.Current is not MenuChoice current||sectors.SelectedItem is not Sector selected||selected.Index<=0)return;
+  var colors=MenuAppearance.Resolve(document.Settings,current.Menu);
+  string currentHex=MenuAppearance.SectorAccent(selected.Node,colors);
+  EditAccent("Цвет карточки сектора",currentHex,colors.Accent,color=>SetSectorCardColor(color));
+ }
+
+ void RefreshSectorCardColor(MenuChoice current,Sector selected) {
+  if(sectorCardColorSection==null)return;
+  bool outer=selected!=null&&selected.Index>0;
+  sectorCardColorSection.Visibility=outer?Visibility.Visible:Visibility.Collapsed;
+  if(!outer)return;
+  var colors=MenuAppearance.Resolve(document.Settings,current.Menu);
+  bool hasOwn=MenuAppearance.HasSectorColor(selected.Node);
+  string activeHex=MenuAppearance.SectorAccent(selected.Node,colors);
+  sectorCardColorSwatch.Background=StudioTheme.Brush(activeHex);
+  sectorCardColorReset.IsEnabled=hasOwn;
+  sectorCardColorLabel.Text=hasOwn?$"Цвет карточки · {activeHex}":"Цвет карточки · как у меню";
  }
 
  void RefreshSectorHotkey(MenuChoice current,Sector selected) {

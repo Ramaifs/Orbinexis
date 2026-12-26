@@ -248,10 +248,33 @@ public sealed class RuntimeSession : IDisposable {
   ProfileNames=safe["appProfiles"].AsArray().Select(p=>p["name"]?.ToString()??"Профиль").ToArray();
   return true;
  }
+ internal bool TryOpenEditorOnExistingRuntime(string editorExecutable,string[] args) {
+  if(string.IsNullOrWhiteSpace(editorExecutable))return false;
+  using var existing=FindExistingRuntime();
+  if(existing==null)return false;
+  try {
+   var directory=Path.GetDirectoryName(existing.MainModule?.FileName);
+   if(string.IsNullOrEmpty(directory))return false;
+   var native=JsonNode.Parse(File.ReadAllText(Path.Combine(directory,"AHPSettings.json")));
+   var bridge=native?["global"]?["studioBridge"];
+   string bridgeEditor=bridge?["editorPath"]?.ToString();
+   if(!string.Equals(bridgeEditor,Path.GetFullPath(editorExecutable),StringComparison.OrdinalIgnoreCase))return false;
+   int mode=args.Contains("--translator-settings")?3:args.Contains("--gestures")?2:args.Contains("--settings")?1:0;
+   SendCommand(existing,mode==3?0x8009u:0x8003u,mode);
+   return true;
+  }catch(Exception error)when(error is IOException or UnauthorizedAccessException or InvalidOperationException or
+   System.ComponentModel.Win32Exception or System.Text.Json.JsonException){return false;}
+ }
  static void StartTranslator(Process runtime,string editorExecutable,string directory) {
   if(editorExecutable==null)return;
   try {
    if(!StudioPreferences.Load(StudioPreferences.DefaultPath).Translator.Enabled)return;
+   // Spawn translator as a direct child of PieMenu.exe so Windows Task Manager groups
+   // Orbinexis Runtime, Studio and Modules inside a single expandable process tree.
+   try {
+    SendCommand(runtime,0x800A,0);
+    return;
+   }catch(IOException) {}
    var start=new ProcessStartInfo(editorExecutable){UseShellExecute=false,WorkingDirectory=directory};
    start.ArgumentList.Add("--translator-runtime");
    start.ArgumentList.Add(runtime.Id.ToString(System.Globalization.CultureInfo.InvariantCulture));

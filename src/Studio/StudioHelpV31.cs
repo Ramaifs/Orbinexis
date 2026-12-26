@@ -32,15 +32,36 @@ public sealed partial class StudioWindow {
   };
   var buttons=new List<(Button Button,string Text)>();
   void Select(int index) {
-   foreach(var item in buttons){item.Button.Tag=null;item.Button.Background=Brushes.Transparent;}buttons[index].Button.Tag="Active";buttons[index].Button.SetResourceReference(BackgroundProperty,"OrbitSelection");detail.Children.Clear();var entry=entries[index];
+   foreach(var item in buttons) {
+    item.Button.Tag=null;
+    item.Button.SetResourceReference(BackgroundProperty,"OrbitCanvas");
+    item.Button.SetResourceReference(BorderBrushProperty,"OrbitStroke");
+    item.Button.FontWeight=FontWeights.Normal;
+   }
+   buttons[index].Button.Tag="Active";
+   buttons[index].Button.SetResourceReference(BackgroundProperty,"OrbitSelection");
+   buttons[index].Button.SetResourceReference(BorderBrushProperty,"OrbitAccent");
+   buttons[index].Button.FontWeight=FontWeights.SemiBold;
+   detail.Children.Clear();var entry=entries[index];
    detail.Children.Add(new TextBlock{Text=entry.Title,FontSize=24,FontWeight=FontWeights.SemiBold,TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,0,0,16)});
    var body=new TextBlock{Text=entry.Body,FontSize=16,LineHeight=26,TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,0,0,18)};body.SetResourceReference(TextBlock.ForegroundProperty,"OrbitMuted");detail.Children.Add(body);
    var actions=new WrapPanel();detail.Children.Add(actions);var open=Command(actions,entry.Action,entry.Run);open.IsEnabled=document!=null||index>=7;open.SetResourceReference(StyleProperty,"OrbitPrimaryButton");
   }
   string group=null;
   for(int i=0;i<entries.Length;i++) {
-   int index=i;var entry=entries[i];if(group!=entry.Group){group=entry.Group;topics.Children.Add(new TextBlock{Text=group,FontSize=13,Foreground=StudioTheme.Brush(StudioTheme.Palette.Muted),Margin=new Thickness(8,i==0?0:20,0,8)});}
-   var button=Command(topics,entry.Title,()=>Select(index));button.Content=new TextBlock{Text=entry.Title,TextWrapping=TextWrapping.Wrap};button.MinHeight=42;button.HorizontalAlignment=HorizontalAlignment.Stretch;button.SetResourceReference(StyleProperty,"OrbitNavigationButton");button.FontWeight=FontWeights.Normal;button.HorizontalContentAlignment=HorizontalAlignment.Left;buttons.Add((button,entry.Title+" "+entry.Body));
+   int index=i;var entry=entries[i];if(group!=entry.Group){group=entry.Group;topics.Children.Add(new TextBlock{Text=group,FontSize=12.5,FontWeight=FontWeights.SemiBold,Foreground=StudioTheme.Brush(StudioTheme.Palette.Muted),Margin=new Thickness(4,i==0?0:18,0,8)});}
+   var button=Command(topics,entry.Title,()=>Select(index));
+   button.Content=new TextBlock{Text=entry.Title,TextWrapping=TextWrapping.Wrap};
+   button.MinHeight=44;
+   button.Padding=new Thickness(13,10,13,10);
+   button.Margin=new Thickness(0,0,0,6);
+   button.BorderThickness=new Thickness(1);
+   button.HorizontalAlignment=HorizontalAlignment.Stretch;
+   button.HorizontalContentAlignment=HorizontalAlignment.Left;
+   button.SetResourceReference(BackgroundProperty,"OrbitCanvas");
+   button.SetResourceReference(BorderBrushProperty,"OrbitStroke");
+   button.FontWeight=FontWeights.Normal;
+   buttons.Add((button,entry.Title+" "+entry.Body));
   }
   search.TextChanged+=(_,_)=>{int first=-1;for(int i=0;i<buttons.Count;i++){bool match=buttons[i].Text.Contains(search.Text,StringComparison.CurrentCultureIgnoreCase);buttons[i].Button.Visibility=match?Visibility.Visible:Visibility.Collapsed;if(match&&first<0)first=i;}if(first>=0)Select(first);else{detail.Children.Clear();detail.Children.Add(new TextBlock{Text="Ответов не найдено. Попробуйте другое слово.",TextWrapping=TextWrapping.Wrap});}};
   columns.SizeChanged+=(_,e)=>{bool wide=e.NewSize.Width>=720;Grid.SetColumnSpan(left,wide?1:3);Grid.SetColumn(right,wide?2:0);Grid.SetRow(right,wide?0:1);Grid.SetColumnSpan(right,wide?1:3);right.Margin=wide?new Thickness(0):new Thickness(0,17,0,0);};Select(0);return InspectorScroll(page);

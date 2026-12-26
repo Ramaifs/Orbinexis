@@ -15,7 +15,7 @@ using Microsoft.Win32;
 namespace OrbinexisSetup;
 
 internal static class Program {
- public const string AppVersion="3.2.0";
+ public const string AppVersion="3.3.0";
  public const string DefaultRepoUrl="https://github.com/Ramaifs/Orbinexis";
  const string UninstallRegKey=@"Software\Microsoft\Windows\CurrentVersion\Uninstall\OrbinexisStudio";
 
@@ -25,24 +25,19 @@ internal static class Program {
    return RunSilent(args);
   }
   var app=new Application();
-  var win=new InstallerWindow();
+  var win=new InstallerWindow(args);
   app.Run(win);
   return win.ExitCode;
  }
 
  static int RunSilent(string[] args) {
   try {
-   string dir=ReadOpt(args,"--dir")??DefaultInstallDirectory();
+   string dir=ReadOpt(args,"--dir")??DetectExistingInstallDirectory()??DefaultInstallDirectory();
    string edition=ReadOpt(args,"--edition");
    bool upgrade=args.Contains("--upgrade",StringComparer.OrdinalIgnoreCase);
    bool relaunch=args.Contains("--relaunch",StringComparer.OrdinalIgnoreCase);
    bool shortcuts=!args.Contains("--no-shortcuts",StringComparer.OrdinalIgnoreCase)&&!upgrade;
-   if(int.TryParse(ReadOpt(args,"--wait-pid"),out int waitPid)&&waitPid>0) {
-    try {
-     using var proc=Process.GetProcessById(waitPid);
-     proc.WaitForExit(15000);
-    } catch {}
-   }
+   WaitForPid(ReadOpt(args,"--wait-pid"));
    var options=new InstallOptions(
     TargetDirectory:Path.GetFullPath(dir),
     CleanEdition:string.Equals(edition,"clean",StringComparison.OrdinalIgnoreCase),
@@ -50,10 +45,7 @@ internal static class Program {
     DesktopShortcut:shortcuts,
     StartMenuShortcut:shortcuts);
    PerformInstall(options,null);
-   if(relaunch) {
-    string exe=Path.Combine(options.TargetDirectory,"Studio.exe");
-    if(File.Exists(exe))Process.Start(new ProcessStartInfo(exe){UseShellExecute=true,WorkingDirectory=options.TargetDirectory});
-   }
+   if(relaunch)LaunchStudio(options.TargetDirectory);
    return 0;
   } catch(Exception ex) {
    try {
@@ -64,10 +56,40 @@ internal static class Program {
   }
  }
 
- static string ReadOpt(string[] args,string flag) {
+ internal static void WaitForPid(string rawPid) {
+  if(int.TryParse(rawPid,out int waitPid)&&waitPid>0) {
+   try {
+    using var proc=Process.GetProcessById(waitPid);
+    proc.WaitForExit(15000);
+   } catch {}
+  }
+ }
+
+ internal static void LaunchStudio(string targetDirectory) {
+  string exe=Path.Combine(targetDirectory,"Studio.exe");
+  if(File.Exists(exe))Process.Start(new ProcessStartInfo(exe){UseShellExecute=true,WorkingDirectory=targetDirectory});
+ }
+
+ internal static string ReadOpt(string[] args,string flag) {
   for(int i=0;i<args.Length-1;i++)
    if(string.Equals(args[i],flag,StringComparison.OrdinalIgnoreCase))return args[i+1];
   return null;
+ }
+
+ internal static string DetectExistingInstallDirectory() {
+  try {
+   using var key=Registry.CurrentUser.OpenSubKey(UninstallRegKey);
+   if(key?.GetValue("InstallLocation") is string dir&&Directory.Exists(dir)&&File.Exists(Path.Combine(dir,"Studio.exe")))
+    return dir;
+  } catch {}
+  return null;
+ }
+
+ internal static bool IsExistingInstall(string directory) {
+  if(string.IsNullOrWhiteSpace(directory))return false;
+  try {
+   return File.Exists(Path.Combine(directory,"orbinexis-install.json"))||File.Exists(Path.Combine(directory,"Studio.exe"));
+  } catch {return false;}
  }
 
  internal static string DefaultInstallDirectory()=>
@@ -104,7 +126,7 @@ internal static class Program {
    } catch {}
   }
 
-  progress?.Report((5,"Проверка запущенных процессов в папке установки…"));
+  progress?.Report((5,"Завершение запущенных процессов Orbinexis…"));
   StopProcessesInDirectory(target);
 
   Directory.CreateDirectory(target);
@@ -132,13 +154,13 @@ internal static class Program {
    }
    Directory.CreateDirectory(Path.GetDirectoryName(destPath)!);
    entry.ExtractToFile(destPath,overwrite:true);
-   if(index%8==0||index==total) {
-    int pct=10+(index*70/total);
-    progress?.Report((pct,$"Распаковка файлов: {index} из {total}…"));
+   if(index%4==0||index==total) {
+    int pct=10+(index*72/total);
+    progress?.Report((pct,$"Копирование файлов ({index} из {total})…"));
    }
   }
 
-  progress?.Report((84,"Настройка комплектации профилей…"));
+  progress?.Report((85,"Проверка профилей и конфигурации…"));
   string projectsDir=Path.Combine(target,"Projects");
   bool hasUserProjects=Directory.GetDirectories(projectsDir)
    .Any(d=>!string.Equals(System.IO.Path.GetFileName(d),"ModuleTranslator",StringComparison.OrdinalIgnoreCase)&&
@@ -158,7 +180,7 @@ internal static class Program {
    }
   }
 
-  progress?.Report((90,"Запись манифеста установки и деинсталлятора…"));
+  progress?.Report((91,"Запись манифеста установки…"));
   var manifest=new JsonObject {
    ["mode"]="installed",
    ["presetMode"]=presetMode,
@@ -171,7 +193,7 @@ internal static class Program {
 
   WriteUninstallerAndRegistry(target);
 
-  progress?.Report((95,"Создание ярлыков…"));
+  progress?.Report((96,"Обновление ярлыков…"));
   string studioExe=Path.Combine(target,"Studio.exe");
   if(options.DesktopShortcut) {
    string desktop=Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory);
@@ -182,7 +204,7 @@ internal static class Program {
    Directory.CreateDirectory(programs);
    CreateShortcut(Path.Combine(programs,"Orbinexis Studio.lnk"),studioExe,target,"Orbinexis Studio");
   }
-  progress?.Report((100,"Установка успешно завершена."));
+  progress?.Report((100,"Orbinexis Studio готов к работе. Настройки и проекты сохранены."));
  }
 
  static void StopProcessesInDirectory(string targetDir) {
@@ -249,83 +271,163 @@ internal sealed class InstallerWindow : Window {
  static SolidColorBrush Hex(string c)=>(SolidColorBrush)new BrushConverter().ConvertFromString(c);
  public int ExitCode { get; private set; }
 
+ readonly bool isUpdateMode;
+ readonly bool autoStartUpdate;
+ readonly string waitPidArg;
  readonly TextBox pathBox;
- readonly RadioButton standardCardRadio;
- readonly RadioButton cleanCardRadio;
+ readonly Button browseBtn;
+ readonly Button stdEditionBtn;
+ readonly Button cleanEditionBtn;
+ readonly Panel editionSection;
  readonly CheckBox desktopBox;
  readonly CheckBox startMenuBox;
  readonly CheckBox launchAfterBox;
- readonly ProgressBar bar;
+ readonly Border progressTrack;
+ readonly Border progressFill;
  readonly TextBlock statusLabel;
- readonly Button installBtn;
- bool installedDone;
+ readonly TextBlock percentLabel;
+ readonly Button actionBtn;
+ readonly TextBlock subtitleText;
+ bool cleanEdition;
+ bool running;
+ bool finished;
 
- public InstallerWindow() {
-  Title=$"Установка Orbinexis Studio v{Program.AppVersion}";
-  Width=660;
-  Height=585;
-  MinWidth=580;
-  MinHeight=540;
+ public InstallerWindow(string[] args) {
+  string dirArg=Program.ReadOpt(args,"--dir");
+  string detectedDir=dirArg??Program.DetectExistingInstallDirectory()??Program.DefaultInstallDirectory();
+  isUpdateMode=args.Contains("--upgrade",StringComparer.OrdinalIgnoreCase)||
+   args.Contains("--update-ui",StringComparer.OrdinalIgnoreCase)||
+   Program.IsExistingInstall(detectedDir);
+  autoStartUpdate=args.Contains("--update-ui",StringComparer.OrdinalIgnoreCase);
+  waitPidArg=Program.ReadOpt(args,"--wait-pid");
+
+  Title=isUpdateMode?"Обновление Orbinexis Studio":"Установка Orbinexis Studio";
+  Width=600;
+  Height=isUpdateMode?360:475;
+  MinWidth=540;
+  MinHeight=isUpdateMode?340:445;
+  ResizeMode=ResizeMode.CanMinimize;
   WindowStartupLocation=WindowStartupLocation.CenterScreen;
-  Background=Hex("#11141D");
-  Foreground=Hex("#EEF1FA");
+  Background=Hex("#1A191B");
+  Foreground=Hex("#F3F4F8");
   FontFamily=new FontFamily("Segoe UI Variable Text, Segoe UI");
   FontSize=13.5;
   try {
    Icon=BitmapFrame.Create(new Uri("pack://application:,,,/Assets/Orbinexis.ico"));
   } catch {}
 
-  var root=new DockPanel{Margin=new Thickness(26,22,26,22)};
+  var root=new DockPanel{UseLayoutRounding=true,SnapsToDevicePixels=true};
   Content=root;
 
-  // Header
-  var header=new DockPanel{Margin=new Thickness(0,0,0,18)};
-  DockPanel.SetDock(header,Dock.Top);
-  var orbitGlyph=new System.Windows.Shapes.Path {
-   Data=Geometry.Parse("M 19,5 A 11,11 0 1 0 22,14 M 16,13 A 3,3 0 1 1 10,13 A 3,3 0 1 1 16,13 M 15,11 L 23,3 M 22,3 L 24,3"),
-   Stroke=Hex("#AF9BFF"),StrokeThickness=1.8,Width=32,Height=32,Margin=new Thickness(0,2,14,0),VerticalAlignment=VerticalAlignment.Center
+  // Signature Metrolist-style bottom status bar: status text + percent + slim progress bar on left, primary button on right.
+  var bottomBar=new Border {
+   Background=Hex("#141315"),
+   BorderBrush=Hex("#2A2930"),
+   BorderThickness=new Thickness(0,1,0,0),
+   Padding=new Thickness(24,14,24,16)
   };
-  DockPanel.SetDock(orbitGlyph,Dock.Left);
-  header.Children.Add(orbitGlyph);
-  var titleStack=new StackPanel();
-  titleStack.Children.Add(new TextBlock{Text=$"Orbinexis Studio v{Program.AppVersion}",FontSize=23,FontWeight=FontWeights.SemiBold});
-  titleStack.Children.Add(new TextBlock{
-   Text="Установщик программы · портативное хранение Projects\\ и Settings\\ с поддержкой обновлений",
-   Foreground=Hex("#9AA2BA"),FontSize=12.5,Margin=new Thickness(0,3,0,0),TextWrapping=TextWrapping.Wrap
+  DockPanel.SetDock(bottomBar,Dock.Bottom);
+  var bottomDock=new DockPanel();
+  bottomBar.Child=bottomDock;
+
+  actionBtn=MakeButton(isUpdateMode?"Обновить":"Установить",primary:true);
+  actionBtn.MinWidth=124;
+  actionBtn.Height=38;
+  actionBtn.Margin=new Thickness(20,0,0,0);
+  actionBtn.VerticalAlignment=VerticalAlignment.Center;
+  actionBtn.Click+=(_,_)=>OnActionClicked();
+  DockPanel.SetDock(actionBtn,Dock.Right);
+  bottomDock.Children.Add(actionBtn);
+
+  var statusStack=new StackPanel{VerticalAlignment=VerticalAlignment.Center};
+  var statusTop=new DockPanel{Margin=new Thickness(0,0,0,8)};
+  percentLabel=new TextBlock {
+   Text="0%",
+   FontSize=12.5,
+   FontWeight=FontWeights.SemiBold,
+   Foreground=Hex("#AF9BFF"),
+   VerticalAlignment=VerticalAlignment.Center,
+   Margin=new Thickness(10,0,0,0),
+   Visibility=Visibility.Collapsed
+  };
+  DockPanel.SetDock(percentLabel,Dock.Right);
+  statusTop.Children.Add(percentLabel);
+  statusLabel=new TextBlock {
+   Text=isUpdateMode?"Готово к обновлению Orbinexis Studio.":"Готово к установке Orbinexis Studio.",
+   Foreground=Hex("#E7E9F0"),
+   FontSize=13,
+   TextTrimming=TextTrimming.CharacterEllipsis,
+   VerticalAlignment=VerticalAlignment.Center
+  };
+  statusTop.Children.Add(statusLabel);
+  statusStack.Children.Add(statusTop);
+
+  progressFill=new Border {
+   Height=4,
+   Width=0,
+   HorizontalAlignment=HorizontalAlignment.Left,
+   CornerRadius=new CornerRadius(2),
+   Background=Hex("#AF9BFF")
+  };
+  progressTrack=new Border {
+   Height=4,
+   CornerRadius=new CornerRadius(2),
+   Background=Hex("#32313A"),
+   ClipToBounds=true,
+   Child=progressFill
+  };
+  statusStack.Children.Add(progressTrack);
+  bottomDock.Children.Add(statusStack);
+  root.Children.Add(bottomBar);
+
+  // Main body
+  var body=new StackPanel{Margin=new Thickness(24,20,24,14)};
+  root.Children.Add(body);
+
+  body.Children.Add(new TextBlock {
+   Text=$"Orbinexis Studio {Program.AppVersion}",
+   FontSize=23,
+   FontWeight=FontWeights.Bold,
+   Foreground=Hex("#FFFFFF")
   });
-  header.Children.Add(titleStack);
-  root.Children.Add(header);
+  subtitleText=new TextBlock {
+   Text=isUpdateMode
+    ?"Установите обновление без изменения ваших настроек и проектов. Orbinexis перезапустится автоматически."
+    :"Выберите папку установки. Настройки (Settings\\) и проекты (Projects\\) хранятся портативно.",
+   Foreground=Hex("#B6B8C4"),
+   FontSize=13,
+   Margin=new Thickness(0,5,0,18),
+   TextWrapping=TextWrapping.Wrap
+  };
+  body.Children.Add(subtitleText);
 
-  // Footer
-  var footer=new DockPanel{Margin=new Thickness(0,16,0,0)};
-  DockPanel.SetDock(footer,Dock.Bottom);
-  var cancelBtn=MakeButton("Отмена",false);
-  cancelBtn.Margin=new Thickness(0,0,10,0);
-  cancelBtn.Click+=(_,_)=>Close();
-  installBtn=MakeButton("Установить",true);
-  installBtn.Click+=(_,_)=>OnInstallClicked();
-  var btnWrap=new WrapPanel{HorizontalAlignment=HorizontalAlignment.Right};
-  btnWrap.Children.Add(cancelBtn);
-  btnWrap.Children.Add(installBtn);
-  DockPanel.SetDock(btnWrap,Dock.Right);
-  footer.Children.Add(btnWrap);
-  root.Children.Add(footer);
-
-  var body=new StackPanel();
-  root.Children.Add(new ScrollViewer{Content=body,VerticalScrollBarVisibility=ScrollBarVisibility.Auto});
-
-  // Folder selector
-  body.Children.Add(new TextBlock{Text="Папка установки",FontWeight=FontWeights.SemiBold,Margin=new Thickness(0,0,0,6)});
-  var folderRow=new DockPanel{Margin=new Thickness(0,0,0,16)};
-  var browseBtn=MakeButton("Обзор…",false);
-  browseBtn.Margin=new Thickness(8,0,0,0);
-  browseBtn.Padding=new Thickness(14,7,14,7);
+  // Install location row
+  body.Children.Add(new TextBlock {
+   Text="Папка установки",
+   Foreground=isUpdateMode?Hex("#8E909C"):Hex("#D4D6E0"),
+   FontSize=12.5,
+   Margin=new Thickness(0,0,0,6)
+  });
+  var folderRow=new DockPanel{Margin=new Thickness(0,0,0,14)};
+  browseBtn=MakeButton("Обзор…",primary:false);
+  browseBtn.Margin=new Thickness(10,0,0,0);
+  browseBtn.Padding=new Thickness(16,6,16,6);
+  browseBtn.Height=36;
+  browseBtn.IsEnabled=!isUpdateMode;
   DockPanel.SetDock(browseBtn,Dock.Right);
   folderRow.Children.Add(browseBtn);
+
   pathBox=new TextBox {
-   Text=Program.DefaultInstallDirectory(),
-   Background=Hex("#191E2B"),Foreground=Hex("#EEF1FA"),BorderBrush=Hex("#2C3347"),
-   BorderThickness=new Thickness(1),Padding=new Thickness(10,7,10,7),CaretBrush=Hex("#AF9BFF")
+   Text=detectedDir,
+   Height=36,
+   VerticalContentAlignment=VerticalAlignment.Center,
+   Background=Hex("#242327"),
+   Foreground=isUpdateMode?Hex("#8E909C"):Hex("#F3F4F8"),
+   BorderBrush=Hex("#35343D"),
+   BorderThickness=new Thickness(1),
+   Padding=new Thickness(10,0,10,0),
+   CaretBrush=Hex("#AF9BFF"),
+   IsEnabled=!isUpdateMode
   };
   AutomationProperties.SetName(pathBox,"Папка установки");
   folderRow.Children.Add(pathBox);
@@ -340,106 +442,209 @@ internal sealed class InstallerWindow : Window {
   };
   body.Children.Add(folderRow);
 
-  // Edition cards
-  body.Children.Add(new TextBlock{Text="Комплектация профилей",FontWeight=FontWeights.SemiBold,Margin=new Thickness(0,0,0,8)});
-  standardCardRadio=MakeEditionCard(
-   "Стандартная установка (с нейтральными примерами меню)",
-   "Добавляет готовые стартовые меню «Быстрые действия» и «Навигация и медиа». В мастере первого запуска можно сразу выбрать удобную клавишу вызова.",
-   isChecked:true);
-  cleanCardRadio=MakeEditionCard(
-   "Чистая установка (без предустановленных профилей)",
-   "Папка Projects\\ остаётся полностью пустой. Мастер первоначальной настройки поможет создать профиль с нуля или работать только с переводчиком.",
-   isChecked:false);
-  body.Children.Add(standardCardRadio);
-  body.Children.Add(cleanCardRadio);
+  // Edition toggle (only shown on fresh install)
+  var edGrid=new System.Windows.Controls.Primitives.UniformGrid{Columns=2,Margin=new Thickness(0,0,0,14)};
+  stdEditionBtn=MakeEditionToggle("Стандартная · с примерами","Нейтральные стартовые меню",selected:true);
+  cleanEditionBtn=MakeEditionToggle("Чистая · без профилей","Пустая папка Projects\\",selected:false);
+  stdEditionBtn.Margin=new Thickness(0,0,6,0);
+  cleanEditionBtn.Margin=new Thickness(6,0,0,0);
+  stdEditionBtn.Click+=(_,_)=>SetEdition(false);
+  cleanEditionBtn.Click+=(_,_)=>SetEdition(true);
+  edGrid.Children.Add(stdEditionBtn);
+  edGrid.Children.Add(cleanEditionBtn);
+  editionSection=new StackPanel{Visibility=isUpdateMode?Visibility.Collapsed:Visibility.Visible};
+  editionSection.Children.Add(new TextBlock{Text="Комплектация профилей",Foreground=Hex("#D4D6E0"),FontSize=12.5,Margin=new Thickness(0,0,0,6)});
+  editionSection.Children.Add(edGrid);
+  body.Children.Add(editionSection);
 
   // Checkboxes
-  var optsPanel=new StackPanel{Margin=new Thickness(0,8,0,14)};
-  desktopBox=MakeCheck("Создать ярлык на Рабочем столе",true);
-  startMenuBox=MakeCheck("Добавить ярлык в меню «Пуск»",true);
-  launchAfterBox=MakeCheck("Запустить Orbinexis Studio после установки",true);
-  optsPanel.Children.Add(desktopBox);
-  optsPanel.Children.Add(startMenuBox);
-  optsPanel.Children.Add(launchAfterBox);
-  body.Children.Add(optsPanel);
+  desktopBox=MakeCheck("Создать ярлык на рабочем столе",isChecked:!isUpdateMode,enabled:!isUpdateMode);
+  startMenuBox=MakeCheck("Добавить ярлык в меню «Пуск»",isChecked:!isUpdateMode,enabled:!isUpdateMode);
+  if(isUpdateMode)startMenuBox.Visibility=Visibility.Collapsed;
+  launchAfterBox=MakeCheck("Запустить Orbinexis Studio после завершения",isChecked:true,enabled:true);
+  body.Children.Add(desktopBox);
+  body.Children.Add(startMenuBox);
+  body.Children.Add(launchAfterBox);
 
-  // Progress
-  bar=new ProgressBar {
-   Minimum=0,Maximum=100,Value=0,Height=8,
-   Background=Hex("#191E2B"),Foreground=Hex("#AF9BFF"),BorderThickness=new Thickness(0),
-   Visibility=Visibility.Collapsed,Margin=new Thickness(0,2,0,6)
-  };
-  body.Children.Add(bar);
-  statusLabel=new TextBlock{Foreground=Hex("#9AA2BA"),FontSize=12.5,TextWrapping=TextWrapping.Wrap};
-  body.Children.Add(statusLabel);
+  if(autoStartUpdate) {
+   Loaded+=(_,_)=>Dispatcher.BeginInvoke(new Action(StartInstall));
+  }
  }
 
- static RadioButton MakeEditionCard(string title,string subtitle,bool isChecked) {
-  var sp=new StackPanel{Margin=new Thickness(6,-2,0,0)};
-  sp.Children.Add(new TextBlock{Text=title,FontWeight=FontWeights.SemiBold,Foreground=Hex("#EEF1FA"),TextWrapping=TextWrapping.Wrap});
-  sp.Children.Add(new TextBlock{Text=subtitle,FontSize=12,Foreground=Hex("#9AA2BA"),Margin=new Thickness(0,3,0,0),TextWrapping=TextWrapping.Wrap});
-  var rb=new RadioButton {
-   GroupName="EditionMode",IsChecked=isChecked,Content=sp,
-   Foreground=Hex("#EEF1FA"),Margin=new Thickness(0,0,0,8),Padding=new Thickness(6,4,6,4)
-  };
-  return rb;
+ void SetEdition(bool clean) {
+  cleanEdition=clean;
+  StyleEdition(stdEditionBtn,!clean);
+  StyleEdition(cleanEditionBtn,clean);
  }
 
- static CheckBox MakeCheck(string text,bool isChecked)=>new() {
-  Content=new TextBlock{Text=text,Foreground=Hex("#EEF1FA")},
-  IsChecked=isChecked,Margin=new Thickness(0,4,0,4)
- };
+ static void StyleEdition(Button btn,bool active) {
+  btn.Background=active?Hex("#28253A"):Hex("#222126");
+  btn.BorderBrush=active?Hex("#AF9BFF"):Hex("#35343D");
+ }
 
- static Button MakeButton(string caption,bool primary)=>new() {
-  Content=caption,
-  Padding=new Thickness(20,8,20,8),
-  FontWeight=FontWeights.SemiBold,
-  Background=primary?Hex("#7765E3"):Hex("#1E2434"),
-  Foreground=Hex("#FFFFFF"),
-  BorderBrush=primary?Hex("#9D8CFF"):Hex("#313A52"),
-  BorderThickness=new Thickness(1),
-  Cursor=System.Windows.Input.Cursors.Hand
- };
+ static Button MakeEditionToggle(string title,string desc,bool selected) {
+  var sp=new StackPanel();
+  sp.Children.Add(new TextBlock{Text=title,FontWeight=FontWeights.SemiBold,FontSize=12.5,Foreground=Hex("#F3F4F8")});
+  sp.Children.Add(new TextBlock{Text=desc,FontSize=11.5,Foreground=Hex("#9FA2B0"),Margin=new Thickness(0,2,0,0)});
+  var btn=new Button {
+   Content=sp,
+   Padding=new Thickness(10,8,10,8),
+   HorizontalContentAlignment=HorizontalAlignment.Left,
+   BorderThickness=new Thickness(1),
+   Cursor=System.Windows.Input.Cursors.Hand
+  };
+  StyleEdition(btn,selected);
+  return btn;
+ }
 
- async void OnInstallClicked() {
-  if(installedDone) {
-   if(launchAfterBox.IsChecked==true) {
-    string exe=System.IO.Path.Combine(pathBox.Text.Trim(),"Studio.exe");
-    if(File.Exists(exe))Process.Start(new ProcessStartInfo(exe){UseShellExecute=true,WorkingDirectory=pathBox.Text.Trim()});
-   }
+ static CheckBox MakeCheck(string text,bool isChecked,bool enabled) {
+  var cb=new CheckBox {
+   Content=new TextBlock{Text=text,Foreground=enabled?Hex("#E7E9F0"):Hex("#7E808C"),FontSize=13,VerticalAlignment=VerticalAlignment.Center},
+   IsChecked=isChecked,
+   IsEnabled=enabled,
+   Margin=new Thickness(0,5,0,5),
+   Cursor=enabled?System.Windows.Input.Cursors.Hand:System.Windows.Input.Cursors.Arrow
+  };
+  var tpl=new ControlTemplate(typeof(CheckBox));
+  var row=new FrameworkElementFactory(typeof(StackPanel));
+  row.SetValue(StackPanel.OrientationProperty,Orientation.Horizontal);
+  var box=new FrameworkElementFactory(typeof(Border));
+  box.Name="Box";
+  box.SetValue(Border.WidthProperty,18.0);
+  box.SetValue(Border.HeightProperty,18.0);
+  box.SetValue(Border.CornerRadiusProperty,new CornerRadius(4));
+  box.SetValue(Border.BorderThicknessProperty,new Thickness(1.2));
+  box.SetValue(Border.BackgroundProperty,Hex(enabled?"#222126":"#1E1D21"));
+  box.SetValue(Border.BorderBrushProperty,Hex(enabled?"#4C4B56":"#36353D"));
+  box.SetValue(Border.MarginProperty,new Thickness(0,0,10,0));
+  box.SetValue(Border.VerticalAlignmentProperty,VerticalAlignment.Center);
+  var mark=new FrameworkElementFactory(typeof(System.Windows.Shapes.Path));
+  mark.Name="Mark";
+  mark.SetValue(System.Windows.Shapes.Path.DataProperty,Geometry.Parse("M 3.5,9.2 L 7.2,12.8 L 14.2,5.0"));
+  mark.SetValue(System.Windows.Shapes.Path.StrokeProperty,Hex(enabled?"#FFFFFF":"#8A8C98"));
+  mark.SetValue(System.Windows.Shapes.Path.StrokeThicknessProperty,2.0);
+  mark.SetValue(System.Windows.Shapes.Path.StrokeStartLineCapProperty,PenLineCap.Round);
+  mark.SetValue(System.Windows.Shapes.Path.StrokeEndLineCapProperty,PenLineCap.Round);
+  mark.SetValue(System.Windows.Shapes.Path.StrokeLineJoinProperty,PenLineJoin.Round);
+  mark.SetValue(UIElement.VisibilityProperty,Visibility.Collapsed);
+  box.AppendChild(mark);
+  row.AppendChild(box);
+  var presenter=new FrameworkElementFactory(typeof(ContentPresenter));
+  presenter.SetValue(FrameworkElement.VerticalAlignmentProperty,VerticalAlignment.Center);
+  row.AppendChild(presenter);
+  tpl.VisualTree=row;
+  var checkedTrigger=new Trigger{Property=System.Windows.Controls.Primitives.ToggleButton.IsCheckedProperty,Value=true};
+  checkedTrigger.Setters.Add(new Setter(UIElement.VisibilityProperty,Visibility.Visible,"Mark"));
+  checkedTrigger.Setters.Add(new Setter(Border.BackgroundProperty,Hex(enabled?"#6E5FE0":"#383742"),"Box"));
+  checkedTrigger.Setters.Add(new Setter(Border.BorderBrushProperty,Hex(enabled?"#9D8CFF":"#4D4C59"),"Box"));
+  tpl.Triggers.Add(checkedTrigger);
+  cb.Template=tpl;
+  return cb;
+ }
+
+ static Button MakeButton(string caption,bool primary) {
+  var btn=new Button {
+   Content=caption,
+   Padding=new Thickness(18,6,18,6),
+   FontWeight=FontWeights.SemiBold,
+   FontSize=13,
+   Background=primary?Hex("#6E5FE0"):Hex("#2A2930"),
+   Foreground=Hex("#FFFFFF"),
+   BorderBrush=primary?Hex("#9D8CFF"):Hex("#3F3E48"),
+   BorderThickness=new Thickness(1),
+   Cursor=System.Windows.Input.Cursors.Hand
+  };
+  var tpl=new ControlTemplate(typeof(Button));
+  var bd=new FrameworkElementFactory(typeof(Border));
+  bd.Name="Bd";
+  bd.SetValue(Border.BackgroundProperty,new TemplateBindingExtension(Control.BackgroundProperty));
+  bd.SetValue(Border.BorderBrushProperty,new TemplateBindingExtension(Control.BorderBrushProperty));
+  bd.SetValue(Border.BorderThicknessProperty,new TemplateBindingExtension(Control.BorderThicknessProperty));
+  bd.SetValue(Border.CornerRadiusProperty,new CornerRadius(4));
+  bd.SetValue(Border.PaddingProperty,new TemplateBindingExtension(Control.PaddingProperty));
+  var cp=new FrameworkElementFactory(typeof(ContentPresenter));
+  cp.SetValue(FrameworkElement.HorizontalAlignmentProperty,HorizontalAlignment.Center);
+  cp.SetValue(FrameworkElement.VerticalAlignmentProperty,VerticalAlignment.Center);
+  bd.AppendChild(cp);
+  tpl.VisualTree=bd;
+  var hover=new Trigger{Property=UIElement.IsMouseOverProperty,Value=true};
+  hover.Setters.Add(new Setter(Border.BackgroundProperty,primary?Hex("#7E6FEE"):Hex("#363540"),"Bd"));
+  tpl.Triggers.Add(hover);
+  var disabled=new Trigger{Property=UIElement.IsEnabledProperty,Value=false};
+  disabled.Setters.Add(new Setter(Border.BackgroundProperty,Hex("#222126"),"Bd"));
+  disabled.Setters.Add(new Setter(Border.BorderBrushProperty,Hex("#33323B"),"Bd"));
+  disabled.Setters.Add(new Setter(Control.ForegroundProperty,Hex("#6F717D")));
+  tpl.Triggers.Add(disabled);
+  btn.Template=tpl;
+  return btn;
+ }
+
+ void UpdateProgressVisual(int percent,string message) {
+  int clamped=Math.Clamp(percent,0,100);
+  statusLabel.Text=message;
+  percentLabel.Text=$"{clamped}%";
+  percentLabel.Visibility=Visibility.Visible;
+  double trackW=progressTrack.ActualWidth>0?progressTrack.ActualWidth:360;
+  progressFill.Width=trackW*(clamped/100.0);
+  if(clamped>=100) {
+   progressFill.Background=Hex("#51C796");
+   percentLabel.Foreground=Hex("#51C796");
+  }
+ }
+
+ void OnActionClicked() {
+  if(running)return;
+  if(finished) {
+   if(launchAfterBox.IsChecked==true&&!autoStartUpdate)Program.LaunchStudio(pathBox.Text.Trim());
    Close();
    return;
   }
+  StartInstall();
+ }
 
+ async void StartInstall() {
+  if(running||finished)return;
+  running=true;
   string targetDir=pathBox.Text.Trim();
   var opts=new Program.InstallOptions(
    TargetDirectory:targetDir,
-   CleanEdition:cleanCardRadio.IsChecked==true,
-   PreserveEditionOnUpgrade:false,
+   CleanEdition:cleanEdition,
+   PreserveEditionOnUpgrade:isUpdateMode,
    DesktopShortcut:desktopBox.IsChecked==true,
    StartMenuShortcut:startMenuBox.IsChecked==true);
 
-  installBtn.IsEnabled=false;
-  pathBox.IsEnabled=standardCardRadio.IsEnabled=cleanCardRadio.IsEnabled=false;
-  bar.Visibility=Visibility.Visible;
+  actionBtn.IsEnabled=false;
+  actionBtn.Content=isUpdateMode?"Обновление…":"Установка…";
+  pathBox.IsEnabled=browseBtn.IsEnabled=stdEditionBtn.IsEnabled=cleanEditionBtn.IsEnabled=false;
+  desktopBox.IsEnabled=startMenuBox.IsEnabled=false;
+  UpdateProgressVisual(2,isUpdateMode?"Подготовка к обновлению…":"Подготовка к установке…");
 
-  var progress=new Progress<(int Percent,string Message)>(p=>{
-   bar.Value=p.Percent;
-   statusLabel.Text=p.Message;
-  });
+  var progress=new Progress<(int Percent,string Message)>(p=>UpdateProgressVisual(p.Percent,p.Message));
 
   try {
-   await Task.Run(()=>Program.PerformInstall(opts,progress));
-   installedDone=true;
-   installBtn.Content=launchAfterBox.IsChecked==true?"Запустить Studio":"Готово";
-   installBtn.IsEnabled=true;
-   statusLabel.Foreground=Hex("#6BE0B3");
+   await Task.Run(()=>{
+    Program.WaitForPid(waitPidArg);
+    Program.PerformInstall(opts,progress);
+   });
+   finished=true;
+   running=false;
+   UpdateProgressVisual(100,isUpdateMode?"Orbinexis Studio обновлён и готов к работе.":"Orbinexis Studio установлен и готов к работе.");
+   actionBtn.Content="Закрыть";
+   actionBtn.Background=Hex("#383640");
+   actionBtn.BorderBrush=Hex("#4D4B58");
+   actionBtn.IsEnabled=true;
+   if(autoStartUpdate&&launchAfterBox.IsChecked==true) {
+    Program.LaunchStudio(targetDir);
+   }
   } catch(Exception ex) {
+   running=false;
    ExitCode=1;
    statusLabel.Foreground=Hex("#FF7D8C");
-   statusLabel.Text="Ошибка установки: "+ex.Message;
-   installBtn.IsEnabled=true;
-   pathBox.IsEnabled=standardCardRadio.IsEnabled=cleanCardRadio.IsEnabled=true;
+   progressFill.Background=Hex("#FF7D8C");
+   statusLabel.Text="Ошибка: "+ex.Message;
+   actionBtn.Content=isUpdateMode?"Повторить":"Повторить";
+   actionBtn.IsEnabled=true;
+   if(!isUpdateMode)pathBox.IsEnabled=browseBtn.IsEnabled=stdEditionBtn.IsEnabled=cleanEditionBtn.IsEnabled=desktopBox.IsEnabled=startMenuBox.IsEnabled=true;
   }
  }
 }

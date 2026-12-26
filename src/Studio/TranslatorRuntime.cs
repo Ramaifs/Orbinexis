@@ -29,6 +29,8 @@ internal sealed partial class TranslatorRuntime : IDisposable {
  readonly DispatcherTimer debounce;
  readonly DispatcherTimer selectionRefresh;
  readonly DispatcherTimer foreground;
+ readonly DispatcherTimer idleTrim;
+ readonly DispatcherTimer ownerWatch;
  readonly HwndSource messages;
  readonly Hook keyboard;
  readonly SemaphoreSlim watchLock=new(1);
@@ -110,6 +112,17 @@ internal sealed partial class TranslatorRuntime : IDisposable {
    if(WaitingForBrowser){languagePopover?.HidePopover();overlay?.Hide();}
    else if(overlay?.CanReplace==true)overlay.SetCanReplace(false);
   };
+  idleTrim=new(DispatcherPriority.Background,dispatcher){Interval=TimeSpan.FromSeconds(25)};
+  idleTrim.Tick+=(_,_)=>{
+   idleTrim.Stop();
+   if(closed||IsAnyTranslatorWindowVisible()||pending!=null||imagePending!=null||screenPending!=null)return;
+   ReleaseIdleMemory();
+  };
+  ownerWatch=new(DispatcherPriority.Background,dispatcher){Interval=TimeSpan.FromSeconds(5)};
+  ownerWatch.Tick+=(_,_)=>{
+   try {if(owner==null||owner.HasExited)Application.Current?.Shutdown();}
+   catch(Exception){Application.Current?.Shutdown();}
+  };
   messages=new HwndSource(new HwndSourceParameters("Orbinexis.Translator.Hotkeys"){ParentWindow=new IntPtr(-3)});
   keyboard=Keyboard;
   speech=new TranslatorSpeech(dispatcher,tag=>{
@@ -124,18 +137,48 @@ internal sealed partial class TranslatorRuntime : IDisposable {
    string expected=Path.Combine(directory,"PieMenu.exe");
    using var runtime=ResolveOwner(runtimePid,start,expected);
    if(runtime==null||runtime.HasExited)return;
-   using var lifetime=new Mutex(true,LifetimeName(runtime.Id,runtime.StartTime.ToUniversalTime().Ticks),out bool first);
+   long actualStart=runtime.StartTime.ToUniversalTime().Ticks;
+   using var lifetime=new Mutex(true,LifetimeName(runtime.Id,actualStart),out bool first);
    if(!first)return;
-   try {RunForOwner(runtime,directory);}
-   finally {lifetime.ReleaseMutex();}
+   // Signal any lingering translator worker from a previous Runtime in this session to exit.
+   using var sessionLock=AcquireSessionMutex(out var stopSignal);
+   if(sessionLock==null)return;
+   try {RunForOwner(runtime,directory,stopSignal);}
+   finally {
+    stopSignal?.Dispose();
+    try{sessionLock.ReleaseMutex();}catch(ApplicationException){}
+    try{lifetime.ReleaseMutex();}catch(ApplicationException){}
+   }
   }catch(Exception error)when(TranslatorInput.IsExpected(error)||error is IOException or System.Text.Json.JsonException) {
    SaveStatus(directory,"Не удалось запустить модуль переводчика. Проверьте настройки.");
   }
  }
+ static Mutex AcquireSessionMutex(out EventWaitHandle stopSignal) {
+  stopSignal=null;
+  const string mutexName=@"Local\Orbinexis.Translator.Session";
+  const string stopName=@"Local\Orbinexis.Translator.Stop";
+  var mutex=new Mutex(false,mutexName);
+  bool acquired=false;
+  try {acquired=mutex.WaitOne(0);}
+  catch(AbandonedMutexException){acquired=true;}
+  if(!acquired) {
+   try {
+    if(EventWaitHandle.TryOpenExisting(stopName,out var existing)) {
+     using(existing)existing.Set();
+    }
+   }catch{}
+   try {acquired=mutex.WaitOne(TimeSpan.FromSeconds(4));}
+   catch(AbandonedMutexException){acquired=true;}
+   if(!acquired){mutex.Dispose();return null;}
+  }
+  stopSignal=new EventWaitHandle(false,EventResetMode.ManualReset,stopName);
+  stopSignal.Reset();
+  return mutex;
+ }
  static Process ResolveOwner(int runtimePid,long start,string expectedExecutable) {
   try {
    var direct=Process.GetProcessById(runtimePid);
-   if(!direct.HasExited&&direct.StartTime.ToUniversalTime().Ticks==start&&
+   if(!direct.HasExited&&(start==0||direct.StartTime.ToUniversalTime().Ticks==start)&&
       string.Equals(ProcessImagePath(direct),expectedExecutable,StringComparison.OrdinalIgnoreCase))return direct;
    direct.Dispose();
   }catch(ArgumentException){}
@@ -151,7 +194,7 @@ internal sealed partial class TranslatorRuntime : IDisposable {
   return null;
  }
  internal static string LifetimeName(int runtimePid,long start)=>$@"Local\Orbinexis.Translator.{runtimePid}.{start}";
- static void RunForOwner(Process runtime,string directory) {
+ static void RunForOwner(Process runtime,string directory,EventWaitHandle stopSignal) {
    var options=StudioPreferences.Load(StudioPreferences.DefaultPath).Translator;
    if(!options.Enabled)return;
    var app=new Application{ShutdownMode=ShutdownMode.OnExplicitShutdown};
@@ -169,10 +212,15 @@ internal sealed partial class TranslatorRuntime : IDisposable {
    changes.Created+=(_,_)=>StopIfDisabled();
    changes.Renamed+=(_,_)=>StopIfDisabled();
    changes.EnableRaisingEvents=true;
-   translator.Start();
-   runtime.Exited+=(_,_)=>app.Dispatcher.BeginInvoke(new Action(app.Shutdown));
-   runtime.EnableRaisingEvents=true;
-   if(!runtime.HasExited)app.Run();
+   RegisteredWaitHandle stopRegistration=stopSignal!=null
+    ?ThreadPool.RegisterWaitForSingleObject(stopSignal,(_,__)=>app.Dispatcher.BeginInvoke(new Action(app.Shutdown)),null,Timeout.Infinite,true)
+    :null;
+   try {
+    translator.Start();
+    runtime.Exited+=(_,_)=>app.Dispatcher.BeginInvoke(new Action(app.Shutdown));
+    runtime.EnableRaisingEvents=true;
+    if(!runtime.HasExited)app.Run();
+   }finally {stopRegistration?.Unregister(null);}
  }
  internal static void SaveStatus(string directory,string text) {
   try {File.WriteAllText(Path.Combine(directory,StatusFile),text);}
@@ -203,9 +251,36 @@ internal sealed partial class TranslatorRuntime : IDisposable {
   SaveStatus(directory,conflicts.Count==0?"Переводчик подключён к Runtime.":"Сочетания заняты: "+string.Join(", ",conflicts)+". Измените их в Studio и перезапустите Runtime.");
   if(!options.NoHook)hook=SetWindowsHookEx(13,keyboard,GetModuleHandle(null),0);
   if(!options.NoHook&&hook==IntPtr.Zero)SaveStatus(directory,"Не удалось подключить сочетания переводчика.");
-  Automation.AddAutomationFocusChangedEventHandler(FocusChanged);
-  TrackFocus();
+  // Only subscribe to global OS UI Automation focus events when automatic translation is active.
+  if(AutoEnabled) {
+   uiaSubscribed=true;
+   Automation.AddAutomationFocusChangedEventHandler(FocusChanged);
+   TrackFocus();
+  }
+  ownerWatch.Start();
   if(firefox!=null&&options.BackgroundSpeedMode==FirefoxDesktopTranslator.SpeedFast)firefox.Warmup();
+  ScheduleIdleTrim(TimeSpan.FromSeconds(4));
+ }
+ bool uiaSubscribed;
+ bool IsAnyTranslatorWindowVisible()=>overlay?.IsVisible==true||imageWindow?.IsVisible==true||screenOverlay?.IsVisible==true||languagePopover?.IsVisible==true||wordWindow?.IsVisible==true;
+ void ScheduleIdleTrim(TimeSpan? delay=null) {
+  if(closed)return;
+  idleTrim.Stop();
+  idleTrim.Interval=delay??TimeSpan.FromSeconds(25);
+  idleTrim.Start();
+ }
+ void ReleaseIdleMemory() {
+  if(imageWindow?.IsVisible!=true){imageWindow?.Close();imageWindow=null;lastImagePayload=null;lastTranslatedImageBytes=null;lastImageBlocks=[];imageTranslations.Clear();}
+  if(screenOverlay?.IsVisible!=true){screenOverlay?.Close();screenOverlay=null;lastScreenCapture=null;lastScreenBlocks=[];}
+  if(languagePopover?.IsVisible!=true){languagePopover?.Close();languagePopover=null;}
+  GC.Collect(2,GCCollectionMode.Optimized,false);
+  TrimWorkingSet();
+ }
+ internal static void TrimWorkingSet() {
+  try {
+   using var current=Process.GetCurrentProcess();
+   SetProcessWorkingSetSizeEx(current.Handle,new IntPtr(-1),new IntPtr(-1),0);
+  }catch{}
  }
  bool AutoFilterIsBlacklist=>string.Equals(options.AutoAppFilterMode,TranslatorInput.FilterBlacklist,StringComparison.OrdinalIgnoreCase);
  bool AutoEnabled=>!TranslatorService.IsBrowser(options.Provider)&&options.Automatic&&(AutoFilterIsBlacklist||allowed.Count>0)&&
@@ -681,7 +756,16 @@ internal sealed partial class TranslatorRuntime : IDisposable {
   imagePending?.Cancel();imagePending=null;
   speech.Stop();
   if(languagePopoverTarget=="image")languagePopover?.HidePopover();
-  imageWindow?.Hide();
+  lastImagePayload=null;
+  lastTranslatedImageBytes=null;
+  lastImageBlocks=[];
+  imageTranslations.Clear();
+  if(imageWindow!=null) {
+   var win=imageWindow;
+   imageWindow=null;
+   try{win.Close();}catch{}
+  }
+  ScheduleIdleTrim(TimeSpan.FromSeconds(8));
  }
  void UpdateScreenHeader() {
   screenOverlay?.UpdateHeader(FormatLanguageCaption(screenActivePair,screenDetectedLanguage),
@@ -737,7 +821,14 @@ internal sealed partial class TranslatorRuntime : IDisposable {
   screenPending?.Cancel();screenPending=null;
   speech.Stop();
   if(languagePopoverTarget=="screen")languagePopover?.HidePopover();
-  screenOverlay?.Hide();
+  lastScreenCapture=null;
+  lastScreenBlocks=[];
+  if(screenOverlay!=null) {
+   var win=screenOverlay;
+   screenOverlay=null;
+   try{win.Close();}catch{}
+  }
+  ScheduleIdleTrim(TimeSpan.FromSeconds(8));
  }
  void ToggleScreenFreeze(bool freeze) {
   options=options with {ScreenFreezeFrame=freeze};
@@ -1113,6 +1204,7 @@ internal sealed partial class TranslatorRuntime : IDisposable {
   debounce.Stop();foreground.Stop();
   if(languagePopoverTarget=="overlay")languagePopover?.HidePopover();
   overlay?.Hide();
+  ScheduleIdleTrim();
  }
  IntPtr Keyboard(int code,IntPtr message,IntPtr data) {
   if(code>=0&&!changing) {
@@ -1185,7 +1277,7 @@ internal sealed partial class TranslatorRuntime : IDisposable {
      var selected=selectionHint;
      if(selected==null||selected.Window!=TranslatorInput.GetForegroundWindow()) {
       if(shortcutCapture==null||shortcutCapture.IsCompleted)shortcutCapture=Task.Run(ReadSelection);
-      selected=shortcutCapture.Wait(95)?shortcutCapture.Result:null;
+      selected=shortcutCapture.Wait(uiaSubscribed?95:145)?shortcutCapture.Result:null;
      }
      if(selected!=null) {
       lastEmptyTranslateTick=0;
@@ -1219,17 +1311,21 @@ internal sealed partial class TranslatorRuntime : IDisposable {
   CloseImageWindow();
   CloseScreenOverlay();
   selectionRefresh.Stop();
+  idleTrim.Stop();
+  ownerWatch.Stop();
   if(hook!=IntPtr.Zero){UnhookWindowsHookEx(hook);hook=IntPtr.Zero;}
   UnregisterHotKey(messages.Handle,1);UnregisterHotKey(messages.Handle,2);UnregisterHotKey(messages.Handle,3);UnregisterHotKey(messages.Handle,4);UnregisterHotKey(messages.Handle,5);messages.Dispose();
   // An external UIA provider can block unsubscribe. Keep it off the shutdown thread.
-  _=Task.Run(async()=>{
-   await watchLock.WaitAsync().ConfigureAwait(false);
-   try {
-    Automation.RemoveAutomationFocusChangedEventHandler(FocusChanged);
-    Unwatch();
-   }catch(Exception error)when(TranslatorInput.IsExpected(error)){}
-   finally {watchLock.Release();}
-  });
+  if(uiaSubscribed) {
+   _=Task.Run(async()=>{
+    await watchLock.WaitAsync().ConfigureAwait(false);
+    try {
+     Automation.RemoveAutomationFocusChangedEventHandler(FocusChanged);
+     Unwatch();
+    }catch(Exception error)when(TranslatorInput.IsExpected(error)){}
+    finally {watchLock.Release();}
+   });
+  }
   browserBridge?.Dispose();
   lookupWork?.Cancel();wordWindow?.Close();
   reserve?.Dispose();
@@ -1253,4 +1349,6 @@ internal sealed partial class TranslatorRuntime : IDisposable {
  }
  [DllImport("kernel32.dll",CharSet=CharSet.Unicode,SetLastError=true)]
  static extern bool QueryFullProcessImageName(IntPtr process,int flags,System.Text.StringBuilder name,ref int size);
+ [DllImport("kernel32.dll",SetLastError=true)]
+ static extern bool SetProcessWorkingSetSizeEx(IntPtr process,IntPtr min,IntPtr max,uint flags);
 }

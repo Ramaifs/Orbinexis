@@ -128,11 +128,17 @@ public sealed partial class StudioWindow {
   Loaded+=(_,_)=>{UpdateRuntimeTimer();RefreshRuntimePresentation();runtimeTimer.Start();};
   StateChanged+=(_,_)=>{
    UpdateRuntimeTimer();
-   if(WindowState==WindowState.Minimized&&StudioPreferences.Current.AutoTrimIconCache)MenuVisuals.ClearPreviewCache();
+   if(WindowState==WindowState.Minimized) {
+    if(StudioPreferences.Current.AutoTrimIconCache)MenuVisuals.ClearPreviewCache();
+    if(StudioPreferences.Current.ReduceBackgroundUsage){GC.Collect(1,GCCollectionMode.Optimized,false);TranslatorRuntime.TrimWorkingSet();}
+   }
   };
   IsVisibleChanged+=(_,_)=>{
    UpdateRuntimeTimer();
-   if(!IsVisible&&StudioPreferences.Current.AutoTrimIconCache)MenuVisuals.ClearPreviewCache();
+   if(!IsVisible) {
+    if(StudioPreferences.Current.AutoTrimIconCache)MenuVisuals.ClearPreviewCache();
+    if(StudioPreferences.Current.ReduceBackgroundUsage){GC.Collect(1,GCCollectionMode.Optimized,false);TranslatorRuntime.TrimWorkingSet();}
+   }
   };
   Closed+=(_,_)=>runtimeTimer.Stop();
   var theme=Command(commands,"◐",()=>{StudioTheme.Toggle(this);RefreshCanvasBackdrop();});

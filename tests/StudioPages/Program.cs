@@ -392,8 +392,8 @@ partial class Program {
    window.Close();app.Shutdown();return failures==0?0:1;
   }
   var layoutPicker=All<ComboBox>(window).FirstOrDefault(box=>AutomationProperties.GetName(box)=="Компоновка редактора");
-  Check(layoutPicker?.Items.Count==5,"the menu workspace offers all five layout modes");
-  void Layout(string name){layoutPicker.SelectedItem=layoutPicker.Items.Cast<object>().Single(item=>item.ToString()==name);Pump();}
+  Check(layoutPicker?.Items.Count==4,"the menu workspace offers all four built-in Adobe layout presets");
+  void Layout(string name){layoutPicker.SelectedItem=layoutPicker.Items.Cast<object>().Single(item=>item.ToString().TrimEnd('*').Trim()==name);Pump();}
   var navigator=Field<MenuNavigator>("menus");
   var tabs=Field<TabControl>("propertyTabs");
   var draftField=Field<TextBox>("label");
@@ -403,9 +403,9 @@ partial class Program {
   var draft=doc.Envelope.ToJsonString();
   string RuntimeExport()=>SettingsDocument.Export(doc.Settings,true,true).ToJsonString();
   var draftExport=RuntimeExport();
-  foreach(var name in new[]{"Standard","Compact","Focus","Expert","Custom"}) {
+  foreach(var name in new[]{"Standard","Compact","Comfort","Expert"}) {
    Layout(name);
-   Check(navigator.IsVisible==(name!="Focus")&&tabs.IsVisible==(name!="Focus")&&
+   Check(navigator.IsVisible==(name!="Comfort")&&tabs.IsVisible==(name!="Comfort")&&
     All<FrameworkElement>(window).Any(element=>element.Name=="ExpertSectorContext"&&element.IsVisible)==(name=="Expert"),
     name+" displays its expected panels");
    Check(ReferenceEquals(navigator.Current.Menu,currentMenu)&&ReferenceEquals(sectors.SelectedItem,currentSector)&&
@@ -414,14 +414,22 @@ partial class Program {
     name+" keeps the draft, selection, zoom, Runtime export and saved project bytes");
    Screenshot(window,Path.Combine(root,name.ToLowerInvariant()+".png"));
   }
-  Click("Скрыть инспектор");Layout("Focus");Click("Показать дерево меню");Click("Показать инспектор");
-  Check(navigator.IsVisible&&tabs.IsVisible,"Focus lets users reveal both editing panels");
-  Layout("Custom");
-  Check(navigator.IsVisible&&!tabs.IsVisible,"Custom restores its panel visibility after Focus");
-  Click("Показать инспектор");
+  Layout("Standard");
+  Click("Скрыть инспектор");
+  Check(layoutPicker.SelectedItem?.ToString()=="Standard *","modifying panels marks built-in preset as modified");
+  var resetBtn=All<Button>(window).Single(b=>AutomationProperties.GetName(b)=="Сбросить профиль");
+  Check(resetBtn.IsEnabled,"Reset profile button activates when preset is modified");
+  resetBtn.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));Pump();
+  Check(navigator.IsVisible&&tabs.IsVisible&&layoutPicker.SelectedItem?.ToString()=="Standard"&&!resetBtn.IsEnabled,
+   "Reset profile restores default panels and clears modified marker");
+  Layout("Comfort");Click("Показать дерево меню");Click("Показать инспектор");
+  Check(navigator.IsVisible&&tabs.IsVisible,"Comfort lets users reveal both editing panels");
+  resetBtn.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));Pump();
+  Check(!navigator.IsVisible&&!tabs.IsVisible,"Reset restores Comfort collapsed panels");
+  Layout("Standard");
   double wide=window.Width,high=window.Height;
   window.Width=900;window.Height=730;Pump();
-  foreach(var name in new[]{"Standard","Compact","Focus","Expert","Custom"}) {
+  foreach(var name in new[]{"Standard","Compact","Comfort","Expert"}) {
    Layout(name);window.UpdateLayout();
    Check(canvas.ActualWidth>=170&&layoutPicker.IsVisible&&All<Button>(window).Any(button=>button.Content?.ToString()=="+ Сектор"&&button.IsVisible),
     name+" keeps the preview, selector and editing actions available at 900 by 730 DIP");
@@ -614,23 +622,23 @@ partial class Program {
   int beforeCreate=menuNavigator.MenuCount;
   Dispatcher.CurrentDispatcher.BeginInvoke(DispatcherPriority.ApplicationIdle,new Action(()=>{
    var actions=app.Windows.OfType<Window>().Single(w=>w.IsVisible&&w.Title=="Быстрые действия");
-   All<Button>(actions).Single(b=>b.Content?.ToString()=="Создать меню").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+   All<Button>(actions).Single(b=>AutomationProperties.GetName(b)=="Создать меню"||b.Content?.ToString()=="Создать меню").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
   }));Click("Настроить действия");
   Check(menuNavigator.MenuCount==beforeCreate+1&&Field<bool>("dirty")&&Field<DockPanel>("menuWorkspace").IsVisible,
    "Home creates a menu through the existing editor and marks the project dirty");
   Call("RestoreHistory",false);
   Check(menuNavigator.MenuCount==beforeCreate&&!Field<bool>("dirty"),"Undo removes the menu created from Home");
   window.Width=1280;window.Height=800;Pump();
-  Navigate("Menus");Layout("Custom");Click("Скрыть инспектор");Layout("Expert");Call("Save");window.Close();
+  Navigate("Menus");Layout("Standard");Click("Скрыть инспектор");Layout("Expert");Call("Save");window.Close();
   var layout=JsonNode.Parse(File.ReadAllText(Path.Combine(root,"Studio.layout.json")));
-  Check(layout["mode"].ToString()=="Expert"&&layout["treeOpen"].GetValue<bool>()&&
-   !layout["inspectorOpen"].GetValue<bool>()&&layout["zoom"].GetValue<double>()==1.3,
-   "workspace mode, Custom visibility and zoom persist independently of the project");
+  Check(layout["mode"].ToString()=="Expert"&&layout["working"]?["Standard"]?["treeOpen"]?.GetValue<bool>()==true&&
+   layout["working"]?["Standard"]?["inspectorOpen"]?.GetValue<bool>()==false&&layout["zoom"].GetValue<double>()==1.3,
+   "workspace mode, modified preset visibility and zoom persist independently of the project");
   var nextWindow=new StudioWindow();nextWindow.Show();Pump();window=nextWindow;
   layoutPicker=All<ComboBox>(window).Single(box=>AutomationProperties.GetName(box)=="Компоновка редактора");
-  Check(layoutPicker.SelectedItem.ToString()=="Expert"&&Field<double>("previewZoom")==1.3,"opening Studio restores the active mode and zoom");
-  Layout("Custom");
-  Check(!Field<TabControl>("propertyTabs").IsVisible,"reopened Studio restores Custom panels after leaving the persisted preset");
+  Check(layoutPicker.SelectedItem.ToString().TrimEnd('*').Trim()=="Expert"&&Field<double>("previewZoom")==1.3,"opening Studio restores the active mode and zoom");
+  Layout("Standard");
+  Check(!Field<TabControl>("propertyTabs").IsVisible,"reopened Studio restores modified Standard panels after leaving the persisted preset");
   var separate=WorkspaceDocument.Import("dist/examples/AHPSettings.json",Path.Combine(root,"Projects"));
   Call("Load",separate,true);Navigate("Home");
   Check(!All<Button>(window).Any(b=>AutomationProperties.GetName(b)=="Дата · Шаблон"),"recents from the first project do not appear in a different project");
@@ -807,8 +815,9 @@ partial class Program {
    "legacy layouts with personal dimensions or visibility open in Custom");
   Layout("Compact");window.Close();
   var migrated=JsonNode.Parse(File.ReadAllText(legacyFile));
-  Check(migrated["mode"].ToString()=="Compact"&&migrated["left"].GetValue<int>()==233&&migrated["right"].GetValue<int>()==341&&
-   migrated["list"].GetValue<int>()==185&&!migrated["treeOpen"].GetValue<bool>()&&migrated["future"].GetValue<int>()==42,
+  var savedCustom=migrated["userPresets"]?["Custom"];
+  Check(migrated["mode"].ToString()=="Compact"&&savedCustom?["left"]?.GetValue<int>()==233&&savedCustom?["right"]?.GetValue<int>()==341&&
+   savedCustom?["list"]?.GetValue<int>()==185&&savedCustom?["treeOpen"]?.GetValue<bool>()==false&&migrated["future"].GetValue<int>()==42,
    "saving the active preset retains legacy Custom dimensions and unknown settings");
   app.Shutdown();Console.WriteLine("Artifacts: "+root);Console.WriteLine("Failures: "+failures);return failures==0?0:1;
  }

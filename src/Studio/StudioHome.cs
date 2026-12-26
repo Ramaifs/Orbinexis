@@ -77,8 +77,8 @@ public sealed partial class StudioWindow {
    Grid.SetRow(illustration,sideBySide?0:1);
    Grid.SetColumn(illustration,sideBySide?1:0);
    Grid.SetColumnSpan(illustration,sideBySide?1:2);
-   illustration.Height=sideBySide?208:150;
-   illustration.Margin=sideBySide?new Thickness(0,10,12,10):new Thickness(12,0,12,12);
+   illustration.Height=sideBySide?252:168;
+   illustration.Margin=sideBySide?new Thickness(0,0,8,0):new Thickness(12,0,12,12);
    bool wide=width>=720;
    if(homeCountsGrid!=null) {
     int count=Math.Max(1,homeCountsGrid.Children.Count);
@@ -95,13 +95,16 @@ public sealed partial class StudioWindow {
  }
 
  Border BuildHomeHero(ScrollViewer scroll,out ColumnDefinition illustrationColumn,out StackPanel copy,out OrbitalRuntimeVisualization illustration) {
-  var layout=new Grid{MinHeight=258,ClipToBounds=true};
+  var layout=new Grid{MinHeight=264,ClipToBounds=true};
+  layout.SizeChanged+=(_,e)=>layout.Clip=new RectangleGeometry(new Rect(0,0,e.NewSize.Width,e.NewSize.Height),16,16);
   layout.ColumnDefinitions.Add(new(){Width=new GridLength(1.15,GridUnitType.Star)});
   illustrationColumn=new ColumnDefinition();layout.ColumnDefinitions.Add(illustrationColumn);
   layout.RowDefinitions.Add(new(){Height=GridLength.Auto});
   layout.RowDefinitions.Add(new(){Height=GridLength.Auto});
   var ground=new HomeHeroGround{IsHitTestVisible=false};Grid.SetColumnSpan(ground,2);Grid.SetRowSpan(ground,2);layout.Children.Add(ground);
-  layout.MouseMove+=(_,e)=>{if(StudioPreferences.Current.AnimateRuntime)ground.Move(e.GetPosition(layout));};layout.MouseLeave+=(_,_)=>ground.Move(null);
+  layout.MouseEnter+=(_,e)=>{if(StudioPreferences.Current.AnimateRuntime)ground.Move(e.GetPosition(layout));};
+  layout.MouseMove+=(_,e)=>{if(StudioPreferences.Current.AnimateRuntime)ground.Move(e.GetPosition(layout));};
+  layout.MouseLeave+=(_,_)=>ground.Move(null);
 
   copy=new StackPanel{Margin=new Thickness(32,26,12,26),VerticalAlignment=VerticalAlignment.Center};layout.Children.Add(copy);
   var badges=new WrapPanel{Margin=new Thickness(0,0,0,10)};copy.Children.Add(badges);
@@ -270,7 +273,7 @@ public sealed partial class StudioWindow {
    var valueText=new TextBlock{
     Text=tile.Value,FontSize=25,FontWeight=FontWeights.SemiBold,HorizontalAlignment=HorizontalAlignment.Center,TextAlignment=TextAlignment.Center
    };
-   valueText.SetResourceReference(TextBlock.ForegroundProperty,"OrbitFocus");
+   valueText.SetResourceReference(TextBlock.ForegroundProperty,"OrbitText");
 
    var captionText=new TextBlock{
     Text=tile.Caption,FontSize=12.5,HorizontalAlignment=HorizontalAlignment.Center,TextAlignment=TextAlignment.Center,

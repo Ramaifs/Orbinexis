@@ -19,7 +19,7 @@ public sealed record UpdateCheckResult(
  string Notes=null);
 
 public sealed class StudioDistribution {
- public const string CurrentVersion="3.2.0";
+ public const string CurrentVersion="3.3.0";
  public const string ManifestFileName="orbinexis-install.json";
  public const string DefaultGitHubRepoUrl="https://github.com/Ramaifs/Orbinexis";
  public const string ModeInstalled="installed";
@@ -304,7 +304,7 @@ public sealed class StudioDistribution {
    UseShellExecute=false,
    WorkingDirectory=Path.GetDirectoryName(installerPath)
   };
-  psi.ArgumentList.Add("--silent");
+  psi.ArgumentList.Add("--update-ui");
   psi.ArgumentList.Add("--upgrade");
   psi.ArgumentList.Add("--relaunch");
   psi.ArgumentList.Add("--wait-pid");

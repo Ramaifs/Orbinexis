@@ -41,7 +41,28 @@ public class App : Application {
    }catch(Exception error){MessageBox.Show(error.Message,"Не удалось перезапустить Runtime",MessageBoxButton.OK,MessageBoxImage.Error);}
    return;
   }
-  var app=new App();var window=new StudioWindow();window.GuardStartup(args);app.Run(window);
+  bool isolatedTest=!string.IsNullOrEmpty(Environment.GetEnvironmentVariable("ORBINEXIS_SETTINGS_ROOT"))||
+   !string.IsNullOrEmpty(Environment.GetEnvironmentVariable("ORBINEXIS_LAYOUT_ROOT"));
+  bool realStudio=string.Equals(Path.GetFileName(Environment.ProcessPath),"Studio.exe",StringComparison.OrdinalIgnoreCase);
+  StudioSingleInstance single=null;
+  if(realStudio&&!isolatedTest) {
+   single=StudioSingleInstance.TryAcquire(Environment.ProcessPath);
+   if(single==null) {
+    if(StudioSingleInstance.TryForward(Environment.ProcessPath,args))return;
+   } else if(args.Length==0||(args.Length==1&&args[0] is "--settings" or "--gestures" or "--translator-settings")) {
+    // If Runtime from this installation is already running, let it spawn Studio as its child
+    // so Windows Task Manager groups Runtime, Studio and Modules under one expandable entry.
+    using var probe=new RuntimeSession();
+    if(probe.TryOpenEditorOnExistingRuntime(Environment.ProcessPath,args)) {
+     single.Dispose();
+     return;
+    }
+   }
+  }
+  using var instanceGuard=single;
+  var app=new App();var window=new StudioWindow();
+  instanceGuard?.Listen(forwarded=>window.Dispatcher.BeginInvoke(new Action(()=>window.HandleForwardedActivation(forwarded))));
+  window.GuardStartup(args);app.Run(window);
  }
 }
 public sealed partial class StudioWindow : Window {
@@ -187,8 +208,8 @@ public sealed partial class StudioWindow : Window {
   sectors.SelectedIndex=Math.Clamp(sectorIndex,0,sectors.Items.Count-1);
   status.Text="Назначено свободное сочетание: "+HotkeyText.Display(free);
  }
- void SelectSector(){EndTextEdit();loading=true;try{if(sectors.SelectedItem is not Sector selected)return;sectorEnabled.IsChecked=selected.Node["enabled"]?.ToString()!="false";label.Text=selected.Node["label"]?.ToString();details.Text=selected.Index==0?"Центральный сектор":"Сектор "+selected.Index;var code=selected.Node["function"]?.ToString();var choices=actions.Where(choice=>choice.Code!="mediaControl"||code=="mediaControl").ToList();if(!choices.Any(a=>a.Code==code))choices.Add(new(code,"Импортировано: "+code+" (отключено)"));action.ItemsSource=choices;action.SelectedItem=choices.First(a=>a.Code==code);var parameters=selected.Node["params"];argument.Text=code switch{"sendText"=>string.Join(Environment.NewLine,(parameters?["text"] as JsonArray??new()).Select(n=>n?.ToString())),"sendKey"=>string.Join(", ",(parameters?["keys"] as JsonArray??new()).Select(n=>n?.ToString())),"openURL"=>parameters?["url"]?.ToString(),"openFolder" or "switchApplication" or "launchApplication"=>parameters?["filePath"]?.ToString(),_=>ActionParameters.Supported.Contains(code)&&code is not "none" and not "submenu"?parameters?.ToJsonString(new JsonSerializerOptions{WriteIndented=true}):""};windowAction.Load(code,parameters.AsObject());argument.Visibility=windowAction.Visibility==Visibility.Visible?Visibility.Collapsed:Visibility.Visible;argument.IsEnabled=ActionParameters.Supported.Contains(code)&&code is not "none" and not "submenu";ConfigureActionEditor(code,parameters.AsObject());invalidArgument=false;}finally{loading=false;}RefreshSectorInspectorMeta();DrawPreview();}
- void UpdateArgument(Sector sector){var code=sector.Node["function"]?.ToString();if(UsesActionDialog(code)||windowAction.Visibility==Visibility.Visible){invalidArgument=false;return;}var parameters=sector.Node["params"].AsObject();if(code=="sendText")parameters["text"]=new JsonArray(argument.Text.Replace("\r","").Split('\n').Select(t=>(JsonNode)JsonValue.Create(t)).ToArray());if(code=="sendKey"){parameters["keys"]=new JsonArray(argument.Text.Split(',',StringSplitOptions.RemoveEmptyEntries|StringSplitOptions.TrimEntries).Select(t=>(JsonNode)JsonValue.Create(t)).ToArray());parameters["keyDelay"]=20;parameters["delayKeyRelease"]=false;}if(code=="openURL")parameters["url"]=argument.Text;if(code is "openFolder" or "switchApplication" or "launchApplication")parameters["filePath"]=argument.Text;
+ void SelectSector(){EndTextEdit();loading=true;try{if(sectors.SelectedItem is not Sector selected)return;sectorEnabled.IsChecked=selected.Node["enabled"]?.ToString()!="false";label.Text=selected.Node["label"]?.ToString()??"";details.Text=selected.Index==0?"Центральный сектор":"Сектор "+selected.Index;var code=selected.Node["function"]?.ToString()??"none";var choices=actions.Where(choice=>choice.Code!="mediaControl"||code=="mediaControl").ToList();if(!choices.Any(a=>a.Code==code))choices.Add(new(code,"Импортировано: "+code+" (отключено)"));action.ItemsSource=choices;action.SelectedItem=choices.First(a=>a.Code==code);var parameters=selected.Node["params"] as JsonObject??new JsonObject();selected.Node["params"]??=parameters;argument.Text=code switch{"sendText"=>string.Join(Environment.NewLine,(parameters["text"] as JsonArray??new()).Select(n=>n?.ToString())),"sendKey"=>string.Join(", ",(parameters["keys"] as JsonArray??new()).Select(n=>n?.ToString())),"openURL"=>parameters["url"]?.ToString()??"","openFolder" or "switchApplication" or "launchApplication"=>parameters["filePath"]?.ToString()??"",_=>ActionParameters.Supported.Contains(code)&&code is not "none" and not "submenu"?parameters.ToJsonString(new JsonSerializerOptions{WriteIndented=true}):""};windowAction.Load(code,parameters);argument.Visibility=windowAction.Visibility==Visibility.Visible?Visibility.Collapsed:Visibility.Visible;argument.IsEnabled=ActionParameters.Supported.Contains(code)&&code is not "none" and not "submenu";ConfigureActionEditor(code,parameters);invalidArgument=false;}finally{loading=false;}RefreshSectorInspectorMeta();DrawPreview();}
+ void UpdateArgument(Sector sector){var code=sector.Node["function"]?.ToString();if(UsesActionDialog(code)||windowAction.Visibility==Visibility.Visible){invalidArgument=false;return;}var parameters=sector.Node["params"] as JsonObject??new JsonObject();sector.Node["params"]??=parameters;if(code=="sendText")parameters["text"]=new JsonArray(argument.Text.Replace("\r","").Split('\n').Select(t=>(JsonNode)JsonValue.Create(t)).ToArray());if(code=="sendKey"){parameters["keys"]=new JsonArray(argument.Text.Split(',',StringSplitOptions.RemoveEmptyEntries|StringSplitOptions.TrimEntries).Select(t=>(JsonNode)JsonValue.Create(t)).ToArray());parameters["keyDelay"]=20;parameters["delayKeyRelease"]=false;}if(code=="openURL")parameters["url"]=argument.Text;if(code is "openFolder" or "switchApplication" or "launchApplication")parameters["filePath"]=argument.Text;
   if(ActionParameters.Supported.Contains(code)&&code is not "none" and not "submenu" and not "sendText" and not "sendKey" and not "openURL" and not "openFolder" and not "switchApplication" and not "launchApplication") {
    invalidArgument=true;var parsed=JsonNode.Parse(argument.Text) as JsonObject??throw new InvalidDataException("Параметры должны быть объектом JSON.");ActionParameters.Validate(code,parsed);sector.Node["params"]=parsed;invalidArgument=false;
   }}
@@ -268,6 +289,27 @@ public sealed partial class StudioWindow : Window {
   if(openSettings)Navigate(StudioPage.Settings);
   if(openGestures){macroTabIndex=1;Navigate(StudioPage.Macros);}
   if(openTranslator)Navigate(StudioPage.Modules);
+ }
+ internal void HandleForwardedActivation(string[] args) {
+  if(WindowState==WindowState.Minimized)WindowState=WindowState.Normal;
+  if(!IsVisible)Show();
+  Activate();
+  Topmost=true;Topmost=false;Focus();
+  if(args==null||args.Length==0)return;
+  if(args.Contains("--translator-settings")){Guard(()=>Navigate(StudioPage.Modules));return;}
+  if(args.Contains("--gestures")){Guard(()=>{macroTabIndex=1;Navigate(StudioPage.Macros);});return;}
+  if(args.Contains("--settings")){Guard(()=>Navigate(StudioPage.Settings));return;}
+  if(args.Contains("--onboarding")){Guard(()=>OpenOnboardingWizard(false));return;}
+  if(args.Length>=2&&args[0]=="--project") {
+   string requested=Path.GetFullPath(args[1]);
+   if(document!=null&&string.Equals(Path.GetFullPath(document.FilePath),requested,StringComparison.OrdinalIgnoreCase)) {
+    if(args.Length>=6&&args[2]=="--runtime-pid"&&args[4]=="--runtime-dir"&&int.TryParse(args[3],out int pid)&&pid>0&&!runtime.IsRunning)
+     Guard(()=>runtime.Attach(document,pid,args[5]));
+    RefreshRuntimePresentation();
+    return;
+   }
+   if(ConfirmChanges())Guard(()=>OpenFromCommandLine(args));
+  }
  }
  void Run(){
   bool started=runtime.Start(document,execute.IsChecked==true,Environment.ProcessPath,scriptApprovals,

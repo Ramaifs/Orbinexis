@@ -26,6 +26,7 @@ internal sealed class OrbitalRuntimeVisualization : FrameworkElement {
   public bool Dashed;
   public SolidColorBrush Brush;
   public Pen RingPen,RingHoverPen,NodePen,NodeHoverPen;
+  public Pen[] TrailPens,TrailHoverPens;
   public Point LastScreen;
  }
 
@@ -78,7 +79,7 @@ internal sealed class OrbitalRuntimeVisualization : FrameworkElement {
   this.viewport=viewport;
   Name="HomeRuntimeOrbit";
   IsHitTestVisible=true;
-  ClipToBounds=true;
+  ClipToBounds=false;
   ToolTipService.SetInitialShowDelay(this,120);
   AddVisualChild(drawing);
   drawing.Children.Add(backdrop);
@@ -313,7 +314,13 @@ internal sealed class OrbitalRuntimeVisualization : FrameworkElement {
   surface=Solid(StudioColor.FromHex(palette.Surface));
   var orbitBrush=Solid(rgb);
   Marker=state==OrbitalRuntimeState.Active?Solid(StudioColor.FromHex(Resolve("#51C796"))):orbitBrush;
-  var radial=new RadialGradientBrush(Ink(0x3E),Ink(0));
+  var radial=new RadialGradientBrush {
+   GradientStops=new GradientStopCollection {
+    new GradientStop(Ink(0x2E),0.0),
+    new GradientStop(Ink(0x12),0.48),
+    new GradientStop(Ink(0x00),1.0)
+   }
+  };
   radial.Freeze();glow=radial;
   spokeBrush=Solid(Ink(0x18));
   spokePen=Stroke(spokeBrush,1);
@@ -323,6 +330,7 @@ internal sealed class OrbitalRuntimeVisualization : FrameworkElement {
  }
 
  void ApplyTrackBrushes(StudioPalette activePalette) {
+  const int segs=22;
   foreach(var t in tracks) {
    string hex=$"#{t.Color.R:X2}{t.Color.G:X2}{t.Color.B:X2}";
    for(int step=1;step<=10;step++) {
@@ -335,17 +343,28 @@ internal sealed class OrbitalRuntimeVisualization : FrameworkElement {
    t.RingHoverPen=Stroke(Solid(Color.FromArgb(0xCC,c.R,c.G,c.B)),1.9,t.Dashed?new DashStyle([3,5],0):null);
    t.NodePen=Stroke(t.Brush,1.35);
    t.NodeHoverPen=Stroke(t.Brush,1.8);
+   t.TrailPens=new Pen[segs];
+   t.TrailHoverPens=new Pen[segs];
+   for(int s=0;s<segs;s++) {
+    double t1=(s+1)/(double)segs;
+    byte aNorm=(byte)Math.Clamp(Math.Round(Math.Pow(t1,2.2)*0.68*255),0,255);
+    byte aHov=(byte)Math.Clamp(Math.Round(Math.Pow(t1,2.2)*0.88*255),0,255);
+    var pNorm=new Pen(Solid(Color.FromArgb(aNorm,c.R,c.G,c.B)),2.2*(.3+.7*t1)){StartLineCap=PenLineCap.Round,EndLineCap=PenLineCap.Round};
+    pNorm.Freeze();
+    var pHov=new Pen(Solid(Color.FromArgb(aHov,c.R,c.G,c.B)),2.85*(.3+.7*t1)){StartLineCap=PenLineCap.Round,EndLineCap=PenLineCap.Round};
+    pHov.Freeze();
+    t.TrailPens[s]=pNorm;
+    t.TrailHoverPens[s]=pHov;
+   }
   }
  }
 
  void Draw() {
   if(palette==null||ActualWidth<=0||ActualHeight<=0)return;
   center=new Point(ActualWidth*.52,ActualHeight*.50);
-  radius=Math.Min(ActualWidth*.43,ActualHeight*.45);
+  radius=Math.Min(ActualWidth*.43,ActualHeight*.42);
   using(var context=backdrop.RenderOpen()) {
    context.DrawRectangle(Brushes.Transparent,null,new Rect(RenderSize));
-   double glowRadius=radius*1.32;
-   context.DrawRectangle(glow,null,new Rect(center.X-glowRadius,center.Y-glowRadius,glowRadius*2,glowRadius*2));
    for(int k=0;k<8;k++) {
     double ang=k*Math.PI/4;
     context.DrawLine(spokePen,
@@ -373,7 +392,6 @@ internal sealed class OrbitalRuntimeVisualization : FrameworkElement {
 
    double a=t.Angle;
    double dir=t.Speed>=0?1:-1;
-   double mult=state==OrbitalRuntimeState.Chain?1.8:1.0;
    double lx=Math.Cos(a)*r,ly=Math.Sin(a)*r*EllipseRatio;
    var pos=ToScreen(lx,ly);
    t.LastScreen=pos;
@@ -383,22 +401,18 @@ internal sealed class OrbitalRuntimeVisualization : FrameworkElement {
    double nx=Math.Cos(a),ny=Math.Sin(a)*EllipseRatio;
    lastSnapshots[t.Id]=new OrbitSnapshot{Lx=lx,Ly=ly,Vx=(tx*.78+nx*.55)*flySpeed,Vy=(ty*.78+ny*.55)*flySpeed,Color=t.Brush.Color};
 
-   // 22-segment gradient comet trail
+   // 22-segment gradient comet trail using pre-frozen pens (zero per-frame allocations)
    const int segs=22;
-   double trail=0.72*dir,maxAlpha=active?.88:.68;
-   Color baseC=t.Brush.Color;
-   double maxWidth=(active?2.9:2.3)*Math.Min(1.2,Math.Max(.85,mult*.95));
-   for(int s=0;s<segs;s++) {
-    double t0=s/(double)segs,t1=(s+1)/(double)segs;
-    double a0=a-trail*(1-t0),a1=a-trail*(1-t1);
-    var p0=ToScreen(Math.Cos(a0)*r,Math.Sin(a0)*r*EllipseRatio);
-    var p1=ToScreen(Math.Cos(a1)*r,Math.Sin(a1)*r*EllipseRatio);
-    byte alpha=(byte)Math.Clamp(Math.Round(Math.Pow(t1,2.2)*maxAlpha*255),0,255);
-    if(alpha==0)continue;
-    var segPen=new Pen(new SolidColorBrush(Color.FromArgb(alpha,baseC.R,baseC.G,baseC.B)),maxWidth*(.3+.7*t1)){
-     StartLineCap=PenLineCap.Round,EndLineCap=PenLineCap.Round
-    };
-    context.DrawLine(segPen,p0,p1);
+   double trail=0.72*dir;
+   var pens=active?t.TrailHoverPens:t.TrailPens;
+   if(pens!=null) {
+    for(int s=0;s<segs;s++) {
+     double t0=s/(double)segs,t1=(s+1)/(double)segs;
+     double a0=a-trail*(1-t0),a1=a-trail*(1-t1);
+     var p0=ToScreen(Math.Cos(a0)*r,Math.Sin(a0)*r*EllipseRatio);
+     var p1=ToScreen(Math.Cos(a1)*r,Math.Sin(a1)*r*EllipseRatio);
+     context.DrawLine(pens[s],p0,p1);
+    }
    }
 
    // Minimalist hollow orbital node + center dot

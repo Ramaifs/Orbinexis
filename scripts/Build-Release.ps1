@@ -1,9 +1,10 @@
 ﻿param(
     [string]$SourcePackage = "dist\OrbinexisStudio-V3.1-Translation",
-    [string]$ReleaseOutput = "dist\Release-v3.1",
+    [string]$ReleaseOutput = "dist\Release-v3.3",
     [string]$PersonalInstallDir = "",
-    [string]$Version = "3.2.0",
-    [string]$RepoUrl = "https://github.com/Ramaifs/Orbinexis"
+    [string]$Version = "3.3.0",
+    [string]$RepoUrl = "https://github.com/Ramaifs/Orbinexis",
+    [switch]$SkipInstall
 )
 
 $ErrorActionPreference = "Stop"
@@ -11,7 +12,7 @@ $root = Resolve-Path (Join-Path $PSScriptRoot "..")
 Set-Location $root
 
 $srcPkg = Resolve-Path $SourcePackage
-$buildRoot = Join-Path $root "build\release-v31"
+$buildRoot = Join-Path $root "build\release-v33"
 $studioPub = Join-Path $buildRoot "studio-publish"
 $baseTree = Join-Path $buildRoot "base-tree"
 $stagingDir = Join-Path $root "build\installer-staging"
@@ -21,15 +22,19 @@ if (Test-Path $buildRoot) { Remove-Item $buildRoot -Recurse -Force }
 if (Test-Path $stagingDir) { Remove-Item $stagingDir -Recurse -Force }
 New-Item -ItemType Directory -Force $studioPub, $baseTree, $stagingDir, $releaseDir | Out-Null
 
-Write-Host "[1/7] Publishing Studio.exe ($Version, win-x64 single-file)..."
+Write-Host "[1/8] Publishing Studio.exe ($Version, win-x64 single-file)..."
 dotnet publish src/Studio/Studio.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:DebugType=none -p:DebugSymbols=false -o $studioPub
 if ($LASTEXITCODE -ne 0) { throw "dotnet publish Studio failed ($LASTEXITCODE)" }
 
-Write-Host "[2/7] Assembling clean base package tree (zero personal profiles)..."
+Write-Host "[2/8] Assembling clean base package tree (zero personal profiles)..."
 Copy-Item (Join-Path $studioPub "Studio.exe") (Join-Path $baseTree "Studio.exe") -Force
 Copy-Item (Join-Path $srcPkg "assets") (Join-Path $baseTree "assets") -Recurse -Force
 Copy-Item (Join-Path $srcPkg "runtime") (Join-Path $baseTree "runtime") -Recurse -Force
 Copy-Item (Join-Path $srcPkg "BrowserExtension") (Join-Path $baseTree "BrowserExtension") -Recurse -Force
+
+Write-Host "[3/8] Rebuilding v$Version Modern Runtime (Orbinexis Runtime PieMenu.exe) into base tree..."
+powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $root "scripts\Build-ModernRuntime.ps1") -PackageRoot $baseTree -Phase4
+if ($LASTEXITCODE -ne 0) { throw "Build-ModernRuntime failed ($LASTEXITCODE)" }
 
 $examplesOut = Join-Path $baseTree "examples"
 New-Item -ItemType Directory -Force $examplesOut | Out-Null
@@ -39,7 +44,6 @@ if (Test-Path "dist\LICENSE-AutoHotPie.md") {
     Copy-Item "dist\LICENSE-AutoHotPie.md" (Join-Path $baseTree "LICENSE-AutoHotPie.md") -Force
 }
 
-# Generate neutral StarterSettings.json matching StarterProfiles.BuildStandardStarterSettings
 $starterObj = [ordered]@{
     global = [ordered]@{
         pieTips = $false
@@ -47,8 +51,17 @@ $starterObj = [ordered]@{
         modernAppearance = [ordered]@{
             enabled = $true
             highlight = $true
+            runtimeStyle = "modern"
             palette = "orbinexis"
             widgetStyle = "rounded"
+            borderStyle = "glow"
+            borderWidth = 2
+            dialEnabled = $true
+            coneEnabled = $true
+            ringNodeEnabled = $true
+            iconBadge = $true
+            hubGlow = $true
+            cardTintPercent = 16
         }
         startup = [ordered]@{
             runOnStartup = $false
@@ -200,19 +213,22 @@ Orbinexis Studio v$Version
    - настройка автозапуска Runtime.
 3. Нажмите «Запустить меню» в правом верхнем углу Studio, чтобы активировать радиальные меню и горячие клавиши переводчика.
 
+Что нового в v${Version}:
+- Единый экземпляр Studio, группировка процессов Runtime / Studio / модулей в Диспетчере задач и снижение расхода ОЗУ.
+- Новый современный стиль Runtime (циферблат, конус, узел на кольце, подложки иконок, настраиваемые границы) + выбор стилей «Классический Orbinexis» и «Классический AutoHotPie».
+- Полностью переработанное окно «Оформление меню» со встроенной вкладкой «Размеры и угол».
+- Пресеты компоновки редактора в стиле Adobe (Standard, Compact, Comfort, Expert) с сохранением своих пресетов и сбросом профиля.
+- Космический фон Главной с летящими орбитами, обновлённые «Быстрые действия», контуры кнопок «Справки» и компактный установщик/обновитель.
+
 Хранение данных:
 - Все настройки Studio хранятся портативно в папке Settings\ рядом со Studio.exe.
 - Все рабочие проекты и меню хранятся в папке Projects\ рядом со Studio.exe.
-
-Обновления:
-- В версии, установленной через однофайловый установщик (.exe), доступно автоматическое обновление и ручной переход на GitHub (Настройки -> Studio).
-- В портативной ZIP-версии встроенное автообновление отключено: при выходе новой версии появится уведомление со ссылкой на релизы GitHub.
 "@
 [System.IO.File]::WriteAllText((Join-Path $baseTree "README.txt"), $readmeText, $utf8NoBom)
 
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 
-Write-Host "[3/7] Creating embedded payload.zip and publishing single-file Setup.exe..."
+Write-Host "[4/8] Creating embedded payload.zip and publishing single-file Setup.exe..."
 $payloadZip = Join-Path $stagingDir "payload.zip"
 [System.IO.Compression.ZipFile]::CreateFromDirectory($baseTree, $payloadZip, [System.IO.Compression.CompressionLevel]::Optimal, $false)
 
@@ -221,7 +237,7 @@ dotnet publish src/Installer/OrbinexisSetup.csproj -c Release -r win-x64 --self-
 if ($LASTEXITCODE -ne 0) { throw "dotnet publish OrbinexisSetup failed ($LASTEXITCODE)" }
 
 $finalSetupExe = Join-Path $releaseDir "OrbinexisStudio-v$Version-Setup.exe"
-Copy-Item (Join-Path $installerPub "OrbinexisStudio-v3.1-Setup.exe") $finalSetupExe -Force
+Copy-Item (Join-Path $installerPub "OrbinexisStudio-v3.3-Setup.exe") $finalSetupExe -Force
 
 function Write-PortableTree($treeDir, $presetMode, $includeStarterProject) {
     if (Test-Path $treeDir) { Remove-Item $treeDir -Recurse -Force }
@@ -243,7 +259,7 @@ function Write-PortableTree($treeDir, $presetMode, $includeStarterProject) {
     [System.IO.File]::WriteAllText((Join-Path $treeDir "orbinexis-install.json"), $manifest, $utf8NoBom)
 }
 
-Write-Host "[4/7] Packaging Standard Portable ZIP (default with neutral starter menus)..."
+Write-Host "[5/8] Packaging Standard Portable ZIP..."
 $stdWrap = Join-Path $buildRoot "zip-standard\OrbinexisStudio-v$Version"
 New-Item -ItemType Directory -Force (Split-Path $stdWrap -Parent) | Out-Null
 Write-PortableTree $stdWrap "standard" $true
@@ -251,7 +267,7 @@ $stdZip = Join-Path $releaseDir "OrbinexisStudio-v$Version-Portable.zip"
 if (Test-Path $stdZip) { Remove-Item $stdZip -Force }
 [System.IO.Compression.ZipFile]::CreateFromDirectory((Split-Path $stdWrap -Parent), $stdZip, [System.IO.Compression.CompressionLevel]::Optimal, $false)
 
-Write-Host "[5/7] Packaging Clean Portable ZIP (no pre-installed profiles)..."
+Write-Host "[6/8] Packaging Clean Portable ZIP..."
 $cleanWrap = Join-Path $buildRoot "zip-clean\OrbinexisStudio-v$Version-Clean"
 New-Item -ItemType Directory -Force (Split-Path $cleanWrap -Parent) | Out-Null
 Write-PortableTree $cleanWrap "clean" $false
@@ -259,7 +275,7 @@ $cleanZip = Join-Path $releaseDir "OrbinexisStudio-v$Version-Clean-Portable.zip"
 if (Test-Path $cleanZip) { Remove-Item $cleanZip -Force }
 [System.IO.Compression.ZipFile]::CreateFromDirectory((Split-Path $cleanWrap -Parent), $cleanZip, [System.IO.Compression.CompressionLevel]::Optimal, $false)
 
-Write-Host "[6/7] Generating SHA256SUMS.txt and latest-release.json template..."
+Write-Host "[7/8] Generating SHA256SUMS.txt and latest-release.json..."
 $setupHash = (Get-FileHash $finalSetupExe -Algorithm SHA256).Hash
 $stdZipHash = (Get-FileHash $stdZip -Algorithm SHA256).Hash
 $cleanZipHash = (Get-FileHash $cleanZip -Algorithm SHA256).Hash
@@ -270,7 +286,7 @@ $releaseFeed = ([ordered]@{
     releasesUrl = "$RepoUrl/releases/tag/v$Version"
     installerUrl = "$RepoUrl/releases/download/v$Version/OrbinexisStudio-v$Version-Setup.exe"
     sha256 = $setupHash
-    notes = "Orbinexis Studio v$Version - single-file installer, portable ZIP, first-time onboarding wizard, and Translation Engine v3.1."
+    notes = "Orbinexis Studio v$Version - Modern Runtime (3 styles), redesigned Menu Appearance + Geometry, Adobe-style layout presets, cosmic Home + Quick Actions, Metrolist-style installer, process grouping & RAM optimization."
 }) | ConvertTo-Json -Depth 4
 [System.IO.File]::WriteAllText((Join-Path $releaseDir "latest-release.json"), $releaseFeed, $utf8NoBom)
 
@@ -281,42 +297,18 @@ $sums = @(
 ) -join "`r`n"
 [System.IO.File]::WriteAllText((Join-Path $releaseDir "SHA256SUMS.txt"), $sums + "`r`n", $utf8NoBom)
 
-if ([string]::IsNullOrWhiteSpace($PersonalInstallDir)) { Write-Host "[7/7] Skipping personal installation (no -PersonalInstallDir specified)."; Get-ChildItem $releaseDir | Select-Object Name, Length; exit 0 }
-Write-Host "[7/7] Installing personal copy to '$PersonalInstallDir' via Setup.exe..."
+if ($SkipInstall -or [string]::IsNullOrWhiteSpace($PersonalInstallDir)) {
+    Write-Host "[8/8] Skipping personal installation (-SkipInstall)."
+    Get-ChildItem $releaseDir | Select-Object Name, Length
+    return
+}
+
+Write-Host "[8/8] Upgrading personal copy in '$PersonalInstallDir' via Setup.exe (preserving Settings and Projects)..."
 $quotedDir = '"' + $PersonalInstallDir + '"'
-$setupProc = Start-Process -FilePath $finalSetupExe -ArgumentList "--silent --dir $quotedDir --edition clean --no-shortcuts" -Wait -PassThru
-if ($setupProc.ExitCode -ne 0) { throw "Silent install to '$PersonalInstallDir' failed ($($setupProc.ExitCode))" }
+$isExisting = Test-Path (Join-Path $PersonalInstallDir "Studio.exe")
+$setupArgs = if ($isExisting) { "--silent --upgrade --dir $quotedDir --no-shortcuts" } else { "--silent --dir $quotedDir --edition clean --no-shortcuts" }
+$setupProc = Start-Process -FilePath $finalSetupExe -ArgumentList $setupArgs -Wait -PassThru
+if ($setupProc.ExitCode -ne 0) { throw "Silent install/upgrade to '$PersonalInstallDir' failed ($($setupProc.ExitCode))" }
 
-# Migrate user's personal profile (UserProfile: studio.json, original.json, resources) without runtime temp sessions
-$srcUserProfile = Join-Path $srcPkg "Projects\UserProfile"
-if (Test-Path (Join-Path $srcUserProfile "studio.json")) {
-    $dstUserProfile = Join-Path $PersonalInstallDir "Projects\UserProfile"
-    New-Item -ItemType Directory -Force $dstUserProfile | Out-Null
-    Copy-Item (Join-Path $srcUserProfile "studio.json") (Join-Path $dstUserProfile "studio.json") -Force
-    if (Test-Path (Join-Path $srcUserProfile "original.json")) {
-        Copy-Item (Join-Path $srcUserProfile "original.json") (Join-Path $dstUserProfile "original.json") -Force
-    }
-    if (Test-Path (Join-Path $srcUserProfile "resources")) {
-        if (Test-Path (Join-Path $dstUserProfile "resources")) { Remove-Item (Join-Path $dstUserProfile "resources") -Recurse -Force }
-        Copy-Item (Join-Path $srcUserProfile "resources") (Join-Path $dstUserProfile "resources") -Recurse -Force
-    }
-    $srcHash = (Get-FileHash (Join-Path $srcUserProfile "studio.json") -Algorithm SHA256).Hash
-    $dstHash = (Get-FileHash (Join-Path $dstUserProfile "studio.json") -Algorithm SHA256).Hash
-    if ($srcHash -ne $dstHash) { throw "SHA-256 mismatch when copying UserProfile studio.json!" }
-}
-
-# Migrate user's existing AppData preferences into portable Settings\settings.json of personal copy
-$appDataSettings = Join-Path $env:LOCALAPPDATA "Orbinexis Studio\settings.json"
-$personalSettingsPath = Join-Path $PersonalInstallDir "Settings\settings.json"
-if (Test-Path $appDataSettings) {
-    $sObj = Get-Content $appDataSettings -Raw -Encoding UTF8 | ConvertFrom-Json
-} else {
-    $sObj = [pscustomobject]@{}
-}
-$sObj | Add-Member -NotePropertyName "onboardingCompleted" -NotePropertyValue $true -Force
-$sObj | Add-Member -NotePropertyName "autoCheckUpdates" -NotePropertyValue $true -Force
-$sObj | Add-Member -NotePropertyName "lastProjectPath" -NotePropertyValue (Join-Path $PersonalInstallDir "Projects\UserProfile\studio.json") -Force
-[System.IO.File]::WriteAllText($personalSettingsPath, ($sObj | ConvertTo-Json -Depth 12), $utf8NoBom)
-
-Write-Host "Release build and personal installation completed successfully!"
+Write-Host "Release v$Version build and personal update completed successfully!"
 Get-ChildItem $releaseDir | Select-Object Name, Length

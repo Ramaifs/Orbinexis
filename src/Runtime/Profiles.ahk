@@ -45,6 +45,7 @@ Phase4LoadMenus() {
     OnMessage(0x8005,"Phase5EditorAttached")
     OnMessage(0x8008,"Phase4SetHotkeysPaused")
     OnMessage(0x8009,"Phase5OpenStudio")
+    OnMessage(0x800A,"Phase5LaunchTranslator")
     if (Settings.global.studioBridge.editorPath != "") {
         Menu, Tray, Add, Открыть AutoHotPie Studio, Phase5OpenStudio
         Menu, Tray, Default, Открыть AutoHotPie Studio
@@ -365,9 +366,26 @@ Phase5EditorAttached(pid,lParam:=0,msg:=0,window:=0) {
     Phase4WriteDiagnostics()
     return 1
 }
+Phase5LaunchTranslator(wParam:=0,lParam:=0,msg:=0,window:=0) {
+    global Settings
+    bridge := Settings.global.studioBridge
+    path := bridge.editorPath
+    if (path = "" || !FileExist(path))
+        return 0
+    runtimePid := DllCall("GetCurrentProcessId","UInt")
+    command := """" path """ --translator-runtime " runtimePid " 0"
+    Run, % command, % A_ScriptDir, Hide UseErrorLevel
+    return ErrorLevel ? 0 : 1
+}
 Phase5OpenStudio(wParam:=0,lParam:=0,msg:=0,window:=0,showSettings:=false,showGestures:=false) {
     global P4, Settings
-    openTranslator := msg = 0x8009
+    openTranslator := msg = 0x8009 || wParam = 3
+    if (msg = 0x8003) {
+        if (wParam = 1)
+            showSettings := true
+        else if (wParam = 2)
+            showGestures := true
+    }
     runtimePid := DllCall("GetCurrentProcessId","UInt")
     bridge := Settings.global.studioBridge
     path := bridge.editorPath

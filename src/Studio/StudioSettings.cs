@@ -323,11 +323,18 @@ public sealed partial class StudioWindow {
  }
 
  static void AddOptRow(Panel parent,CheckBox toggle,string hint) {
-  string label=toggle.Content?.ToString()??"";AutomationProperties.SetName(toggle,label);toggle.MinHeight=62;toggle.Margin=new Thickness(0);toggle.Padding=new Thickness(0,8,0,8);
-  var content=new StackPanel();content.Children.Add(new TextBlock{Text=label,TextWrapping=TextWrapping.Wrap,FontWeight=FontWeights.SemiBold});
-  var caption=new TextBlock{Text=hint,FontSize=12.5,TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,4,0,0)};
-  caption.SetResourceReference(TextBlock.ForegroundProperty,"OrbitMuted");content.Children.Add(caption);toggle.Content=content;
-  if(parent.Children.Count>1){var line=new Border{Height=1,Opacity=.55};line.SetResourceReference(Border.BackgroundProperty,"OrbitStroke");parent.Children.Add(line);}
+  string label=toggle.Content?.ToString()??"";
+  AutomationProperties.SetName(toggle,label);
+  toggle.MinHeight=62;
+  toggle.Margin=new Thickness(-6,3,-6,3);
+  toggle.Padding=new Thickness(12,10,12,10);
+  var content=new StackPanel{Margin=new Thickness(0,0,10,0)};
+  content.Children.Add(new TextBlock{Text=label,TextWrapping=TextWrapping.Wrap,FontWeight=FontWeights.SemiBold});
+  var caption=new TextBlock{Text=hint,FontSize=12.5,TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,3,0,0)};
+  caption.SetResourceReference(TextBlock.ForegroundProperty,"OrbitMuted");
+  content.Children.Add(caption);
+  toggle.Content=content;
+  if(parent.Children.Count>2){var line=new Border{Height=1,Opacity=.35,Margin=new Thickness(6,0,6,0)};line.SetResourceReference(Border.BackgroundProperty,"OrbitStroke");parent.Children.Add(line);}
   parent.Children.Add(toggle);
  }
 
