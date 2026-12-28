@@ -116,7 +116,7 @@ internal static class TranslatorLanguages {
   Validate(settings);
   if(settings.DirectionMode == Legacy) return LegacyPair(text);
   if(settings.DirectionMode == Fixed) return new(settings.SourceLanguage, settings.TargetLanguage);
-  if(text.EnumerateRunes().Count(System.Text.Rune.IsLetter) < 3)
+  if(text.EnumerateRunes().Count(System.Text.Rune.IsLetter) < 3 && !text.Any(c=>c is >= '一' and <= '鿿' or >= 'ぁ' and <= 'ヿ' or >= '가' and <= '힣'))
    throw new InvalidDataException("Текст слишком короткий для определения языка. Укажите исходный язык.");
   return new(null, settings.TargetLanguage);
  }

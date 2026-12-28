@@ -186,7 +186,7 @@ while ($true) {
     }
    }
   }
-  if ($needFallback) {
+  if ($needFallback -and (!$pref -or $match)) {
    $candidates = New-Object System.Collections.ArrayList
    $en = $avail | Where-Object { $_.LanguageTag -ilike 'en*' } | Select-Object -First 1
    $ru = $avail | Where-Object { $_.LanguageTag -ilike 'ru*' } | Select-Object -First 1
@@ -764,7 +764,7 @@ while ($true) {
   if(blocks.Count==1)return blocks[0];
   var sb=new StringBuilder();
   for(int i=0;i<blocks.Count;i++) {
-   if(i>0)sb.Append("\n\n");
+   if(i>0)sb.Append("\n");
    sb.Append($"[{i+1}] ").Append(blocks[i].Replace("\r"," ").Replace("\n"," "));
   }
   return sb.ToString();
@@ -774,7 +774,7 @@ while ($true) {
   if(expectedCount<=0)return [];
   if(expectedCount==1)return [(translated??"").Trim()];
   var result=new string[expectedCount];
-  var matches=Regex.Matches(translated??"",@"(?:^|\n)\s*\[\s*(\d+)\s*\]\s*");
+  var matches=Regex.Matches(translated??"",@"(?:^|\s)\s*\[\s*(\d+)\s*\]\s*");
   if(matches.Count>0) {
    for(int i=0;i<matches.Count;i++) {
     if(!int.TryParse(matches[i].Groups[1].Value,out int idx)||idx<1||idx>expectedCount)continue;

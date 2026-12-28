@@ -87,6 +87,7 @@ internal sealed class TranslatorOverlay : Window {
  bool manualInputMode;
  LayoutSuggestion currentLayoutHint;
  TranslatorTone[] activeTones=TranslatorLanguages.SingleTone;
+ internal event Action<string> VariantChosen;
  internal bool CanReplace=>replace.IsEnabled;
  internal bool IsPinned=>isPinned;
  internal bool HasLayoutHint=>currentLayoutHint!=null&&layoutBanner.Visibility==Visibility.Visible;
@@ -526,6 +527,9 @@ internal sealed class TranslatorOverlay : Window {
      chip.ToolTip=$"Выбрать и скопировать «{termCopy}»";
      chip.Click+=(_,_)=>{
       result.Text=termCopy;
+      VariantChosen?.Invoke(termCopy);
+      isSavedWord=TranslationLibrary.IsSavedQuick(source.Text,termCopy);
+      ApplySaveWordStyle();
       CopyText(termCopy);
      };
      synonymPanel.Children.Add(chip);

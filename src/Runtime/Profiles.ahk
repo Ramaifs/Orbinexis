@@ -455,9 +455,7 @@ Phase4Media(params) {
     if (command="open") {
         if (player="" || !FileExist(player))
             throw Exception("Select an existing player EXE in Studio first")
-        Run, % """" player """",, UseErrorLevel
-        if (ErrorLevel)
-            throw Exception("Cannot open selected player")
+        Phase4OpenExternal(player)
         return
     }
     if (!commands.HasKey(command))
@@ -482,6 +480,16 @@ Phase4Media(params) {
     if (!ok || !handled)
         throw Exception("Selected player did not acknowledge media command")
 }
+; Run external items through the interactive Explorer desktop.
+Phase4OpenExternal(path, args:="", workingDirectory:="", show:=1) {
+    VarSetCapacity(hwnd, 4, 0)
+    shell := ComObjCreate("Shell.Application")
+    desktop := shell.Windows.FindWindowSW(0, 0, 8, ComObject(0x4003, &hwnd), 1)
+    if (!IsObject(desktop))
+        throw Exception("Explorer desktop unavailable")
+    desktop.Document.Application.ShellExecute(path, args, workingDirectory, "open", show)
+}
+
 Phase4RunAction(action,params) {
     global P4, C5
     started := A_TickCount
@@ -513,17 +521,19 @@ Phase4RunAction(action,params) {
         } else if (action="runScript" || action="waitEvent") {
             if (!C5Inline(action,params))
                 throw Exception("Automation is busy or disabled")
+        } else if (action="openURL") {
+            if (!RegExMatch(params.url,"i)^https?://"))
+                throw Exception("URL protocol not permitted")
+            Phase4OpenExternal(params.url)
         } else if (action="openFolder") {
             if (!InStr(FileExist(params.filePath),"D"))
                 throw Exception("Folder not found")
-            pie_openFolder(params)
+            Phase4OpenExternal(params.filePath)
         } else if (action="openFile") {
             path := params.filePath
             if (!FileExist(path) || !RegExMatch(path,"i)\.(txt|md|pdf|docx?|xlsx?|pptx?|csv|png|jpe?g|svg|ico|mp3|wav|mp4|zip)$"))
                 throw Exception("Document file unavailable or not permitted")
-            Run, % """" path """",, UseErrorLevel
-            if (ErrorLevel)
-                throw Exception("Cannot open document")
+            Phase4OpenExternal(path)
         } else if (action="setVolume") {
             if (params.volume<0 || params.volume>100)
                 throw Exception("Volume must be 0..100")
@@ -552,16 +562,12 @@ Phase4RunAction(action,params) {
             if (!FileExist(path) || !RegExMatch(path,"i)\.(bat|cmd)$") || InStr(path,"""") || InStr(path,"%") || InStr(path,"`n") || InStr(path,"`r"))
                 throw Exception("Batch file not found or invalid path")
             SplitPath, path,, workingDirectory
-            Run, % """" ComSpec """ /D /S /C """"" path """""", % workingDirectory, UseErrorLevel
-            if (ErrorLevel)
-                throw Exception("Batch launcher failed")
+            Phase4OpenExternal(ComSpec, "/D /S /C """"" path """""", workingDirectory)
         } else if (action = "launchApplication") {
             path := params.filePath
             if (!FileExist(path) || !RegExMatch(path,"i)\.exe$"))
                 throw Exception("Executable not found")
-            Run, % """" path """",, UseErrorLevel
-            if (ErrorLevel)
-                throw Exception("Application launch failed")
+            Phase4OpenExternal(path)
         } else if ((action = "moveWindow" && params.HasKey("x")) || (action = "resizeWindow" && params.HasKey("width"))) {
             target := params.target
             if (target = "active" || target = "")
@@ -587,8 +593,6 @@ Phase4RunAction(action,params) {
             Phase4WriteDiagnostics()
             return
         } else {
-            if (action="openURL" && !RegExMatch(params.url,"i)^https?://"))
-                throw Exception("URL protocol not permitted")
             if (action="switchApplication" && (!FileExist(params.filePath) || !RegExMatch(params.filePath,"i)\.exe$")))
                 throw Exception("Application path not permitted")
             fn := "pie_" action

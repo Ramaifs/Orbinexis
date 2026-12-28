@@ -55,11 +55,11 @@ internal sealed partial class TranslatorRuntime {
   var clock=Stopwatch.StartNew();
   var answer=browser!=null?await browser.Translate(packed,pair.From,pair.To,ct,tone):await browserBridge.Translate(packed,pair.From,pair.To,ct);
   long elapsed=Math.Max(1,clock.ElapsedMilliseconds);
-  if(texts.Length==1)return [answer with {ElapsedMs=elapsed,FromFallbackBrowser=usedReserve}];
+  if(texts.Length==1)return [answer with {ElapsedMs=answer.FromCache?0:elapsed,FromFallbackBrowser=usedReserve}];
   return TranslatorOcr.UnpackBatch(answer.Text,texts.Length).Select((v,i)=>new TranslatorResult(string.IsNullOrWhiteSpace(v)?texts[i]:v,answer.SourceLanguage,null,elapsed,false,usedReserve)).ToArray();
  }
  Task<TranslatorOcrLayoutResult> Recognize(byte[] bytes,string lang,CancellationToken token,bool group)=>
-  options.OcrEngine is "Tesseract" or "PaddleOCR"?TranslationLibrary.Ocr(options.OcrEngine,bytes,lang,token,group)
+  options.OcrEngine is "Local" or "Tesseract" or "PaddleOCR"?TranslationLibrary.Ocr(options.OcrEngine,bytes,lang,token,group)
    :TranslatorOcr.RecognizeLayoutAsync(bytes,lang,token,group);
 
  async void Lookup(){

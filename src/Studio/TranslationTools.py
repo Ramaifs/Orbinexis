@@ -96,16 +96,78 @@ def export():
     genanki.Package(deck).write_to_file(arg["path"])
     return "Колода сохранена"
 _paddle_cache={}
+def local_ocr(payload,raw):
+    import io,tesserocr
+    from PIL import Image,ImageOps
+    data=Path(sys.prefix)/"tessdata"
+    models=payload["models"]
+    selected=payload["lang"]
+    im=Image.open(io.BytesIO(raw))
+    if im.width*im.height>32000000:raise ValueError("Image too large")
+    im=im.convert("RGB")
+    if "chi_sim" in models and selected in (None,"zh"):
+        if "rapid" not in _paddle_cache:
+            from rapidocr_onnxruntime import RapidOCR
+            _paddle_cache["rapid"]=RapidOCR(intra_op_num_threads=3,inter_op_num_threads=1)
+        hits,_=_paddle_cache["rapid"](raw)
+        chinese=[]
+        for box,text,score in hits or []:
+            if score<0.82:continue
+            x,y=map(min,zip(*box))
+            right,bottom=map(max,zip(*box))
+            line=[x,y,right-x,bottom-y,text]
+            chinese.append(line+[ [line] ])
+        if chinese and (selected or any(re.search(r"[一-鿿]",v[4]) for v in chinese)):
+            return [r+["chi_sim"] for r in chinese]
+    scale=2 if max(im.size)<1200 else 1
+    gray=im.convert("L")
+    if gray.resize((1,1)).getpixel((0,0))<120:gray=ImageOps.invert(gray)
+    gray=ImageOps.autocontrast(gray.resize((im.width*scale,im.height*scale)))
+    best,quality=[],0
+    for model in models:
+        with tesserocr.PyTessBaseAPI(path=str(data),lang=model,psm=tesserocr.PSM.SPARSE_TEXT) as api:
+            api.SetImage(gray)
+            if model=="kor" and im.height<120:
+                api.SetPageSegMode(tesserocr.PSM.SINGLE_LINE)
+            api.Recognize()
+            it=api.GetIterator()
+            level=tesserocr.RIL.TEXTLINE
+            rows=[]
+            score=weight=0
+            while it and it.BoundingBox(level):
+                txt=(it.GetUTF8Text(level) or "").strip()
+                if model=="jpn":txt=txt.replace(" ","")
+                if model=="kor" and im.height<120:txt=api.GetUTF8Text().strip()
+                conf=it.Confidence(level)
+                if txt and conf>=35:
+                    x,y,r,b=it.BoundingBox(level)
+                    line=[x/scale,y/scale,(r-x)/scale,(b-y)/scale,txt]
+                    rows.append(line+[[line],model])
+                    score+=conf*len(txt)
+                    weight+=len(txt)
+                if not it.Next(level):break
+            rank=score/max(1,weight)**0.88
+            if rank>quality:best,quality=rows,rank
+    return best
+
 def recognize_one(payload):
     import base64,tempfile
     raw_bytes=base64.b64decode(payload["bytes"])
+    if payload["engine"]=="Local":return local_ocr(payload,raw_bytes)
     rows=[]
     if payload["engine"]=="Tesseract":
         with tempfile.TemporaryDirectory() as d:
             path=Path(d)/"frame.png"
             path.write_bytes(raw_bytes)
             import subprocess,csv,io
-            lang={"en":"eng","ru":"rus"}.get(payload["lang"],"eng+rus")
+            codes={"en":"eng","ru":"rus","de":"deu","es":"spa","fr":"fra","it":"ita","pt":"por",
+                   "uk":"ukr","pl":"pol","tr":"tur","ja":"jpn","ko":"kor","zh":"chi_sim"}
+            if payload["lang"]:
+                lang=codes[payload["lang"]]
+            else:
+                installed=subprocess.check_output(["tesseract","--list-langs"],creationflags=0x08000000).decode().splitlines()
+                lang="+".join(code for code in codes.values() if code in installed)
+                if not lang:raise RuntimeError("No compatible Tesseract languages installed")
             raw=subprocess.check_output(["tesseract",str(path),"stdout","-l",lang,"tsv"],creationflags=0x08000000)
             groups={}
             for r in csv.DictReader(io.StringIO(raw.decode()),delimiter="\t",quoting=csv.QUOTE_NONE):
@@ -116,7 +178,7 @@ def recognize_one(payload):
                 x=min(w[0] for w in group);y=min(w[1] for w in group)
                 rows.append([x,y,max(w[0]+w[2] for w in group)-x,max(w[1]+w[3] for w in group)-y," ".join(w[4] for w in group),group])
     else:
-        lang_key=payload["lang"] or "ru"
+        lang_key={"zh":"ch","ja":"japan","ko":"korean"}.get(payload["lang"],payload["lang"] or "ch")
         ocr=_paddle_cache.get(lang_key)
         if ocr is None:
             from paddleocr import PaddleOCR

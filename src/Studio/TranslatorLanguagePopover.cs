@@ -22,6 +22,10 @@ internal sealed class TranslatorLanguagePopover : Window {
  readonly TextBlock heading=new(){Text="Язык перевода",FontSize=13,FontWeight=FontWeights.SemiBold,VerticalAlignment=VerticalAlignment.Center};
  readonly Viewbox headingIcon=TranslatorIcons.Create("lang",15);
  readonly Button closeBtn;
+ readonly StackPanel packages=new();
+ CancellationTokenSource download;
+ internal bool ImageMode {get;set;}
+ internal Action<TranslatorLanguageChange> CheckPackages {get;set;}
  readonly WrapPanel modeRow=new(){Margin=new(0,10,0,0)};
  readonly StackPanel favoritesSection=new(){Margin=new(0,10,0,0)};
  readonly TextBlock favoritesLabel=new(){Text="Избранные пары",FontSize=11,FontWeight=FontWeights.SemiBold,Margin=new(0,0,0,5)};
@@ -56,6 +60,7 @@ internal sealed class TranslatorLanguagePopover : Window {
   header.Children.Add(titleRow);
   body.Children.Add(header);
   body.Children.Add(modeRow);
+  body.Children.Add(packages);
   favoritesSection.Children.Add(favoritesLabel);
   favoritesSection.Children.Add(favoritesRow);
   body.Children.Add(favoritesSection);
@@ -133,6 +138,40 @@ internal sealed class TranslatorLanguagePopover : Window {
    favoritesRow.Children.Add(chip);
   }
 
+  Width=ImageMode?448:386;
+  packages.Children.Clear();
+  packages.Visibility=ImageMode?Visibility.Visible:Visibility.Collapsed;
+  var missing=TranslatorLanguages.Catalog.Where(l=>!OcrPackages.Ready(l.Code)).Select(l=>l.Code).ToArray();
+  var note=new TextBlock{TextWrapping=TextWrapping.Wrap,FontSize=12,Margin=new(2,5,0,5),Foreground=sourceHeader.Foreground};
+  var automatic=new TranslatorLanguageChange(TranslatorLanguages.Detect,null,activeTarget);
+  if(ImageMode){
+   packages.Children.Add(note);
+   note.Text=missing.Length==0?"Все языки OCR установлены.":"Не знаете язык на картинке? Можно установить все недостающие пакеты.";
+   if(CheckPackages!=null){
+    var all=ModeChip(null,false,()=>Fetch(missing,automatic),missing.Length==0?"check":"download",
+     missing.Length==0?"Проверить на всех языках":"Загрузить все и проверить · "+OcrPackages.Size(missing));
+    packages.Children.Add(all);
+   }
+  }
+  async void Fetch(string[] codes,TranslatorLanguageChange next){
+   if(download!=null)return;
+   if(codes.Length==0){Hide();CheckPackages(next);return;}
+   using var work=new CancellationTokenSource();
+   download=work;
+   var cancel=ModeChip("Отменить загрузку",false,()=>work.Cancel());
+   packages.Children.Add(cancel);
+   try{
+    int i=0;
+    foreach(string code in codes){
+     string prefix=$"{++i}/{codes.Length} · {TranslatorLanguages.Find(code).Name} · ";
+     note.Text=prefix+"Подготовка…";
+     await OcrPackages.Install(code,new Progress<string>(s=>{if(download==work)note.Text=prefix+s;}),work.Token);
+    }
+    if(IsVisible&&!work.IsCancellationRequested){Hide();CheckPackages(next);}
+   }catch(OperationCanceledException){note.Text="Загрузка отменена.";}
+   catch(Exception e){note.Text="Ошибка загрузки · "+e.Message;}
+   finally{packages.Children.Remove(cancel);download=null;}
+  }
   sourceList.Children.Clear();
   targetList.Children.Clear();
   foreach(var lang in TranslatorLanguages.Catalog) {
@@ -143,7 +182,18 @@ internal sealed class TranslatorLanguagePopover : Window {
     string nextTarget=activeTarget==code?(sourceCode is {Length:>0}&&sourceCode!=code?sourceCode:code=="ru"?"en":"ru"):activeTarget;
     Select(new(TranslatorLanguages.Fixed,code,nextTarget));
    });
-   sourceList.Children.Add(srcBtn);
+   if(ImageMode&&missing.Contains(code)){
+    var row=new DockPanel();
+    var get=IconButton("download",$"Загрузить OCR · {lang.Name} · {OcrPackages.Size([code])}",()=>{
+     var target=activeTarget==code?(code=="ru"?"en":"ru"):activeTarget;
+     Fetch([code],new(TranslatorLanguages.Fixed,code,target));
+    });
+    get.Background=Brush(light?"#EDE6FF":"#352B50");
+    get.Foreground=Brush(light?"#6333BC":"#CEB6FF");
+    get.Margin=new(3,0,0,3);
+    DockPanel.SetDock(get,Dock.Right);
+    row.Children.Add(get);row.Children.Add(srcBtn);sourceList.Children.Add(row);
+   }else sourceList.Children.Add(srcBtn);
 
    bool isTgt=directionMode!=TranslatorLanguages.Legacy&&code==activeTarget;
    var tgtBtn=LanguageItem(lang,isTgt,false,light,()=>{
@@ -172,12 +222,14 @@ internal sealed class TranslatorLanguagePopover : Window {
  }
 
  internal void HidePopover() {
+  download?.Cancel();
   if(!IsVisible)return;
   Hide();
   onClose?.Invoke();
  }
 
  void Select(TranslatorLanguageChange change) {
+  download?.Cancel();
   Hide();
   onChange(change);
  }

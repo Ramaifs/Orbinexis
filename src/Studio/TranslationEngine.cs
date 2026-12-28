@@ -20,6 +20,7 @@ internal static class TranslationEngine {
  static readonly Dictionary<string,Task<TranslatorResult>> running=new();
  static readonly LinkedList<string> order=new();
  static readonly Dictionary<string,(TranslatorResult Value,DateTime Until,LinkedListNode<string> Node)> cache=new();
+ internal static void ClearCache(){lock(gate){cache.Clear();order.Clear();}}
  static string Key(TranslatorPreferences o,TranslatorPair pair,TranslatorTone tone,string text)=>
   Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(new{o.Provider,o.CloudEndpoint,o.CloudModel,
    o.LocalEndpoint,o.LocalModel,o.CustomInstruction,pair,tone,text})));

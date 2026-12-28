@@ -1,7 +1,7 @@
 async function translatePage(text) {
-  const norm = s => (s || "").replace(/\r\n/g, "\n").trim();
+  const norm = s => (s || "").replace(/[\s\u200B]+/gu, " ").trim();
   const expected = norm(text);
-  const pause = () => new Promise(resolve => setTimeout(resolve, 150));
+  const pause = () => new Promise(resolve => setTimeout(resolve, 70));
   const end = Date.now() + 16000;
   let previous = "";
   let stable = 0;

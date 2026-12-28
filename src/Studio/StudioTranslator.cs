@@ -423,7 +423,7 @@ public sealed partial class StudioWindow {
   var upload=AdvFlag("Разрешить отправку картинок выбранному сервису",preferences.AllowImageUpload);
   var captureEngine=new ComboBox{ItemsSource=new[]{"GDI","WGC","DXGI"},SelectedItem=preferences.CaptureEngine};
   Field(advancedBody,"Захват монитора",captureEngine);
-  var ocrEngine=new ComboBox{ItemsSource=new[]{"Windows","PaddleOCR","Tesseract"},SelectedItem=preferences.OcrEngine};
+  var ocrEngine=new ComboBox{ItemsSource=new[]{"Windows","Local","PaddleOCR","Tesseract"},SelectedItem=preferences.OcrEngine};
   Field(advancedBody,"Распознавание текста",ocrEngine);
   TranslationLibrary.AddComponentInstallControls(advancedBody);
   var screenHint=TranslatorSurface.Text("Для полноэкранных игр используйте режим «Окно без рамок» (Borderless). В открытом оверлее можно выделить нужную область мышью.",12.5,false,"OrbitMuted");

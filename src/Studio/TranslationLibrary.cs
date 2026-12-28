@@ -58,6 +58,7 @@ internal static class TranslationLibrary {
  }
  static readonly SemaphoreSlim ocrDaemonGate=new(1,1);
  static Process ocrDaemon;
+ static string daemonPython;
  static System.Threading.Timer ocrDaemonIdle;
  static readonly TimeSpan OcrDaemonIdleTimeout=TimeSpan.FromSeconds(90);
 
@@ -78,14 +79,19 @@ internal static class TranslationLibrary {
   },null,OcrDaemonIdleTimeout,Timeout.InfiniteTimeSpan);
  }
  static async Task<JsonElement> RunWarmOcrAsync(string engine,byte[] bytes,string lang,CancellationToken cancel) {
-  string payload=JsonSerializer.Serialize(new{engine,bytes,lang});
+  bool local=engine=="Local";
+  if(local&&!OcrPackages.Ready(lang))throw new IOException("Установите нужный языковой пакет OCR в компонентах переводчика.");
+  string python=local?OcrPackages.Python:File.Exists(ToolsPython)?ToolsPython:"python.exe";
+  var models=local?OcrPackages.Models(lang):null;
+  string payload=JsonSerializer.Serialize(new{engine,bytes,lang,models});
   await ocrDaemonGate.WaitAsync(cancel).ConfigureAwait(false);
   try {
    for(int attempt=0;attempt<2;attempt++) {
     try {
-     if(ocrDaemon==null||ocrDaemon.HasExited) {
+     if(ocrDaemon==null||ocrDaemon.HasExited||daemonPython!=python) {
       KillOcrDaemonUnsafe();
-      ocrDaemon=TranslationModels.Start(File.Exists(ToolsPython)?ToolsPython:"python.exe","-I","-X","utf8","-c",TranslationModels.Resource("TranslationTools.py"),"ocr-daemon");
+      daemonPython=python;
+      ocrDaemon=TranslationModels.Start(python,"-I","-X","utf8","-c",TranslationModels.Resource("TranslationTools.py"),"ocr-daemon");
       string ready=await ocrDaemon.StandardOutput.ReadLineAsync(cancel).ConfigureAwait(false);
       if(!string.Equals(ready,"READY",StringComparison.Ordinal)) {
        string err=await ocrDaemon.StandardError.ReadToEndAsync(CancellationToken.None).ConfigureAwait(false);
@@ -118,6 +124,7 @@ internal static class TranslationLibrary {
   var rows=await RunWarmOcrAsync(engine,bytes,lang,cancel).ConfigureAwait(false);
   TranslatorOcrBlock Block(JsonElement v)=>new(v[0].GetDouble(),v[1].GetDouble(),v[2].GetDouble(),v[3].GetDouble(),v[4].GetString());
   var lines=rows.EnumerateArray().Select(Block).ToArray();
+  if(engine=="Local"&&lines.Length>0)lang??=OcrPackages.CodeFor(rows[0][6].GetString());
   return new(group?TranslatorOcr.GroupLinesIntoBlocks(lines):lines,lang,[],0,0){Words=rows.EnumerateArray().SelectMany(r=>r[5].EnumerateArray()).Select(Block).ToArray()};
  }
  static Button Add(Panel p,string title,TextBlock state,Func<Task> run){
@@ -216,6 +223,7 @@ internal static class TranslationLibrary {
    list.Children.Add(card);
   }
   AddComponentRow("Захват WGC и DXGI","Быстрый захват игровых окон и мониторов",()=>HasCaptureTools,()=>Setup(false,true));
+  OcrPackages.Controls(list,state);
   AddComponentRow("PaddleOCR","Распознавание игровых и нестандартных шрифтов",()=>HasPaddleOcr,()=>Setup(true,false));
   AddComponentRow("MDX, морфология и Anki","Импорт словарей .mdx, лемматизация и экспорт .apkg",()=>HasMdxAnkiTools,()=>Setup(false,false));
  }

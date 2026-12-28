@@ -50,6 +50,7 @@ internal sealed class FirefoxDesktopTranslator : IDisposable {
   idle=new(_=>ReleaseIdle());
  }
 
+ internal void ClearCache(){lock(gate)recent.Clear();}
  internal bool HasActiveConnection {
   get {lock(gate){return connection?.HasExited==false;}}
  }
@@ -115,12 +116,21 @@ internal sealed class FirefoxDesktopTranslator : IDisposable {
   }
   return null;
  }
+ readonly Dictionary<(string Text,string From,string To,TranslatorTone Tone),(long At,TranslatorResult Answer)> recent=new();
  internal async Task<TranslatorResult> Translate(string text,string from,string to,CancellationToken cancel,TranslatorTone tone=TranslatorTone.Neutral) {
   if((from!=null&&TranslatorLanguages.Find(from)==null)||TranslatorLanguages.Find(to)==null||from==to||
      string.IsNullOrWhiteSpace(text)||text.Length>TranslatorInput.Limit)
    throw new InvalidDataException("Выберите поддерживаемую языковую пару и выделите текст для перевода.");
   if(from==null&&!TranslatorLanguages.SupportsDetection(provider))
    throw new InvalidDataException("Этот сервис требует указать исходный язык.");
+  cancel.ThrowIfCancellationRequested();
+  var key=(text,from,to,tone);
+  lock(gate){
+   ObjectDisposedException.ThrowIf(disposed,this);
+   if(recent.TryGetValue(key,out var hit)&&Environment.TickCount64-hit.At<300000)
+    return hit.Answer with {FromCache=true,ElapsedMs=0};
+  }
+  var clock=Stopwatch.StartNew();
   string source=TranslatorLanguages.ProviderCode(provider,from,false);
   string target=TranslatorLanguages.ProviderCode(provider,to,true);
   await requests.WaitAsync(cancel).ConfigureAwait(false);
@@ -160,7 +170,12 @@ internal sealed class FirefoxDesktopTranslator : IDisposable {
   string original=from??TranslatorLanguages.NormalizeDetected(translated.Detected);
   if(from==null&&original==to)
    throw new InvalidDataException("Сервис определил тот же язык, что и язык перевода. Выберите другой язык.");
-  return new(translated.Text,original);
+  var answer=new TranslatorResult(translated.Text,original,ElapsedMs:Math.Max(1,clock.ElapsedMilliseconds));
+  lock(gate){
+   if(recent.Count>=64)recent.Remove(recent.Keys.First());
+   if(!disposed)recent[key]=(Environment.TickCount64,answer);
+  }
+  return answer;
  }
  internal async Task<TranslatorImageResult> TranslateGoogleImage(byte[] imageBytes,string mimeType,string from,string to,CancellationToken cancel) {
   if(provider!=Provider||imageBytes==null||imageBytes.Length==0||imageBytes.Length>8*1024*1024)return null;
@@ -245,18 +260,44 @@ internal sealed class FirefoxDesktopTranslator : IDisposable {
   internal async Task EnsureConnected(CancellationToken cancel) {
    if(tab==null)await Connect(cancel).ConfigureAwait(false);
   }
+  (string From,string To)? bingPage;
   internal async Task<(string Text,string Detected)> Translate(string provider,string text,string from,string to,TranslatorTone tone,CancellationToken cancel) {
    await EnsureConnected(cancel).ConfigureAwait(false);
    string url=BuildUrl(provider,from,to,text);
-   await Navigate(url,cancel).ConfigureAwait(false);
-   await WaitForPage(provider,cancel).ConfigureAwait(false);
    string encodedText=JsonSerializer.Serialize(text);
+   bool hadPage=bingPage!=null;
+   bool reuse=provider==MicrosoftWebProvider&&bingPage==(from,to)&&tone==TranslatorTone.Neutral;
+   bingPage=null;
+   if(reuse) {
+    var changed=await Evaluate($$"""
+     (()=>{
+       if(location.origin!=="https://www.bing.com")return "no";
+       const input=document.querySelector("#tta_input_ta"), output=document.querySelector("#tta_output_ta");
+       if(!input||!output||input.value==={{encodedText}})return "no";
+       if("value" in output)output.value="";else output.textContent="";
+       input.focus();
+       input.select();
+       document.execCommand("insertText",false,{{encodedText}});
+       if(input.value!=={{encodedText}})return "no";
+       input.dispatchEvent(new Event("input",{bubbles:true}));
+       input.dispatchEvent(new KeyboardEvent("keyup",{key:"a",keyCode:65,which:65,bubbles:true}));
+       document.querySelector("#tta_translate")?.click();
+       return "yes";
+     })()
+     """,cancel).ConfigureAwait(false);
+    reuse=changed=="yes";
+   }
+   if(!reuse){
+    if(hadPage)await Navigate("about:blank",cancel).ConfigureAwait(false);
+    await Navigate(url,cancel).ConfigureAwait(false);
+    await WaitForPage(provider,cancel).ConfigureAwait(false);
+   }
    string bingTone=tone switch {
     TranslatorTone.Conversational=>"Casual",
     TranslatorTone.Business=>"Formal",
     _=>"Standard"
    };
-   string scriptArgs=provider==MicrosoftWebProvider?$"{encodedText},{JsonSerializer.Serialize(bingTone)}":encodedText;
+   string scriptArgs=provider==MicrosoftWebProvider?$"{encodedText},{JsonSerializer.Serialize(bingTone)},{(reuse?"true":"false")}":encodedText;
    string originCheck=provider switch {
     MicrosoftWebProvider=>"location.hostname==='www.bing.com'",
     DeepLWebProvider=>"location.hostname==='www.deepl.com'",
@@ -268,13 +309,15 @@ internal sealed class FirefoxDesktopTranslator : IDisposable {
     cancel).ConfigureAwait(false);
    var translated=data==null?null:JsonNode.Parse(data);
    var err=translated?["error"]?.GetValue<string>();
+   if(reuse&&err=="timeout")return await Translate(provider,text,from,to,tone,cancel).ConfigureAwait(false);
    if(err=="challenge")
     throw new IOException($"{SiteName(provider)} запросил проверку. Повторите позже или выберите другой сервис.");
    var result=translated?["text"]?.GetValue<string>();
    var detected=translated?["detected"]?.GetValue<string>();
    if(string.IsNullOrWhiteSpace(result)||result.Length>12000)
     throw new IOException($"Страница {SiteName(provider)} не вернула перевод. Повторите запрос или выберите другой сервис.");
-   await Navigate("about:blank",cancel).ConfigureAwait(false);
+   if(provider==MicrosoftWebProvider&&tone==TranslatorTone.Neutral)bingPage=(from,to);
+   else await Navigate("about:blank",cancel).ConfigureAwait(false);
    return (result.Trim(),detected);
   }
   internal async Task<TranslatorImageResult> TranslateGoogleImage(byte[] imageBytes,string mimeType,string from,string to,CancellationToken cancel) {
@@ -404,7 +447,7 @@ internal sealed class FirefoxDesktopTranslator : IDisposable {
      if((page.Scheme=="about"&&page.AbsolutePath is "neterror" or "certerror")||page.Scheme=="chrome-error")
       throw new IOException($"{BrowserName} не смог установить соединение с {site}.");
     }
-    await Task.Delay(200,cancel).ConfigureAwait(false);
+    await Task.Delay(65,cancel).ConfigureAwait(false);
    }
    throw new IOException($"{BrowserName} не дождался загрузки {site}. Проверьте подключение и повторите перевод.");
   }

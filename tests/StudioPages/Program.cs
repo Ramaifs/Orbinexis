@@ -888,6 +888,14 @@ partial class Program {
    detectChip.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));Pump();
    Check(received!=null&&(string)changeType.GetProperty("DirectionMode").GetValue(received)=="detect",
     "Runtime language popover switches cleanly to automatic detection");
+   popoverType.GetProperty("ImageMode",members).SetValue(popover,true);
+   popoverType.GetProperty("CheckPackages",members).SetValue(popover,onChange);
+   popoverType.GetMethod("Open",members).Invoke(popover,[new Rect(120,260,96,28),new Rect(100,250,460,210),
+    "detect",null,"ru",null,Array.Empty<string>(),true,false]);
+   Pump();
+   Check(All<Button>(popover).Any(b=>AutomationProperties.GetName(b).StartsWith("Загрузить все и проверить"))&&
+    All<Button>(popover).Count(b=>AutomationProperties.GetName(b).StartsWith("Загрузить OCR"))==13,"image popup offers all packages and individual downloads");
+   Screenshot(popover,Path.Combine(root,"ocr-packages.png"));
   }finally {popover.Close();}
  }
  static void CheckTranslatorLayouts(string root) {

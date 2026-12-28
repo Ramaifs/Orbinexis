@@ -85,7 +85,7 @@ internal static class TranslatorService {
   FirefoxDesktopTranslator.Provider=>"Браузер работает на отдельном рабочем столе Windows во временном профиле. Расширение и ключ не требуются. Режим скорости настраивается ниже.",
   TranslatorBrowserBridge.Provider=>"Перевод вызывается сочетанием клавиш и открывает Google Translate. Ключ не нужен. Текст может сохраниться в истории браузера.",
   FirefoxDesktopTranslator.MicrosoftWebProvider=>"Открывает Bing Translator в фоновом браузере на отдельном рабочем столе Windows. Временный профиль, расширение и API-ключ не требуются.",
-  FirefoxDesktopTranslator.DeepLWebProvider=>"Открывает веб-версию DeepL в фоновом браузере на отдельном рабочем столе Windows. API-ключ не нужен. Требуется указать исходный язык или автопару RU ↔ EN.",
+  FirefoxDesktopTranslator.DeepLWebProvider=>"Открывает веб-версию DeepL в фоновом браузере на отдельном рабочем столе Windows. API-ключ не нужен. Выберите исходный язык для текста.",
   FirefoxDesktopTranslator.YandexWebProvider=>"Открывает Яндекс Переводчик в фоновом браузере без API-ключа. При частых запросах Яндекс может запросить проверку — в этом случае выберите другой сервис.",
   "google"=>"Используйте API-ключ проекта Google Cloud с включённым Cloud Translation API.",
   "microsoft"=>"Для регионального ресурса задайте ORBINEXIS_MICROSOFT_TRANSLATE_REGION.",
@@ -185,7 +185,7 @@ internal static class TranslatorService {
  }
  internal static bool DirectAllowed=>Env("ORBINEXIS_GOOGLE_HTTP_AUTHORIZED")!="0";
  static async Task<TranslatorResult[]> SendGoogleHttpBatch(string[] texts,string from,string to,TranslatorPair pair,CancellationToken cancel) {
-  if(texts.Length==1&&texts[0].Length<=120&&texts[0].Split([' ','\t','\r','\n'],StringSplitOptions.RemoveEmptyEntries).Length<=4) {
+  if(texts.Length==1&&texts[0].Length<=120) {
    try {
     return [await SendGoogleSingle(texts[0],from,to,pair,cancel).ConfigureAwait(false)];
    }catch(Exception ex)when(!cancel.IsCancellationRequested&&ex is not InvalidDataException&&ex is not TranslationError{Retry:false}) {}
@@ -200,7 +200,7 @@ internal static class TranslatorService {
   return ParseBatch("google-http",body,pair,texts.Length);
  }
  static async Task<TranslatorResult> SendGoogleSingle(string text,string from,string to,TranslatorPair pair,CancellationToken cancel) {
-  string endpoint=$"https://clients5.google.com/translate_a/single?client=dict-chrome-ex&sl={from??"auto"}&tl={to}&dt=t&dt=bd&dj=1&q={Uri.EscapeDataString(text)}";
+  string endpoint=$"https://clients5.google.com/translate_a/single?client=dict-chrome-ex&sl={from??"auto"}&tl={to}&dt=t&dt=bd&dt=at&dj=1&q={Uri.EscapeDataString(text)}";
   using var request=new HttpRequestMessage(HttpMethod.Get,endpoint);
   using var response=await client.SendAsync(request,cancel).ConfigureAwait(false);
   CheckStatus(response);
@@ -224,6 +224,16 @@ internal static class TranslatorService {
     if(terms is {Length:>0})groups.Add(new TranslatorSynonymGroup(TranslatePos(pos),terms));
    }
    if(groups.Count>0)synonyms=groups.ToArray();
+  }
+  if(body?["alternative_translations"] is JsonArray {Count:1} alternatives&&
+     alternatives[0] is JsonObject entryAlt&&entryAlt["alternative"] is JsonArray variants) {
+   string source=string.Concat(sentences.Select(s=>s?["orig"]?.ToString())).Trim();
+   if(source.Length>0&&entryAlt["src_phrase"]?.ToString().Trim()==source){
+    var known=new HashSet<string>(synonyms?.SelectMany(g=>g.Terms)??[],StringComparer.Ordinal){result};
+    var terms=variants.OfType<JsonObject>().Select(a=>a["word_postproc"]?.ToString().Trim())
+     .Where(t=>!string.IsNullOrEmpty(t)&&t.Length<=240&&known.Add(t)).Take(4).ToArray();
+    if(terms.Length>0)synonyms=[..synonyms??[],new("варианты",terms)];
+   }
   }
   return new TranslatorResult(result,original,synonyms);
  }

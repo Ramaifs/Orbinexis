@@ -1,8 +1,8 @@
-async function translatePage(text, tone) {
-  const norm = s => (s || "").replace(/\r\n/g, "\n").trim();
+async function translatePage(text, tone, reused) {
+  const norm = s => (s || "").replace(/[\s\u200B]+/gu, " ").trim();
   const expected = norm(text);
-  const pause = () => new Promise(resolve => setTimeout(resolve, 150));
-  const end = Date.now() + 15000;
+  const pause = () => new Promise(resolve => setTimeout(resolve, 70));
+  const end = Date.now() + (reused ? 1800 : 15000);
   let previous = "";
   let stable = 0;
   let toneApplied = !tone || tone === "Standard";

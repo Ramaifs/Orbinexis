@@ -1,8 +1,8 @@
-﻿param(
+param(
     [string]$SourcePackage = "dist\OrbinexisStudio-V3.1-Translation",
-    [string]$ReleaseOutput = "dist\Release-v3.3",
+    [string]$ReleaseOutput = "dist\Release-v3.3.5",
     [string]$PersonalInstallDir = "",
-    [string]$Version = "3.3.0",
+    [string]$Version = "3.3.5",
     [string]$RepoUrl = "https://github.com/Ramaifs/Orbinexis",
     [switch]$SkipInstall
 )
@@ -12,10 +12,10 @@ $root = Resolve-Path (Join-Path $PSScriptRoot "..")
 Set-Location $root
 
 $srcPkg = Resolve-Path $SourcePackage
-$buildRoot = Join-Path $root "build\release-v33"
+$buildRoot = Join-Path $root "build\release-v335"
 $studioPub = Join-Path $buildRoot "studio-publish"
 $baseTree = Join-Path $buildRoot "base-tree"
-$stagingDir = Join-Path $root "build\installer-staging"
+$stagingDir = Join-Path $root "build\installer-staging-v335"
 $releaseDir = Join-Path $root $ReleaseOutput
 
 if (Test-Path $buildRoot) { Remove-Item $buildRoot -Recurse -Force }
@@ -23,7 +23,7 @@ if (Test-Path $stagingDir) { Remove-Item $stagingDir -Recurse -Force }
 New-Item -ItemType Directory -Force $studioPub, $baseTree, $stagingDir, $releaseDir | Out-Null
 
 Write-Host "[1/8] Publishing Studio.exe ($Version, win-x64 single-file)..."
-dotnet publish src/Studio/Studio.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:DebugType=none -p:DebugSymbols=false -o $studioPub
+dotnet publish src/Studio/Studio.csproj -c Release -r win-x64 --self-contained true -p:EnableSourceLink=false -p:EnableSourceControlManagerQueries=false -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:DebugType=none -p:DebugSymbols=false -o $studioPub
 if ($LASTEXITCODE -ne 0) { throw "dotnet publish Studio failed ($LASTEXITCODE)" }
 
 Write-Host "[2/8] Assembling clean base package tree (zero personal profiles)..."
@@ -213,12 +213,12 @@ Orbinexis Studio v$Version
    - настройка автозапуска Runtime.
 3. Нажмите «Запустить меню» в правом верхнем углу Studio, чтобы активировать радиальные меню и горячие клавиши переводчика.
 
-Что нового в v${Version}:
-- Единый экземпляр Studio, группировка процессов Runtime / Studio / модулей в Диспетчере задач и снижение расхода ОЗУ.
-- Новый современный стиль Runtime (циферблат, конус, узел на кольце, подложки иконок, настраиваемые границы) + выбор стилей «Классический Orbinexis» и «Классический AutoHotPie».
-- Полностью переработанное окно «Оформление меню» со встроенной вкладкой «Размеры и угол».
-- Пресеты компоновки редактора в стиле Adobe (Standard, Compact, Comfort, Expert) с сохранением своих пресетов и сбросом профиля.
-- Космический фон Главной с летящими орбитами, обновлённые «Быстрые действия», контуры кнопок «Справки» и компактный установщик/обновитель.
+Что нового в v$Version
+- Локальное распознавание 13 языков. Для загрузки первого пакета нужен Python 3.12 x64 с py.exe.
+- В выборе языка картинки можно скачать нужный язык или все пакеты и проверить изображение.
+- В настройках переводчика можно удалить языки, кэш переводов и старые временные файлы.
+- Исправлены варианты фраз Google и обработка нескольких строк в Microsoft и DeepL.
+- Внешние приложения из меню запускаются через Проводник.
 
 Хранение данных:
 - Все настройки Studio хранятся портативно в папке Settings\ рядом со Studio.exe.
@@ -233,7 +233,7 @@ $payloadZip = Join-Path $stagingDir "payload.zip"
 [System.IO.Compression.ZipFile]::CreateFromDirectory($baseTree, $payloadZip, [System.IO.Compression.CompressionLevel]::Optimal, $false)
 
 $installerPub = Join-Path $buildRoot "installer-publish"
-dotnet publish src/Installer/OrbinexisSetup.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:DebugType=none -p:DebugSymbols=false -o $installerPub
+dotnet publish src/Installer/OrbinexisSetup.csproj -c Release -r win-x64 --self-contained true -p:EnableSourceLink=false -p:EnableSourceControlManagerQueries=false -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:DebugType=none -p:DebugSymbols=false -o $installerPub
 if ($LASTEXITCODE -ne 0) { throw "dotnet publish OrbinexisSetup failed ($LASTEXITCODE)" }
 
 $finalSetupExe = Join-Path $releaseDir "OrbinexisStudio-v$Version-Setup.exe"
@@ -286,7 +286,7 @@ $releaseFeed = ([ordered]@{
     releasesUrl = "$RepoUrl/releases/tag/v$Version"
     installerUrl = "$RepoUrl/releases/download/v$Version/OrbinexisStudio-v$Version-Setup.exe"
     sha256 = $setupHash
-    notes = "Orbinexis Studio v$Version - Modern Runtime (3 styles), redesigned Menu Appearance + Geometry, Adobe-style layout presets, cosmic Home + Quick Actions, Metrolist-style installer, process grouping & RAM optimization."
+    notes = "Orbinexis Studio v$Version · языковые пакеты OCR, перевод картинок и фраз, очистка кэша и запуск приложений через Проводник."
 }) | ConvertTo-Json -Depth 4
 [System.IO.File]::WriteAllText((Join-Path $releaseDir "latest-release.json"), $releaseFeed, $utf8NoBom)
 
