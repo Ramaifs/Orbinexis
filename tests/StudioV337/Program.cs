@@ -362,10 +362,10 @@ Check("Stage6.Item34 Provider capability summary and error classification",()=>{
 
 // --- STAGE 7 TESTS ---
 Check("Stage7.Item11 Version sync and practical Help topics in HELP.md",()=>{
- Assert(StudioDistribution.CurrentVersion=="3.4.0","Expected CurrentVersion 3.4.0");
+ Assert(StudioDistribution.CurrentVersion=="3.5.0","Expected CurrentVersion 3.5.0");
  string helpPath=Path.GetFullPath(Path.Combine(AppContext.BaseDirectory,"..","..","..","..","..","docs","HELP.md"));
  string help=File.ReadAllText(helpPath);
- Assert(help.Contains("v3.4.0"),"HELP.md must reference v3.4.0");
+ Assert(help.Contains("v3.5.0"),"HELP.md must reference v3.5.0");
  Assert(help.Contains("Как остановить меню")&&help.Contains("Как распознать китайский")&&help.Contains("Как освободить место")&&help.Contains("Какой способ перевода быстрее"),"HELP.md missing required practical topics");
 });
 
@@ -497,6 +497,98 @@ Check("v3.4.0 3x3 trigger/selection modes, direct profile trigger, and legacy fa
  profiles.Add(p2);
  var conflicts=ProfileRules.Conflicts(doc);
  Assert(conflicts.Any(c=>c.Contains("клавиша вызова профиля")),"Duplicate profileTriggerKey across profiles must report a conflict");
+});
+
+Check("v3.5.0 Kando importer, screenArea condition, dynamic variables, Kando presets, and 3 interfaces",()=>{
+ // K1: KandoImporter shortcut conversion & full menu/submenu/condition import
+ Assert(KandoImporter.ConvertShortcut("Control+Space")=="^space","Control+Space must normalize to ^space");
+ Assert(KandoImporter.ConvertShortcut("Alt+Shift+Q")=="!+q","Alt+Shift+Q must normalize to !+q");
+ string tmp=Path.Combine(Path.GetTempPath(),"orbinexis-v350-"+Guid.NewGuid().ToString("N"));
+ Directory.CreateDirectory(tmp);
+ try {
+  string kandoFile=Path.Combine(tmp,"menus.json");
+  File.WriteAllText(kandoFile,"""
+  {
+   "version": "3.0.1",
+   "menus": [
+    {
+     "root": {
+      "type": "submenu",
+      "name": "Browser Ring",
+      "children": [
+       {"type": "uri", "name": "Search", "data": {"uri": "https://example.com/?app={{app_name}}"}},
+       {"type": "text", "name": "Coords", "data": {"text": "{{pointer_x}},{{pointer_y}}"}, "angle": 90},
+       {"type": "submenu", "name": "Nested", "children": [
+        {"type": "hotkey", "name": "Close Tab", "data": {"hotkey": "Control+W"}}
+       ]}
+      ]
+     },
+     "shortcut": "Alt+Q",
+     "centered": true,
+     "hoverMode": true,
+     "conditions": {"appName": "firefox", "windowName": "Mozilla", "screenArea": {"xMin": 0, "yMin": 0, "xMax": 960, "yMax": 1080}}
+    }
+   ]
+  }
+  """);
+  var proj=KandoImporter.CreateProjectFromKando(kandoFile,Path.Combine(tmp,"Projects"));
+  var profs=SettingsDocument.Array(proj.Settings,"appProfiles");
+  Assert(profs.Count==2&&profs[1]["name"].ToString().Contains("Browser Ring"),"Kando conditional menu must create dedicated profile");
+  var impKey=profs[1]["pieKeys"][0].AsObject();
+  Assert(impKey["hotkey"].ToString()=="!q"&&ProfileRules.ReadSelectionMode(impKey["activationMode"])=="hover","Imported hotkey and hoverMode mismatch");
+  Assert(SettingsDocument.Array(impKey,"pieMenus").Count==2,"Nested Kando submenu must be imported as second pieMenu");
+
+  // K4: screenArea condition validation and match
+  var areaCond=new JsonObject{["kind"]="screenArea",["value"]="0,0,960,1080"};
+  ConditionRules.Validate(areaCond);
+  ProfileRules.ValidateCondition(areaCond);
+  Assert(ConditionRules.Match(areaCond,new ConditionContext(PointerX:400,PointerY:500)),"Point inside screenArea must match");
+  Assert(!ConditionRules.Match(areaCond,new ConditionContext(PointerX:1200,PointerY:500)),"Point outside screenArea must not match");
+
+  // K6: Dynamic context variables in SnippetPreview
+  string rendered=SnippetPreview.Render("{{app_name}} | {{window_name}} @ {{pointer_x}},{{pointer_y}}",
+   new SnippetSampleValues(new DateTime(2026,12,29,12,0,0),"clip","firefox.exe","Docs",320,240));
+  Assert(rendered=="firefox.exe | Docs @ 320,240","Dynamic context variables mismatch: "+rendered);
+
+  // K8: Kando-inspired menu appearance presets
+  foreach(string pal in new[]{"clean-circle","neon-lights","purity","rainbow-labels"}) {
+   var sCopy=(JsonObject)proj.Settings.DeepClone();
+   sCopy["global"]["modernAppearance"]=new JsonObject{["palette"]=pal};
+   MenuAppearance.Validate(sCopy);
+   var resolved=MenuAppearance.Resolve(sCopy,profs[1]["pieKeys"][0]["pieMenus"][0].AsObject());
+   Assert(MenuAppearance.Color(resolved.Accent)&&MenuAppearance.Color(resolved.Background),$"Preset {pal} failed to resolve");
+  }
+
+  // Stage 4 & 5: Switch all 3 interfaces + open 3D tutorial verifying studio.json stays byte-identical!
+  byte[] beforeBytes=File.ReadAllBytes(proj.FilePath);
+  Exception uiEx=null;
+  var th=new Thread(()=>{
+   try {
+    Environment.SetEnvironmentVariable("ORBINEXIS_SETTINGS_ROOT",Path.Combine(tmp,"Settings"));
+    var win=new StudioWindow();
+    win.Show();
+    typeof(StudioWindow).GetMethod("Load",System.Reflection.BindingFlags.Instance|System.Reflection.BindingFlags.NonPublic).Invoke(win,[proj,true]);
+    win.ApplyInterfaceMode("kando");
+    Assert(win.CurrentInterfaceMode=="kando","Failed to switch to Kando Style");
+    win.ApplyInterfaceMode("autohotpie");
+    Assert(win.CurrentInterfaceMode=="autohotpie","Failed to switch to AutoHotPie Classic");
+    win.ApplyInterfaceMode("orbinexis");
+    Assert(win.CurrentInterfaceMode=="orbinexis","Failed to return to Orbinexis Studio");
+    win.Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.ApplicationIdle,new Action(()=>{
+     Assert(win.ModalHost.IsBlurred&&win.ModalHost.TopCard!=null,"3D tutorial must open inside blurred StudioModalHost");
+     win.ModalHost.CloseTop(true);
+    }));
+    win.InvokeOpenTutorial();
+    win.Close();
+   } catch(Exception ex){uiEx=ex;}
+  });
+  th.SetApartmentState(ApartmentState.STA);
+  th.Start();th.Join();
+  Assert(uiEx==null,"Stage 4/5 UI verification failed: "+uiEx);
+  Assert(File.ReadAllBytes(proj.FilePath).SequenceEqual(beforeBytes),"Switching between all 3 interfaces must NOT mutate studio.json on disk");
+ } finally {
+  try{Directory.Delete(tmp,true);}catch{}
+ }
 });
 
 Console.WriteLine($"\nStudioV337 total: {passed} passed, {failed} failed.");

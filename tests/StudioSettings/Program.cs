@@ -607,6 +607,9 @@ partial class Program {
  static void VerifyThemeHighlight(ComboBox themes,string output) {
   GetCursorPos(out var original);
   Window.GetWindow(themes).Activate();
+  var hostWin=Window.GetWindow(themes);
+  if(hostWin!=null){hostWin.Topmost=true;hostWin.Activate();hostWin.Topmost=false;}
+  themes.BringIntoView();Pump();
   themes.Focus();themes.IsDropDownOpen=true;Pump();
   var popup=(Popup)themes.Template.FindName("PART_Popup",themes);
   var panel=(FrameworkElement)popup.Child;

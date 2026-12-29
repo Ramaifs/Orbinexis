@@ -4,7 +4,7 @@ using System.Text.RegularExpressions;
 namespace Studio;
 
 public static class ProfileRules {
- public static readonly string[] ConditionKinds={"always","exe","class","title","appRunning"};
+ public static readonly string[] ConditionKinds={"always","exe","class","title","appRunning","screenArea"};
  public static void ValidateCondition(JsonNode condition) {
   ConditionRules.Validate(condition);
   int leaves=0;

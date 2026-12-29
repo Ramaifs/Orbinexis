@@ -815,6 +815,12 @@ ModernRunPieMenu(p_activeProfile, index, activePieNum:=1, forcedTriggerKey:="", 
         MouseGetPos, PieOpenLocX, PieOpenLocY
         SubPieLocX := PieOpenLocX, SubPieLocY := PieOpenLocY
     }
+    P4.openX := PieOpenLocX, P4.openY := PieOpenLocY
+    WinGetTitle, openWinTitle, % "ahk_id " P4.window
+    P4.openTitle := openWinTitle
+    returnPointer := (IsObject(Settings.global.modernAppearance) && Settings.global.modernAppearance.returnPointer = true) || (IsObject(act) && act.returnPointer = true)
+    rmbBack := !(IsObject(Settings.global.modernAppearance) && Settings.global.modernAppearance.rmbBack = false)
+    RButtonPressed_LastState := false
     rawTrigger := forcedTriggerKey != "" ? forcedTriggerKey : activePieKey.hotkey
     pieHotkey := removeCharacters(rawTrigger, "!^+#~$*")
     ActivePieNumber := activePieNum
@@ -925,6 +931,18 @@ ModernRunPieMenu(p_activeProfile, index, activePieNum:=1, forcedTriggerKey:="", 
         else
             LButtonPressed := false
         centerBack := menuParents.Length() && !sliceHotkeyPressed && !updatePie && P6TakeCenterBack()
+        rDown := GetKeyState("RButton","P")
+        rReleased := (RButtonPressed_LastState && !rDown)
+        RButtonPressed_LastState := rDown
+        if (rmbBack && rReleased) {
+            if (menuParents.Length()) {
+                centerBack := true
+            } else {
+                exitPieMenu(activePie)
+                ModernHoverProgress := 0.0, ModernHoverOuterRadius := 0
+                return false
+            }
+        }
         if (centerBack) {
             updatePie := true
             LButtonPressed_LastState := false
@@ -958,6 +976,8 @@ ModernRunPieMenu(p_activeProfile, index, activePieNum:=1, forcedTriggerKey:="", 
                 EndDrawGDIP()
                 loadSliceHotkeys(activePie, false)
                 ModernHoverProgress := 0.0, ModernHoverOuterRadius := 0
+                if (returnPointer)
+                    DllCall("SetCursorPos", "Int", PieOpenLocX, "Int", PieOpenLocY)
                 return chosen
             }
         }

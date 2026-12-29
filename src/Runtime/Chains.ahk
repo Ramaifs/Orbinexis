@@ -54,6 +54,14 @@ C5Condition(condition,context:="",depth:=0) {
     kind := condition.kind, value := C5Expand(condition.value)
     if (kind="always")
         return value!="false" && value!="0"
+    if (kind="screenArea") {
+        parts := StrSplit(value, ",")
+        if (parts.Length() != 4)
+            return false
+        CoordMode, Mouse, Screen
+        MouseGetPos, mx, my
+        return mx >= Trim(parts[1])+0 && mx <= Trim(parts[3])+0 && my >= Trim(parts[2])+0 && my <= Trim(parts[4])+0
+    }
     if (kind="lastResult")
         return !!C5.lastResult != (value="false" || value="0")
     if (kind="variable") {

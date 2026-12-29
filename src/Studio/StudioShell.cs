@@ -1,4 +1,5 @@
-﻿using System.Windows;
+﻿using System.Text.Json.Nodes;
+using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Data;
@@ -33,7 +34,50 @@ public sealed partial class StudioWindow {
  bool compactRail;
  Grid shellBody;
  Border studioBgLayer;
+ DockPanel orbinexisShellRoot;
+ ContentControl altShellHost;
+ string activeInterfaceMode="orbinexis";
  public StudioModalHost ModalHost {get;private set;}
+ public string CurrentInterfaceMode=>activeInterfaceMode;
+ internal WorkspaceDocument ActiveDocument=>document;
+ internal bool IsRuntimeRunning=>runtime.IsRunning;
+ internal void InvokeSave()=>Guard(Save);
+ internal void InvokeUndoRedo(bool redo)=>Guard(()=>RestoreHistory(redo));
+ internal void InvokeToggleRuntime()=>Guard(ToggleRuntimeFromStudio);
+ internal void InvokeRestartRuntime()=>Guard(Run);
+ internal void InvokeOpenAppearance()=>Guard(EditAppearance);
+ internal void InvokeOpenTutorial() {
+  string hk=document!=null&&SettingsDocument.Array(document.Settings,"appProfiles").FirstOrDefault() is JsonObject p&&SettingsDocument.Array(p,"pieKeys").FirstOrDefault() is JsonObject k
+   ?HotkeyText.Display(k["hotkey"]?.ToString()??"^space"):"Ctrl + Space";
+  StudioTutorialOverlay.Show(this,hk,()=>OpenOnboardingWizard());
+ }
+ internal void InvokeOpenSettingsFromAlt(){ApplyInterfaceMode("orbinexis");Navigate(StudioPage.Settings);}
+ internal void InvokeOpenTranslatorFromAlt(){ApplyInterfaceMode("orbinexis");Navigate(StudioPage.Modules);}
+ internal void InvokeOpenProfilesModal()=>Guard(EditProfiles);
+ internal void InvokeOpenMenuTest(JsonObject key,JsonObject menu) {
+  if(document==null||key==null||menu==null)return;
+  StudioModalHost.Show(this,new MenuTestWindow(document.Settings,key,menu,System.IO.Path.GetDirectoryName(document.FilePath),true){Owner=this});
+ }
+ internal void InvokeMarkDirty()=>MarkDirty();
+ internal void SetStatusMessage(string text){status.Text=text;}
+
+ public void ApplyInterfaceMode(string mode) {
+  string target=mode is "kando" or "autohotpie"?mode:"orbinexis";
+  activeInterfaceMode=target;
+  try{StudioPreferences.Current.UpdateInterfaceMode(target);}catch{}
+  if(orbinexisShellRoot==null||altShellHost==null)return;
+  if(target=="orbinexis") {
+   altShellHost.Content=null;
+   altShellHost.Visibility=Visibility.Collapsed;
+   orbinexisShellRoot.Visibility=Visibility.Visible;
+   if(document!=null){Load(document,false);}
+   RefreshStudioSettings();
+   return;
+  }
+  orbinexisShellRoot.Visibility=Visibility.Collapsed;
+  altShellHost.Content=target=="kando"?new KandoShellView(this):new AutoHotPieShellView(this);
+  altShellHost.Visibility=Visibility.Visible;
+ }
  Action refreshEditorRail;
  StudioPage currentPage;
  WorkspaceEditorWindow workspaceEditor;
@@ -70,10 +114,13 @@ public sealed partial class StudioWindow {
  DockPanel BuildShell() {
   UseLayoutRounding=true;
   var root=new DockPanel{Background=Brushes.Transparent};
+  orbinexisShellRoot=root;
   studioBgLayer=new Border{IsHitTestVisible=false,Visibility=Visibility.Collapsed};
+  altShellHost=new ContentControl{Visibility=Visibility.Collapsed,HorizontalContentAlignment=HorizontalAlignment.Stretch,VerticalContentAlignment=VerticalAlignment.Stretch};
   var shellContentHost=new Grid();
   shellContentHost.Children.Add(studioBgLayer);
   shellContentHost.Children.Add(root);
+  shellContentHost.Children.Add(altShellHost);
   var modalLayer=new Grid{Name="StudioModalHostLayer",Visibility=Visibility.Collapsed};
   var shellFrame=new Grid();
   shellFrame.Children.Add(shellContentHost);

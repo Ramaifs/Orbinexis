@@ -2,7 +2,7 @@ using System.Globalization;
 using System.Text.Json.Nodes;
 namespace Studio;
 public static class MenuAppearance {
- public static readonly string[] Palettes={"orbinexis","signature","original","green","blue","violet","amber","light","custom"};
+ public static readonly string[] Palettes={"orbinexis","signature","original","green","blue","violet","amber","light","clean-circle","neon-lights","purity","rainbow-labels","custom"};
  public const string DefaultAccent="#7779EE";
  public static readonly string[] Styles={"rounded","square","pill"};
  public static readonly string[] RuntimeStyles={"modern","classic","autohotpie"};
@@ -130,6 +130,10 @@ public static class MenuAppearance {
   var colors=palette switch{
   "original"=>(Rgba(menu["backgroundColor"],"#232323"),Rgba(menu["selectionColor"],"#93E803"),Rgba(menu["fontColor"],"#FFFFFF")),
   "signature"=>("#20242A","#4748C3","#EDF0F4"),
+  "clean-circle"=>("#FFFFFF","#E86BA8","#222222"),
+  "neon-lights"=>("#110D1C","#FF78C8","#FFF0FA"),
+  "purity"=>("#0D0D0D","#8400FF","#F2F2F8"),
+  "rainbow-labels"=>("#2B2E36","#52D1DC","#EBEFF5"),
   "blue"=>("#172331","#58B6FF","#EDF6FF"),"violet"=>("#251E35","#BE91FF","#F6EFFF"),"amber"=>("#302619","#FFBD59","#FFF6E8"),"light"=>("#EDF1F5","#2468B4","#172533"),"custom"=>(project?["background"]?.ToString()??"#22272E",project?["accent"]?.ToString()??DefaultAccent,project?["text"]?.ToString()??"#EEF1F5"),"green"=>("#22272E","#9BEA42","#EEF1F5"),_=>("#20242A",DefaultAccent,"#EDF0F4")};
   var accentLayer=overrides.FirstOrDefault(layer=>(useMenuAccent||!ReferenceEquals(layer,local))&&Color(layer.Options["accent"]?.ToString()));
   string accent=accentLayer?.Options["accent"]?.ToString()??colors.Item2;

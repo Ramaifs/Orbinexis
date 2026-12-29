@@ -562,6 +562,16 @@ Phase4OpenExternal(path, args:="", workingDirectory:="", show:=1) {
     desktop.Document.Application.ShellExecute(path, args, workingDirectory, "open", show)
 }
 
+Phase4ExpandContextVars(text) {
+    global P4
+    if (!InStr(text, "{{"))
+        return text
+    text := StrReplace(text, "{{app_name}}", P4.exe)
+    text := StrReplace(text, "{{window_name}}", P4.openTitle != "" ? P4.openTitle : "")
+    text := StrReplace(text, "{{pointer_x}}", P4.openX != "" ? P4.openX : 0)
+    text := StrReplace(text, "{{pointer_y}}", P4.openY != "" ? P4.openY : 0)
+    return text
+}
 Phase4RunAction(action,params) {
     global P4, C5
     started := A_TickCount
@@ -583,6 +593,7 @@ Phase4RunAction(action,params) {
             FormatTime, date,, yyyy-MM-dd
             FormatTime, time,, HH:mm
             text := StrReplace(StrReplace(params.template,"{{date}}",date),"{{time}}",time)
+            text := Phase4ExpandContextVars(text)
             if (InStr(text,"{{clipboard}}"))
                 text := StrReplace(text,"{{clipboard}}",Clipboard)
             if (StrLen(text)>65536)
@@ -594,15 +605,17 @@ Phase4RunAction(action,params) {
             if (!C5Inline(action,params))
                 throw Exception("Automation is busy or disabled")
         } else if (action="openURL") {
-            if (!RegExMatch(params.url,"i)^https?://"))
+            url := Phase4ExpandContextVars(params.url)
+            if (!RegExMatch(url,"i)^https?://"))
                 throw Exception("URL protocol not permitted")
-            Phase4OpenExternal(params.url)
+            Phase4OpenExternal(url)
         } else if (action="openFolder") {
-            if (!InStr(FileExist(params.filePath),"D"))
+            folderPath := Phase4ExpandContextVars(params.filePath)
+            if (!InStr(FileExist(folderPath),"D"))
                 throw Exception("Folder not found")
-            Phase4OpenExternal(params.filePath)
+            Phase4OpenExternal(folderPath)
         } else if (action="openFile") {
-            path := params.filePath
+            path := Phase4ExpandContextVars(params.filePath)
             if (!FileExist(path) || !RegExMatch(path,"i)\.(txt|md|pdf|docx?|xlsx?|pptx?|csv|png|jpe?g|svg|ico|mp3|wav|mp4|zip)$"))
                 throw Exception("Document file unavailable or not permitted")
             Phase4OpenExternal(path)

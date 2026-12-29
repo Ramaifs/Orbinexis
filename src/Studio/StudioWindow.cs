@@ -304,6 +304,10 @@ public sealed partial class StudioWindow : Window {
    }
    if(document==null&&StarterProfiles.FindDefaultProjectPath() is string defaultProj)
     Guard(()=>Load(WorkspaceDocument.Open(defaultProj)));
+   if(prefs.InterfaceMode is "kando" or "autohotpie")
+    ApplyInterfaceMode(prefs.InterfaceMode);
+   if(prefs.ShowTutorialOnStartup)
+    Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.ApplicationIdle,new Action(()=>Guard(InvokeOpenTutorial)));
   }
   if(currentPage is not (StudioPage.Settings or StudioPage.Modules or StudioPage.Macros))Navigate(StudioPage.Home);
   if(realStudioExe)_=CheckUpdatesOnSubsequentStartupAsync(launchNumber);

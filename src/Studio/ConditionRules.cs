@@ -5,10 +5,11 @@ namespace Studio;
 
 public sealed record ConditionContext(string Exe="",string WindowClass="",string Title="",string Clipboard="",DateTime? Clock=null,
  IReadOnlyDictionary<string,string> Variables=null,bool LastResult=true,Func<string,bool> WindowExists=null,
- Func<string,bool> KeyDown=null,Func<string,bool> AppRunning=null,Func<string,bool> FileExists=null,Func<string,bool> FolderExists=null);
+ Func<string,bool> KeyDown=null,Func<string,bool> AppRunning=null,Func<string,bool> FileExists=null,Func<string,bool> FolderExists=null,
+ int? PointerX=null,int? PointerY=null);
 
 public static class ConditionRules {
- public static readonly string[] Kinds={"always","exe","class","title","windowExists","key","variable","fileExists","folderExists","clipboardText","clipboardContains","appRunning","timeRange","lastResult"};
+ public static readonly string[] Kinds={"always","exe","class","title","windowExists","key","variable","fileExists","folderExists","clipboardText","clipboardContains","appRunning","timeRange","lastResult","screenArea"};
  public static JsonObject Always()=>new(){["kind"]="always",["value"]="true"};
  public static void Validate(JsonNode node,int depth=0) {
   if(depth>12||node is not JsonObject)throw new InvalidDataException("Условие: слишком большая глубина или неверный формат.");
@@ -22,7 +23,13 @@ public static class ConditionRules {
   if(kind=="variable"&&!VariableName(node["name"]?.ToString()))throw new InvalidDataException("Укажите имя переменной условия.");
   if(kind=="variable"&&(node["operator"]?.ToString()??"eq") is not ("eq" or "ne" or "contains" or "gt" or "gte" or "lt" or "lte"))throw new InvalidDataException("Неизвестное сравнение переменной.");
   if(kind=="timeRange"){var range=value.Split('-');if(range.Length!=2||!TimeOnly.TryParseExact(range[0],"HH:mm",CultureInfo.InvariantCulture,DateTimeStyles.None,out _)||!TimeOnly.TryParseExact(range[1],"HH:mm",CultureInfo.InvariantCulture,DateTimeStyles.None,out _))throw new InvalidDataException("Диапазон времени: HH:mm-HH:mm.");}
+  if(kind=="screenArea"){if(!TryParseScreenArea(value,out int x1,out int y1,out int x2,out int y2)||x1>=x2||y1>=y2)throw new InvalidDataException("Область экрана: xMin,yMin,xMax,yMax (например 0,0,960,1080).");}
   if(kind=="windowExists"&&value!="active"&&!value.StartsWith("ahk_exe ",StringComparison.OrdinalIgnoreCase)&&!value.StartsWith("ahk_class ",StringComparison.OrdinalIgnoreCase)&&!value.StartsWith("title ",StringComparison.OrdinalIgnoreCase))throw new InvalidDataException("Окно: active, ahk_exe имя.exe, ahk_class класс или title заголовок.");
+ }
+ public static bool TryParseScreenArea(string value,out int x1,out int y1,out int x2,out int y2) {
+  x1=y1=x2=y2=0;
+  var p=(value??"").Split(',',StringSplitOptions.TrimEntries);
+  return p.Length==4&&int.TryParse(p[0],out x1)&&int.TryParse(p[1],out y1)&&int.TryParse(p[2],out x2)&&int.TryParse(p[3],out y2);
  }
  public static bool VariableName(string value)=>value!=null&&System.Text.RegularExpressions.Regex.IsMatch(value,@"^[A-Za-z_][A-Za-z0-9_]{0,31}$");
  public static string Expand(string value,IReadOnlyDictionary<string,string> variables)=>System.Text.RegularExpressions.Regex.Replace(value??"",@"\$\{([A-Za-z_][A-Za-z0-9_]{0,31})\}",m=>variables!=null&&variables.TryGetValue(m.Groups[1].Value,out var result)?result:"");
@@ -43,6 +50,10 @@ public static class ConditionRules {
    case "clipboardText":return Expected(!string.IsNullOrEmpty(context.Clipboard));
    case "clipboardContains":return context.Clipboard.Contains(value,StringComparison.OrdinalIgnoreCase);
    case "lastResult":return Expected(context.LastResult);
+   case "screenArea":
+    if(!TryParseScreenArea(value,out int x1,out int y1,out int x2,out int y2))return false;
+    if(context.PointerX is not int px||context.PointerY is not int py)return false;
+    return px>=x1&&px<=x2&&py>=y1&&py<=y2;
    case "timeRange":var parts=value.Split('-');var begin=TimeOnly.ParseExact(parts[0],"HH:mm",CultureInfo.InvariantCulture);var end=TimeOnly.ParseExact(parts[1],"HH:mm",CultureInfo.InvariantCulture);var now=TimeOnly.FromDateTime(context.Clock??DateTime.Now);return begin<=end?now>=begin&&now<=end:now>=begin||now<=end;
    case "variable":
     if(context.Variables==null||!context.Variables.TryGetValue(node["name"].ToString(),out var actual))return false;

@@ -14,6 +14,10 @@ public sealed partial class StudioWindow {
   var verBadge=Card(new TextBlock{Text=$"v{StudioDistribution.CurrentVersion}",FontSize=12,FontWeight=FontWeights.SemiBold},"OrbitControl");
   verBadge.CornerRadius=new CornerRadius(7);verBadge.Padding=new Thickness(8,3,8,3);verBadge.Margin=new Thickness(10,4,0,0);verBadge.VerticalAlignment=VerticalAlignment.Center;
   titleRow.Children.Add(verBadge);
+  var tutBtn=Command(titleRow,"🎓 Визуальный туториал (3D)",InvokeOpenTutorial);
+  tutBtn.Margin=new Thickness(14,2,0,0);
+  tutBtn.Padding=new Thickness(12,5,12,5);
+  AutomationProperties.SetName(tutBtn,"Открыть визуальный туториал из Справки");
   title.Children.Add(titleRow);
   var subtitle=new TextBlock{Text=$"Orbinexis Studio v{StudioDistribution.CurrentVersion} · выберите задачу или найдите ответ по ключевым словам.",FontSize=12.5,Margin=new Thickness(0,6,0,0)};
   subtitle.SetResourceReference(TextBlock.ForegroundProperty,"OrbitMuted");title.Children.Add(subtitle);page.Children.Add(new Border{MinHeight=85,Child=title});

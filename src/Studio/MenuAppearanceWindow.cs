@@ -28,6 +28,10 @@ internal sealed class MenuAppearanceWindow : Window {
   new("violet","Фиолетовая","#251E35","#BE91FF","#F6EFFF"),
   new("amber","Янтарная","#302619","#FFBD59","#FFF6E8"),
   new("light","Светлая","#EDF1F5","#2468B4","#172533"),
+  new("clean-circle","Clean Circle","#FFFFFF","#E86BA8","#222222"),
+  new("neon-lights","Neon Lights","#110D1C","#FF78C8","#FFF0FA"),
+  new("purity","Purity","#0D0D0D","#8400FF","#F2F2F8"),
+  new("rainbow-labels","Rainbow Labels","#2B2E36","#52D1DC","#EBEFF5"),
   new("custom","Свои цвета","#22272E","#AF9BFF","#EEF1F5")
  ];
  static readonly Choice[] Palettes=PalettePresets.Select(p=>new Choice(p.Code,p.Name)).ToArray();

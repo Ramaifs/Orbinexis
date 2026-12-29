@@ -20,6 +20,24 @@ internal static class RunningWindowPicker {
  [DllImport("user32.dll",CharSet=CharSet.Unicode)]static extern int GetWindowText(IntPtr hwnd,StringBuilder sb,int max);
  [DllImport("user32.dll",CharSet=CharSet.Unicode)]static extern int GetClassName(IntPtr hwnd,StringBuilder sb,int max);
  [DllImport("user32.dll")]static extern uint GetWindowThreadProcessId(IntPtr hwnd,out uint pid);
+ [DllImport("user32.dll")]static extern IntPtr GetForegroundWindow();
+
+ internal static RunningWindowInfo CaptureForeground() {
+  IntPtr hwnd=GetForegroundWindow();
+  if(hwnd==IntPtr.Zero)return null;
+  GetWindowThreadProcessId(hwnd,out uint pid);
+  if(pid==0)return null;
+  string exe="";
+  try {
+   using var p=Process.GetProcessById((int)pid);
+   exe=p.ProcessName+".exe";
+  } catch {return null;}
+  var tb=new StringBuilder(256);
+  GetWindowText(hwnd,tb,tb.Capacity);
+  var cb=new StringBuilder(256);
+  GetClassName(hwnd,cb,cb.Capacity);
+  return new(exe,tb.ToString().Trim(),cb.ToString().Trim());
+ }
 
  internal static List<RunningWindowInfo> ListVisible() {
   var list=new List<RunningWindowInfo>();
@@ -63,12 +81,32 @@ internal static class RunningWindowPicker {
   RunningWindowInfo chosen=null;
   var list=new ListBox{ItemsSource=items,DisplayMemberPath="Caption"};
   if(items.Count>0)list.SelectedIndex=0;
+  var countdownBtn=new Button{Content="⏱ Захватить окно через 5 сек",Margin=new Thickness(0,0,8,0),Padding=new Thickness(12,6,12,6)};
+  AutomationProperties.SetName(countdownBtn,"Захватить окно через 5 секунд");
+  System.Windows.Threading.DispatcherTimer captureTimer=null;
+  int remaining=5;
+  countdownBtn.Click+=(_,_)=>{
+   if(captureTimer!=null){captureTimer.Stop();captureTimer=null;countdownBtn.Content="⏱ Захватить окно через 5 сек";return;}
+   remaining=5;
+   countdownBtn.Content=$"Переключитесь на нужное окно… ({remaining})";
+   captureTimer=new System.Windows.Threading.DispatcherTimer{Interval=TimeSpan.FromSeconds(1)};
+   captureTimer.Tick+=(_,_)=>{
+    remaining--;
+    if(remaining>0){countdownBtn.Content=$"Переключитесь на нужное окно… ({remaining})";return;}
+    captureTimer.Stop();captureTimer=null;
+    chosen=CaptureForeground();
+    if(chosen!=null)StudioModalHost.Close(dlg,true);
+    else countdownBtn.Content="⏱ Захватить окно через 5 сек";
+   };
+   captureTimer.Start();
+  };
+  root.Unloaded+=(_,_)=>{captureTimer?.Stop();captureTimer=null;};
   var cancel=new Button{Content="Отмена",IsCancel=true,Margin=new Thickness(0,0,8,0),Padding=new Thickness(14,6,14,6)};
   var ok=new Button{Content="Выбрать",IsDefault=true,Padding=new Thickness(16,6,16,6)};
   ok.SetResourceReference(FrameworkElement.StyleProperty,"OrbitPrimaryButton");
   ok.Click+=(_,_)=>{chosen=list.SelectedItem as RunningWindowInfo;if(chosen!=null)StudioModalHost.Close(dlg,true);};
   list.MouseDoubleClick+=(_,_)=>{chosen=list.SelectedItem as RunningWindowInfo;if(chosen!=null)StudioModalHost.Close(dlg,true);};
-  footer.Children.Add(cancel);footer.Children.Add(ok);
+  footer.Children.Add(countdownBtn);footer.Children.Add(cancel);footer.Children.Add(ok);
   DockPanel.SetDock(footer,Dock.Bottom);root.Children.Add(footer);
   root.Children.Add(list);
   return StudioModalHost.Show(owner,dlg)==true?chosen:null;
@@ -87,9 +125,10 @@ public sealed class ConditionWindow : Window {
  readonly TextBlock profileOperator=new(){VerticalAlignment=VerticalAlignment.Center,FontSize=12.5,FontWeight=FontWeights.SemiBold};
  readonly Border operatorBadge=new(){CornerRadius=new CornerRadius(7),Padding=new Thickness(10,4,10,4),HorizontalAlignment=HorizontalAlignment.Left,Margin=new Thickness(0,6,0,6)};
  readonly Button pickWindowBtn=new(){Content="Выбрать из открытых окон…",Padding=new Thickness(10,5,10,5),Margin=new Thickness(0,8,0,0),HorizontalAlignment=HorizontalAlignment.Left};
+ readonly WrapPanel areaPresetsRow=new(){Margin=new Thickness(0,8,0,0),Visibility=Visibility.Collapsed};
  JsonObject selected;bool loading;
  static readonly (string Code,string Name)[] kinds={
-  ("always","Всегда"),("exe","Активное приложение · EXE"),("class","Класс активного окна"),("title","Заголовок активного окна содержит"),("windowExists","Окно существует"),("key","Клавиша удерживается"),("variable","Переменная"),("fileExists","Файл существует"),("folderExists","Папка существует"),("clipboardText","В буфере есть текст"),("clipboardContains","Текст буфера содержит"),("appRunning","Приложение запущено"),("timeRange","Время в диапазоне"),("lastResult","Последнее действие успешно")};
+  ("always","Всегда"),("exe","Активное приложение · EXE"),("class","Класс активного окна"),("title","Заголовок активного окна содержит"),("screenArea","Область экрана (x1,y1,x2,y2)"),("windowExists","Окно существует"),("key","Клавиша удерживается"),("variable","Переменная"),("fileExists","Файл существует"),("folderExists","Папка существует"),("clipboardText","В буфере есть текст"),("clipboardContains","Текст буфера содержит"),("appRunning","Приложение запущено"),("timeRange","Время в диапазоне"),("lastResult","Последнее действие успешно")};
 
  public ConditionWindow(JsonObject condition,IReadOnlyCollection<string> allowedKinds=null) {
   profileMode=allowedKinds!=null;
@@ -214,8 +253,21 @@ public sealed class ConditionWindow : Window {
     }
    };
    panel.Children.Add(pickWindowBtn);
+   int sw=(int)SystemParameters.PrimaryScreenWidth,sh=(int)SystemParameters.PrimaryScreenHeight;
+   foreach(var (label,coords) in new[]{
+    ("Левая половина",$"0,0,{sw/2},{sh}"),
+    ("Правая половина",$"{sw/2},0,{sw},{sh}"),
+    ("Верх",$"{0},0,{sw},{sh/2}"),
+    ("Низ",$"0,{sh/2},{sw},{sh}"),
+    ("Центр",$"{sw/4},{sh/4},{sw*3/4},{sh*3/4}")}) {
+    string c=coords;
+    var presetBtn=new Button{Content=label,Padding=new Thickness(8,4,8,4),Margin=new Thickness(0,0,6,6),FontSize=11.5};
+    presetBtn.Click+=(_,_)=>{value.Text=c;};
+    areaPresetsRow.Children.Add(presetBtn);
+   }
+   panel.Children.Add(areaPresetsRow);
    kind.SelectionChanged+=(_,_)=>{
-    if(!loading)value.Text=kind.SelectedValue as string=="always"?"true":"";
+    if(!loading)value.Text=kind.SelectedValue as string=="always"?"true":kind.SelectedValue as string=="screenArea"?$"0,0,{sw/2},{sh}":"";
     UpdateOperatorUi();
    };
   } else {
@@ -254,6 +306,7 @@ public sealed class ConditionWindow : Window {
   profileOperator.Text=constant?"":ProfileOperator(code);
   operatorBadge.Visibility=string.IsNullOrEmpty(profileOperator.Text)?Visibility.Collapsed:Visibility.Visible;
   pickWindowBtn.Visibility=code is "exe" or "class" or "title" or "appRunning" or "always"?Visibility.Visible:Visibility.Collapsed;
+  areaPresetsRow.Visibility=code=="screenArea"?Visibility.Visible:Visibility.Collapsed;
  }
 
  void LoadLeaf() {

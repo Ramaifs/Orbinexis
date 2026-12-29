@@ -45,6 +45,13 @@ public sealed class StudioPreferences {
  public string LastProjectPath=>values["lastProjectPath"]?.ToString();
  public string BackgroundImage=>values["backgroundImage"]?.ToString();
  public double BackgroundOpacity=>values["backgroundOpacity"] is JsonValue bv&&bv.TryGetValue<double>(out double bo)?Math.Clamp(bo,0.08,0.85):0.30;
+ public string InterfaceMode {
+  get {
+   string raw=values["interfaceMode"]?.ToString()??"orbinexis";
+   return raw is "orbinexis" or "kando" or "autohotpie"?raw:"orbinexis";
+  }
+ }
+ public bool ShowTutorialOnStartup=>values["showTutorialOnStartup"]?.GetValue<bool>()??false;
  internal static readonly string[] DefaultHomeTiles=["menus","profiles","macros","templates","translator"];
  internal static readonly HashSet<string> AllowedHomeTiles=new(StringComparer.Ordinal){"menus","profiles","chains","templates","translator","diagnostics","settings","macros","icons"};
  public string[] HomeTiles {
@@ -101,8 +108,10 @@ public sealed class StudioPreferences {
   if(values["accent"]!=null&&!StudioColor.IsHex(values["accent"].ToString()))throw new InvalidDataException("Цвет задаётся как #RRGGBB.");
   if(values["showRuntimeStatus"] is JsonNode status&&(status is not JsonValue value||!value.TryGetValue<bool>(out _)))throw new InvalidDataException("Некорректная настройка состояния Runtime.");
   if(values["animateRuntime"] is JsonNode animate&&(animate is not JsonValue flag||!flag.TryGetValue<bool>(out _)))throw new InvalidDataException("Некорректная настройка анимации Runtime.");
-  foreach(var key in new[]{"reduceBackgroundUsage","autoTrimIconCache","lightweightRuntimeOverlay","lowPowerWindowPolling","onboardingCompleted","autoCheckUpdates"})
+  foreach(var key in new[]{"reduceBackgroundUsage","autoTrimIconCache","lightweightRuntimeOverlay","lowPowerWindowPolling","onboardingCompleted","autoCheckUpdates","showTutorialOnStartup"})
    if(values[key] is JsonNode node&&(node is not JsonValue b||!b.TryGetValue<bool>(out _)))throw new InvalidDataException($"Некорректное логическое значение: {key}.");
+  if(values["interfaceMode"] is JsonNode imNode&&imNode.ToString() is not ("orbinexis" or "kando" or "autohotpie"))
+   throw new InvalidDataException("Неизвестный режим интерфейса Studio.");
   if(values["launchCount"] is JsonNode countNode&&(countNode is not JsonValue cv||!cv.TryGetValue<int>(out int n)||n<0))
    throw new InvalidDataException("Некорректный счётчик запусков.");
   if(values["homeTiles"] is JsonNode tilesNode) {
@@ -129,12 +138,16 @@ public sealed class StudioPreferences {
   =>Write(null,null,null,false,null,null,autoCheckUpdates:autoCheck,updateSourceUrl:sourceUrl,dismissedUpdateVersion:dismissedVersion);
  public void UpdateBackground(string imagePath=null,double? opacity=null)
   =>Write(null,null,null,false,null,null,backgroundImage:imagePath,backgroundOpacity:opacity);
+ public void UpdateInterfaceMode(string mode)
+  =>Write(null,null,null,false,null,null,interfaceMode:mode is "orbinexis" or "kando" or "autohotpie"?mode:"orbinexis");
+ public void UpdateTutorialOnStartup(bool show)
+  =>Write(null,null,null,false,null,null,showTutorialOnStartup:show);
  void Write(string theme,string accent,bool? showRuntimeStatus,bool resetAccent,JsonObject custom,bool? animateRuntime,
   TranslatorPreferences translator=null,bool? translatorEnabled=null,string[] homeTiles=null,
   bool? reduceBackgroundUsage=null,bool? autoTrimIconCache=null,bool? lightweightRuntimeOverlay=null,bool? lowPowerWindowPolling=null,
   string translatorOptSpeed=null,double? translatorOptIdle=null,bool? translatorOptAuto=null,bool? translatorOptFreeze=null,
   bool? onboardingCompleted=null,bool incrementLaunch=false,bool? autoCheckUpdates=null,string updateSourceUrl=null,string dismissedUpdateVersion=null,string lastProjectPath=null,
-  string backgroundImage=null,double? backgroundOpacity=null) {
+  string backgroundImage=null,double? backgroundOpacity=null,string interfaceMode=null,bool? showTutorialOnStartup=null) {
   // The same preferences file can be open in multiple Studio processes.
   string key=Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(path.ToUpperInvariant())));
   using var writeLock=new Mutex(false,@"Global\Orbinexis.Studio.Preferences."+key);
@@ -165,6 +178,8 @@ public sealed class StudioPreferences {
    if(lastProjectPath!=null){if(string.IsNullOrWhiteSpace(lastProjectPath))next.Remove("lastProjectPath");else next["lastProjectPath"]=lastProjectPath;}
    if(backgroundImage!=null){if(string.IsNullOrWhiteSpace(backgroundImage))next.Remove("backgroundImage");else next["backgroundImage"]=backgroundImage.Trim();}
    if(backgroundOpacity.HasValue)next["backgroundOpacity"]=Math.Round(Math.Clamp(backgroundOpacity.Value,0.08,0.85),2);
+   if(interfaceMode!=null)next["interfaceMode"]=interfaceMode;
+   if(showTutorialOnStartup.HasValue)next["showTutorialOnStartup"]=showTutorialOnStartup.Value;
    if(homeTiles!=null) {
     var cleanTiles=homeTiles.Where(id=>!string.IsNullOrEmpty(id)&&AllowedHomeTiles.Contains(id)).Distinct(StringComparer.Ordinal).ToArray();
     var array=new JsonArray();foreach(var tile in cleanTiles.Length>0?cleanTiles:DefaultHomeTiles)array.Add(tile);

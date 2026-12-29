@@ -23,6 +23,21 @@ public static class MenuEditing {
   SettingsDocument.Array(profile,"pieKeys").Add(key);
   return key;
  }
+ public static JsonObject CreateKey(string name,string hotkey) {
+  var menu=new JsonObject {
+   ["backgroundColor"]=new JsonArray(32,36,42,245),["selectionColor"]=new JsonArray(119,121,238,255),["fontColor"]=new JsonArray(237,240,244,255),
+   ["radius"]=34,["thickness"]=8,["labelRadius"]=72,["pieAngle"]=0,
+   ["functions"]=new JsonArray(NewSector("Центр"),NewSector("Сектор 1"),NewSector("Сектор 2"),NewSector("Сектор 3"),NewSector("Сектор 4"))
+  };
+  return new JsonObject {
+   ["name"]=string.IsNullOrWhiteSpace(name)?"Новое меню":name,
+   ["hotkey"]=string.IsNullOrWhiteSpace(hotkey)?"^space":ProfileRules.NormalizeHotkey(hotkey),
+   ["enable"]=true,["labelDelay"]=0,["globalMenu"]=false,
+   ["activationMode"]=new JsonObject{["submenuMode"]=4,["triggerMode"]="oneshot",["selectionMode"]="click",["pieKeyAction"]="Exit Menu",["clickableFunctions"]=true,
+    ["escapeRadius"]=new JsonObject{["enable"]=false,["radius"]=150},["openMenuInCenter"]=false,["decoupleMouse"]=false,["keyReleaseDelay"]=true},
+   ["pieMenus"]=new JsonArray(menu)
+  };
+ }
  public static JsonObject NewSector(string label="Новый сектор")=>new(){["label"]=label,["function"]="none",["params"]=new JsonObject(),["hotkey"]="",["clickable"]=false,["returnMousePos"]=false,["icon"]=new JsonObject{["filePath"]="",["WBOnly"]=false}};
  public static void Move(JsonObject menu,int from,int to){var a=SettingsDocument.Array(menu,"functions");if(from<=0||to<=0||from>=a.Count||to>=a.Count)throw new InvalidDataException("Центр не перемещается. Выберите два внешних сектора.");if(from==to)return;var node=a[from];a.RemoveAt(from);a.Insert(to,node);}
  public static void Add(JsonObject menu)=>SettingsDocument.Array(menu,"functions").Add(NewSector());

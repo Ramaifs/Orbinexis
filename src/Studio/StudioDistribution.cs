@@ -19,7 +19,7 @@ public sealed record UpdateCheckResult(
  string Notes=null);
 
 public sealed class StudioDistribution {
- public const string CurrentVersion="3.4.0";
+ public const string CurrentVersion="3.5.0";
  public const string ManifestFileName="orbinexis-install.json";
  public const string DefaultGitHubRepoUrl="https://github.com/Ramaifs/Orbinexis";
  public const string ModeInstalled="installed";

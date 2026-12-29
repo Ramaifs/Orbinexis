@@ -356,13 +356,18 @@ public sealed partial class StudioWindow {
 
   string selectedTheme=prefs.Theme;
   string selectedAccent=StudioTheme.Palette.Accent;
+  string selectedInterface=prefs.InterfaceMode;
   string profileChoice=hasPreinstalledStandard?"standard":"clean";
   string selectedHotkey=hasPreinstalledStandard?"^space":"!q";
+  string selectedTriggerMode="oneshot";
+  string selectedSelectionMode="click";
   string importedJsonPath=null;
+  var kandoDetect=KandoImporter.InspectDefault();
   bool enableTranslator=prefs.Translator.Enabled||true;
   string translatorDirection="legacy";
   bool enableWindowsStartup=false;
   bool openMenusAfterFinish=true;
+  bool openTutorialAfterFinish=false;
   int step=0;
 
   var root=new DockPanel{Margin=new Thickness(24,20,24,20)};
@@ -396,10 +401,10 @@ public sealed partial class StudioWindow {
   stepSubtitle.SetResourceReference(TextBlock.ForegroundProperty,"OrbitMuted");
   topBar.Children.Add(stepSubtitle);
 
-  var progressBars=new System.Windows.Controls.Primitives.UniformGrid{Rows=1,Columns=4};
-  var stepPills=new Border[4];
-  for(int i=0;i<4;i++) {
-   var bar=new Border{Height=5,CornerRadius=new CornerRadius(2.5),Margin=new Thickness(i==0?0:4,0,i==3?0:4,0)};
+  var progressBars=new System.Windows.Controls.Primitives.UniformGrid{Rows=1,Columns=5};
+  var stepPills=new Border[5];
+  for(int i=0;i<5;i++) {
+   var bar=new Border{Height=5,CornerRadius=new CornerRadius(2.5),Margin=new Thickness(i==0?0:4,0,i==4?0:4,0)};
    stepPills[i]=bar;
    progressBars.Children.Add(bar);
   }
@@ -431,9 +436,47 @@ public sealed partial class StudioWindow {
   var stageHost=new ContentControl{HorizontalContentAlignment=HorizontalAlignment.Stretch,VerticalContentAlignment=VerticalAlignment.Stretch};
   root.Children.Add(InspectorScroll(stageHost));
 
-  // --- Step 1: Theme & Accent ---
+  // --- Step 1: Interface Mode + Theme & Accent ---
   FrameworkElement BuildStep1() {
    var panel=new StackPanel();
+   panel.Children.Add(Heading("Предпочитаемый интерфейс"));
+   var uiSub=new TextBlock{
+    Text="Выберите привычное расположение редактора. Все три интерфейса работают с одним и тем же проектом studio.json и переключаются в любой момент.",
+    FontSize=12.5,TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,0,0,10)
+   };
+   uiSub.SetResourceReference(TextBlock.ForegroundProperty,"OrbitMuted");
+   panel.Children.Add(uiSub);
+
+   var uiGrid=new System.Windows.Controls.Primitives.UniformGrid{Columns=3,Margin=new Thickness(0,0,0,18)};
+   var uiCards=new List<(string Code,Button Btn)>();
+   void PickInterface(string code) {
+    selectedInterface=code;
+    foreach(var (c,b) in uiCards) {
+     bool active=c==code;
+     b.SetResourceReference(Control.BackgroundProperty,active?"OrbitSelection":"OrbitSurface");
+     b.SetResourceReference(Control.BorderBrushProperty,active?"OrbitAccent":"OrbitStroke");
+     b.BorderThickness=new Thickness(active?2:1);
+    }
+   }
+   foreach(var (code,title,desc) in new[]{
+    ("orbinexis","Orbinexis Studio","Современный интерфейс по умолчанию с боковой навигацией и орбитами"),
+    ("kando","Kando Style","Коллекции слева, холст и док «Добавить элементы» снизу, инспектор справа"),
+    ("autohotpie","AutoHotPie Classic","Классическая бирюзовая шапка, таблица меню и 3 вкладки редактора")}) {
+    string c=code;
+    var cardStack=new StackPanel();
+    cardStack.Children.Add(new TextBlock{Text=title,FontSize=13.5,FontWeight=FontWeights.SemiBold,TextWrapping=TextWrapping.Wrap});
+    var d=new TextBlock{Text=desc,FontSize=11.5,TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,4,0,0)};
+    d.SetResourceReference(TextBlock.ForegroundProperty,"OrbitMuted");
+    cardStack.Children.Add(d);
+    var btn=new Button{Content=cardStack,Padding=new Thickness(12,10,12,10),Margin=new Thickness(0,0,8,0),HorizontalContentAlignment=HorizontalAlignment.Stretch,VerticalContentAlignment=VerticalAlignment.Top};
+    AutomationProperties.SetName(btn,"Интерфейс "+title);
+    btn.Click+=(_,_)=>PickInterface(c);
+    uiCards.Add((c,btn));
+    uiGrid.Children.Add(btn);
+   }
+   PickInterface(selectedInterface);
+   panel.Children.Add(uiGrid);
+
    panel.Children.Add(Heading("Тема оформления"));
    var themeWrap=new WrapPanel{Margin=new Thickness(0,0,0,18)};
    var themeBtns=new List<(string Code,Button Btn)>();
@@ -564,27 +607,79 @@ public sealed partial class StudioWindow {
    importRow.Children.Add(importLabel);
    panel.Children.Add(importRow);
 
+   var kandoRow=new StackPanel();
+   string kandoDesc=kandoDetect.Found
+    ?$"Найдена установка Kando ({kandoDetect.MenuCount} меню). Импорт в 1 клик перенесёт все меню, подменю, клавиши и условия."
+    :"Выберите файл menus.json из Kando (%APPDATA%\\kando\\menus.json) для переноса всех меню в Orbinexis.";
+   var kandoRadio=MakeChoice("kando","Импортировать меню из Kando (menus.json)",kandoDesc);
+   kandoRow.Children.Add(kandoRadio);
+   var pickKandoBtn=new Button{Content=kandoDetect.Found?"Выбрать другой menus.json…":"Выбрать menus.json из Kando…",HorizontalAlignment=HorizontalAlignment.Left,Margin=new Thickness(24,0,0,8),Padding=new Thickness(12,5,12,5)};
+   AutomationProperties.SetName(pickKandoBtn,"Выбрать Kando menus.json");
+   pickKandoBtn.Click+=(_,_)=>{
+    var picker=new OpenFileDialog{Title="Выберите Kando menus.json",Filter="Kando menus.json|*.json"};
+    if(picker.ShowDialog(this)==true) {
+     importedJsonPath=picker.FileName;
+     kandoRadio.IsChecked=true;
+     profileChoice="kando";
+     UpdateStep2Visibility();
+    }
+   };
+   kandoRow.Children.Add(pickKandoBtn);
+   panel.Children.Add(kandoRow);
+
    panel.Children.Add(MakeChoice("none","Без радиальных меню (только Переводчик или настройка позже)",
     "Не создавать профили меню сейчас — можно сразу пользоваться переводчиком или создать проект позже на Главной."));
 
-   hkSection.Children.Add(new TextBlock{Text="Горячая клавиша вызова главного меню",FontWeight=FontWeights.SemiBold,Margin=new Thickness(0,4,0,6)});
-   var hkWrap=new WrapPanel();
-   var hkButtons=new List<(string Code,Button Btn)>();
-   void PickHk(string code) {
-    selectedHotkey=code;
-    foreach(var (c,b) in hkButtons)b.Tag=c==code?"Active":null;
-   }
-   foreach(var (code,labelText) in new[]{("^space","Ctrl + Space"),("!q","Alt + Q"),("!z","Alt + Z"),("^!F1","Ctrl + Alt + F1")}) {
-    string c=code;
-    var b=Command(hkWrap,labelText,()=>PickHk(c));
-    b.SetResourceReference(StyleProperty,"OrbitSegmentedButton");
-    AutomationProperties.SetName(b,"Клавиша меню "+labelText);
-    hkButtons.Add((c,b));
-   }
-   PickHk(selectedHotkey);
-   hkSection.Children.Add(hkWrap);
    panel.Children.Add(hkSection);
    UpdateStep2Visibility();
+   return panel;
+  }
+
+  // --- Step 3: Hotkeys (Examples + Live Keyboard Capture + Sequential Recording) ---
+  FrameworkElement BuildStep3Hotkeys() {
+   var panel=new StackPanel();
+   panel.Children.Add(Heading("Сочетание вызова главного радиального меню"));
+   var hkDesc=new TextBlock {
+    Text="Выберите готовый пример или нажмите на кнопку и прожмите нужное сочетание на клавиатуре.\nЕсли комбинация перехватывается Windows, включите последовательную запись.",
+    FontSize=12.5,TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,0,0,10)
+   };
+   hkDesc.SetResourceReference(TextBlock.ForegroundProperty,"OrbitMuted");
+   panel.Children.Add(hkDesc);
+
+   var recorder=new StudioHotkeyRecorder(selectedHotkey,showExamples:true){Margin=new Thickness(0,0,0,16)};
+   recorder.HotkeyChanged+=hk=>selectedHotkey=hk;
+   panel.Children.Add(recorder);
+
+   panel.Children.Add(Heading("Режим клавиши и выбор опций"));
+   var modeGrid=new System.Windows.Controls.Primitives.UniformGrid{Columns=2,Margin=new Thickness(0,4,0,10)};
+   var trigPanel=new StackPanel{Margin=new Thickness(0,0,10,0)};
+   trigPanel.Children.Add(new TextBlock{Text="Режим клавиши вызова",FontWeight=FontWeights.SemiBold,Margin=new Thickness(0,0,0,6)});
+   var trigBox=new ComboBox {
+    ItemsSource=new[]{
+     new ActionChoice("oneshot","Одноразовое нажатие (по умолчанию)"),
+     new ActionChoice("toggle","Переключение (1-е вкл / 2-е выкл)"),
+     new ActionChoice("hold","Зажатие (отжал — убрать меню)")
+    },DisplayMemberPath="Name",SelectedValuePath="Code",SelectedValue=selectedTriggerMode
+   };
+   AutomationProperties.SetName(trigBox,"Режим клавиши в мастере настройки");
+   trigBox.SelectionChanged+=(_,_)=>{if(trigBox.SelectedValue is string c)selectedTriggerMode=c;};
+   trigPanel.Children.Add(trigBox);
+   modeGrid.Children.Add(trigPanel);
+
+   var selPanel=new StackPanel();
+   selPanel.Children.Add(new TextBlock{Text="Выбор опций в меню",FontWeight=FontWeights.SemiBold,Margin=new Thickness(0,0,0,6)});
+   var selBox=new ComboBox {
+    ItemsSource=new[]{
+     new ActionChoice("click","По клику (по умолчанию)"),
+     new ActionChoice("hover","По наведению"),
+     new ActionChoice("hoverFurther","При наведении дальше (к краю)")
+    },DisplayMemberPath="Name",SelectedValuePath="Code",SelectedValue=selectedSelectionMode
+   };
+   AutomationProperties.SetName(selBox,"Режим выбора опций в мастере настройки");
+   selBox.SelectionChanged+=(_,_)=>{if(selBox.SelectedValue is string c)selectedSelectionMode=c;};
+   selPanel.Children.Add(selBox);
+   modeGrid.Children.Add(selPanel);
+   panel.Children.Add(modeGrid);
    return panel;
   }
 
@@ -693,15 +788,21 @@ public sealed partial class StudioWindow {
     row.Children.Add(key);
     summary.Children.Add(row);
    }
+   SummaryLine("Интерфейс Studio",selectedInterface switch {
+    "kando"=>"Kando Style",
+    "autohotpie"=>"AutoHotPie Classic",
+    _=>"Orbinexis Studio (по умолчанию)"
+   });
    SummaryLine("Хранение данных","Портативно (Settings\\ и Projects\\ в папке программы)");
    SummaryLine("Профиль и меню",profileChoice switch {
     "standard"=>"Стандартные примеры («Быстрые действия», «Навигация и медиа»)",
     "clean"=>"Чистый профиль (1 меню на 4 сектора)",
+    "kando"=>"Импорт меню из Kando (menus.json)",
     "import"=>"Импорт из выбранного JSON",
     _=>"Без радиальных меню"
    });
    if(profileChoice is "standard" or "clean")
-    SummaryLine("Клавиша главного меню",HotkeyText.Display(selectedHotkey));
+    SummaryLine("Клавиша и режимы",$"{HotkeyText.Display(selectedHotkey)} · {ProfileRules.TriggerModeLabel(selectedTriggerMode)} · {ProfileRules.SelectionModeLabel(selectedSelectionMode)}");
    string curTrKey4=string.IsNullOrWhiteSpace(StudioPreferences.Current.Translator.TranslateKey)?"Ctrl + E":StudioPreferences.Current.Translator.TranslateKey;
    SummaryLine("Модуль «Переводчик»",enableTranslator?$"Включён ({curTrKey4})":"Выключен");
    SummaryLine("Система обновлений",dist.IsInstalled
@@ -740,7 +841,20 @@ public sealed partial class StudioWindow {
    });
    tryPhraseBtn.IsEnabled=enableTranslator;
    AutomationProperties.SetName(tryPhraseBtn,"Проверить перевод тестовой фразы");
+   var tutorialBtn=Command(tryBtns,"🎓 Визуальный туториал",()=>{
+    StudioTutorialOverlay.Show(this,HotkeyText.Display(selectedHotkey));
+   });
+   AutomationProperties.SetName(tutorialBtn,"Открыть визуальный туториал");
    tryStack.Children.Add(tryBtns);
+
+   var openTutToggle=new CheckBox {
+    Content="Открыть визуальный туториал (3D-карточки) после завершения",
+    IsChecked=openTutorialAfterFinish,MinHeight=38,Margin=new Thickness(0,8,0,0)
+   };
+   StudioTheme.UseSwitch(openTutToggle);
+   openTutToggle.Checked+=(_,_)=>openTutorialAfterFinish=true;
+   openTutToggle.Unchecked+=(_,_)=>openTutorialAfterFinish=false;
+   panel.Children.Add(openTutToggle);
 
    var reminderRow=new WrapPanel{Margin=new Thickness(0,8,0,0),VerticalAlignment=VerticalAlignment.Center};
    var remLabel=new TextBlock{Text="Запомните сочетание для повтора:",FontSize=12,VerticalAlignment=VerticalAlignment.Center,Margin=new Thickness(0,0,8,0)};
@@ -759,29 +873,34 @@ public sealed partial class StudioWindow {
   }
 
   void RenderStep() {
-   stepCounterText.Text=$"ШАГ {step+1} ИЗ 4";
+   stepCounterText.Text=$"ШАГ {step+1} ИЗ 5";
    (stepTitle.Text,stepSubtitle.Text)=step switch {
-    0=>("Добро пожаловать в Orbinexis Studio","Выберите тему и акцентный цвет рабочего пространства."),
-    1=>("Рабочий профиль и меню","Настройте стартовые радиальные меню или начните с чистого листа."),
-    2=>("Встроенный переводчик","Быстрый перевод текста, изображений и экрана в любом приложении."),
-    _=>("Готово к запуску","Проверьте параметры автозапуска и завершите первоначальную настройку.")
+    0=>("Добро пожаловать в Orbinexis Studio","Выберите предпочитаемый интерфейс, тему и акцентный цвет."),
+    1=>("Рабочий профиль и импорт","Начните со стандартных примеров, чистого листа или перенесите меню из Kando / AutoHotPie."),
+    2=>("Клавиши и режимы меню","Назначьте сочетание нажатием клавиш или из примеров и выберите режим работы меню."),
+    3=>("Встроенный переводчик","Быстрый перевод текста, изображений и экрана в любом приложении."),
+    _=>("Готово к запуску","Проверьте автозапуск, протестируйте меню и откройте визуальный туториал.")
    };
-   for(int i=0;i<4;i++) {
+   for(int i=0;i<5;i++) {
     stepPills[i].SetResourceReference(Border.BackgroundProperty,i<=step?"OrbitFocus":"OrbitControl");
     stepPills[i].Opacity=i==step?1:(i<step?.7:.45);
    }
    backBtn.Visibility=step>0?Visibility.Visible:Visibility.Collapsed;
-   nextBtn.Content=step==3?"Завершить настройку":"Далее";
-   AutomationProperties.SetName(nextBtn,step==3?"Завершить настройку":"Следующий шаг");
+   nextBtn.Content=step==4?"Завершить настройку":"Далее";
+   AutomationProperties.SetName(nextBtn,step==4?"Завершить настройку":"Следующий шаг");
    stageHost.Content=step switch {
     0=>BuildStep1(),
     1=>BuildStep2(),
-    2=>BuildStep3(),
+    2=>BuildStep3Hotkeys(),
+    3=>BuildStep3(),
     _=>BuildStep4()
    };
   }
 
   void FinishSetup() {
+   // 0. Persist selected interface mode
+   StudioPreferences.Current.UpdateInterfaceMode(selectedInterface);
+
    // 1. Apply Translator settings
    var curTr=StudioPreferences.Load(StudioPreferences.DefaultPath).Translator;
    var nextTr=translatorDirection switch {
@@ -794,7 +913,11 @@ public sealed partial class StudioWindow {
 
    // 2. Create or load chosen workspace project
    WorkspaceDocument targetDoc=null;
-   if(profileChoice=="import") {
+   if(profileChoice=="kando") {
+    string kPath=!string.IsNullOrWhiteSpace(importedJsonPath)&&File.Exists(importedJsonPath)?importedJsonPath:KandoImporter.DefaultKandoMenusPath;
+    if(!File.Exists(kPath))throw new InvalidDataException("Файл Kando menus.json не найден. Выберите файл вручную на шаге 2.");
+    targetDoc=KandoImporter.CreateProjectFromKando(kPath,WorkspaceDocument.DefaultProjectsRoot);
+   } else if(profileChoice=="import") {
     if(string.IsNullOrWhiteSpace(importedJsonPath)||!File.Exists(importedJsonPath))
      throw new InvalidDataException("Выберите существующий JSON-файл профиля или другой вариант на шаге 2.");
     targetDoc=WorkspaceDocument.Import(importedJsonPath,WorkspaceDocument.DefaultProjectsRoot);
@@ -805,13 +928,18 @@ public sealed partial class StudioWindow {
      var firstKey=SettingsDocument.Array(SettingsDocument.Array(targetDoc.Settings,"appProfiles")[0],"pieKeys").FirstOrDefault()?.AsObject();
      if(firstKey!=null&&!string.IsNullOrWhiteSpace(selectedHotkey)) {
       firstKey["hotkey"]=selectedHotkey;
+      ProfileRules.WriteActivationModes(firstKey,selectedTriggerMode,selectedSelectionMode);
       targetDoc.Save();
      }
     } else {
      targetDoc=StarterProfiles.CreateStandardStarterProject(primaryHotkey:selectedHotkey);
+     var firstKey=SettingsDocument.Array(SettingsDocument.Array(targetDoc.Settings,"appProfiles")[0],"pieKeys").FirstOrDefault()?.AsObject();
+     if(firstKey!=null){ProfileRules.WriteActivationModes(firstKey,selectedTriggerMode,selectedSelectionMode);targetDoc.Save();}
     }
    } else if(profileChoice=="clean") {
     targetDoc=StarterProfiles.CreateCleanProject(hotkey:selectedHotkey);
+    var firstKey=SettingsDocument.Array(SettingsDocument.Array(targetDoc.Settings,"appProfiles")[0],"pieKeys").FirstOrDefault()?.AsObject();
+    if(firstKey!=null){ProfileRules.WriteActivationModes(firstKey,selectedTriggerMode,selectedSelectionMode);targetDoc.Save();}
    }
 
    if(targetDoc!=null) {
@@ -829,21 +957,26 @@ public sealed partial class StudioWindow {
    }
 
    StudioPreferences.Current.CompleteOnboarding(targetDoc?.FilePath);
+   ApplyInterfaceMode(selectedInterface);
    RefreshStudioSettings();
-   if(targetDoc!=null&&openMenusAfterFinish)Navigate(StudioPage.Menus);
-   else if(!enableTranslator||targetDoc!=null)Navigate(StudioPage.Home);
-   else Navigate(StudioPage.Modules);
+   if(selectedInterface=="orbinexis") {
+    if(targetDoc!=null&&openMenusAfterFinish)Navigate(StudioPage.Menus);
+    else if(!enableTranslator||targetDoc!=null)Navigate(StudioPage.Home);
+    else Navigate(StudioPage.Modules);
+   }
    string menuKeyReminder=targetDoc!=null?$" Сочетание меню: {HotkeyText.Display(selectedHotkey)}.":"";
    string trKeyNow=string.IsNullOrWhiteSpace(StudioPreferences.Current.Translator.TranslateKey)?"Ctrl + E":StudioPreferences.Current.Translator.TranslateKey;
    string trKeyReminder=enableTranslator?$" Переводчик: {trKeyNow}.":"";
    status.Text=targetDoc!=null
     ?$"Первоначальная настройка завершена.{menuKeyReminder}{trKeyReminder} Нажмите «Запустить меню» сверху справа."
     :$"Первоначальная настройка завершена.{trKeyReminder}";
+   if(openTutorialAfterFinish)
+    Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.ApplicationIdle,new Action(()=>StudioTutorialOverlay.Show(this,HotkeyText.Display(selectedHotkey))));
   }
 
   backBtn.Click+=(_,_)=>{if(step>0){step--;RenderStep();}};
   nextBtn.Click+=(_,_)=>Guard(()=>{
-   if(step<3) {
+   if(step<4) {
     if(step==1&&profileChoice=="import"&&(string.IsNullOrWhiteSpace(importedJsonPath)||!File.Exists(importedJsonPath)))
      throw new InvalidDataException("Выберите JSON-файл для импорта или другой вариант профиля.");
     step++;

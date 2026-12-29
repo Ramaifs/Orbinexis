@@ -10,7 +10,8 @@ namespace Studio;
 public sealed partial class StudioWindow {
  ScrollViewer settingsPage;
  TabControl settingsTabs;
- ComboBox settingsTheme,settingsOptTrSpeed;
+ ComboBox settingsTheme,settingsOptTrSpeed,settingsInterfaceMode;
+ CheckBox settingsReturnPointer,settingsRmbBack;
  TextBox settingsAccent;
  Slider settingsOptTrIdle,settingsBgOpacity;
  Panel settingsOptTrIdlePanel;
@@ -147,6 +148,54 @@ public sealed partial class StudioWindow {
   bgCard.CornerRadius=new CornerRadius(12);bgCard.Padding=new Thickness(14,12,14,12);bgCard.Margin=new Thickness(0,14,0,4);
   appearance.Children.Add(bgCard);
 
+  // Interface Mode switcher (Orbinexis Studio / Kando Style / AutoHotPie Classic) + Tutorial + Kando Import
+  var ifaceInner=new StackPanel();
+  ifaceInner.Children.Add(new TextBlock{Text="Интерфейс приложения и обучение",FontSize=14,FontWeight=FontWeights.SemiBold});
+  var ifaceSub=new TextBlock{
+   Text="Переключайте стиль редактора мгновенно — все три интерфейса работают с одним и тем же проектом studio.json.",
+   FontSize=12,TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,2,0,10)
+  };
+  ifaceSub.SetResourceReference(TextBlock.ForegroundProperty,"OrbitMuted");
+  ifaceInner.Children.Add(ifaceSub);
+  settingsInterfaceMode=new ComboBox {
+   ItemsSource=new[]{
+    new AppearanceChoice("orbinexis","Orbinexis Studio (по умолчанию)"),
+    new AppearanceChoice("kando","Kando Style (коллекции и док элементов)"),
+    new AppearanceChoice("autohotpie","AutoHotPie Classic (классическая таблица и вкладки)")
+   },DisplayMemberPath="Name",SelectedValuePath="Code",Margin=new Thickness(0,0,0,10)
+  };
+  AutomationProperties.SetName(settingsInterfaceMode,"Режим интерфейса Studio");
+  settingsInterfaceMode.SelectionChanged+=(_,_)=>{
+   if(syncingSettings)return;
+   if(settingsInterfaceMode.SelectedValue is string mode)ApplyInterfaceMode(mode);
+  };
+  ifaceInner.Children.Add(settingsInterfaceMode);
+  var ifaceBtns=new WrapPanel();
+  var openTutBtn=Command(ifaceBtns,"🎓 Визуальный туториал (3D)",InvokeOpenTutorial);
+  AutomationProperties.SetName(openTutBtn,"Открыть визуальный туториал из настроек");
+  var importKandoBtn=Command(ifaceBtns,"⬇ Импорт меню из Kando…",()=>{
+   string path=KandoImporter.HasDefaultKandoMenus()?KandoImporter.DefaultKandoMenusPath:null;
+   if(path==null) {
+    var dlg=new Microsoft.Win32.OpenFileDialog{Title="Выберите Kando menus.json",Filter="Kando menus.json|*.json"};
+    if(dlg.ShowDialog(this)!=true)return;
+    path=dlg.FileName;
+   }
+   if(document==null) {
+    var importedDoc=KandoImporter.CreateProjectFromKando(path,WorkspaceDocument.DefaultProjectsRoot);
+    Load(importedDoc);
+    status.Text="Создан новый проект из Kando menus.json.";
+   } else {
+    var res=KandoImporter.ImportIntoSettings(document.Settings,path);
+    Load(document,false);MarkDirty();
+    status.Text=$"Импортировано из Kando: меню — {res.MenusImported}, элементов — {res.ItemsImported}.";
+   }
+  });
+  AutomationProperties.SetName(importKandoBtn,"Импортировать меню из Kando");
+  ifaceInner.Children.Add(ifaceBtns);
+  var ifaceCard=Card(ifaceInner,"OrbitControl");
+  ifaceCard.CornerRadius=new CornerRadius(12);ifaceCard.Padding=new Thickness(14,12,14,12);ifaceCard.Margin=new Thickness(0,10,0,4);
+  appearance.Children.Add(ifaceCard);
+
   appearance.Children.Add(BuildSettingsUpdateSection());
 
   // Tab 2: Runtime
@@ -169,6 +218,23 @@ public sealed partial class StudioWindow {
   Command(menuCommands,"Переопределения меню…",EditMenuAppearance);
   Command(menuCommands,"Размеры и угол…",EditGeometry);
   runtimeFields.Children.Add(modern);runtimeFields.Children.Add(highlight);
+  settingsReturnPointer=new CheckBox{Content="Возвращать курсор в исходную точку после выбора",MinHeight=38};
+  settingsRmbBack=new CheckBox{Content="ПКМ возвращает на уровень назад в подменю (или закрывает меню)",MinHeight=38};
+  StudioTheme.UseSwitch(settingsReturnPointer,settingsRmbBack);
+  AutomationProperties.SetName(settingsReturnPointer,"Возвращать курсор после выбора");
+  AutomationProperties.SetName(settingsRmbBack,"ПКМ возвращает на уровень назад");
+  void SetGlobalBehaviorFlag(string key,bool val) {
+   if(syncingSettings||document==null)return;
+   var ma=document.Settings["global"]?["modernAppearance"] as JsonObject??new JsonObject();
+   document.Settings["global"]["modernAppearance"]=ma;
+   ma[key]=val;MarkDirty();
+  }
+  settingsReturnPointer.Checked+=(_,_)=>SetGlobalBehaviorFlag("returnPointer",true);
+  settingsReturnPointer.Unchecked+=(_,_)=>SetGlobalBehaviorFlag("returnPointer",false);
+  settingsRmbBack.Checked+=(_,_)=>SetGlobalBehaviorFlag("rmbBack",true);
+  settingsRmbBack.Unchecked+=(_,_)=>SetGlobalBehaviorFlag("rmbBack",false);
+  runtimeFields.Children.Add(settingsReturnPointer);
+  runtimeFields.Children.Add(settingsRmbBack);
   settingsStartup=new CheckBox{Content="Запускать вместе с Windows"};runtimeFields.Children.Add(settingsStartup);
   settingsStartupDetails=new TextBlock{TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,2,0,10)};
   settingsStartupDetails.SetResourceReference(TextBlock.ForegroundProperty,"OrbitMuted");runtimeFields.Children.Add(settingsStartupDetails);
@@ -472,6 +538,13 @@ public sealed partial class StudioWindow {
   try {
    var prefs=StudioPreferences.Load(StudioPreferences.DefaultPath);
    settingsTheme.SelectedValue=prefs.Theme;
+   if(settingsInterfaceMode!=null)settingsInterfaceMode.SelectedValue=prefs.InterfaceMode;
+   if(settingsReturnPointer!=null&&settingsRmbBack!=null) {
+    bool hasDoc=document!=null;
+    settingsReturnPointer.IsEnabled=settingsRmbBack.IsEnabled=hasDoc;
+    settingsReturnPointer.IsChecked=hasDoc&&document.Settings["global"]?["modernAppearance"]?["returnPointer"]?.GetValue<bool>()==true;
+    settingsRmbBack.IsChecked=!hasDoc||document.Settings["global"]?["modernAppearance"]?["rmbBack"]?.GetValue<bool>()!=false;
+   }
    settingsAccent.Text=StudioTheme.Palette.Accent;
    settingsStudioSwatch.Background=StudioTheme.Brush(StudioTheme.Palette.Accent);
    settingsRuntimeStatus.IsChecked=prefs.ShowRuntimeStatus;
