@@ -159,6 +159,35 @@ static class Program {
     Check(File.ReadAllText(profile)=="user"&&File.ReadAllText(settings)=="preferences","preserves user files on "+reason);
    }
   }
+  var manifestPath=Path.Combine(target,InstallTransaction.FileManifestName);
+  Check(File.Exists(manifestPath)&&File.ReadAllText(manifestPath).Contains("new.txt")&&!File.ReadAllText(manifestPath).Contains("Settings"),"file manifest tracks payload only");
+  string staleNested=Path.Combine(target,"oldsub","obsolete.dll");
+  Put(staleNested,"old-dll");
+  File.WriteAllText(manifestPath,"[\"Studio.exe\",\"runtime\\\\modern\\\\PieMenu.exe\",\"new.txt\",\"oldsub\\\\obsolete.dll\"]");
+  var prunedZip=Path.Combine(root,"pruned.zip");
+  using(var zip=ZipFile.Open(prunedZip,ZipArchiveMode.Create)) {
+   foreach(var path in new[]{"Studio.exe","runtime/modern/PieMenu.exe"}) {
+    using var output=new StreamWriter(zip.CreateEntry(path).Open());
+    output.Write("MZv2");
+   }
+  }
+  using(var zip=ZipFile.OpenRead(prunedZip)) {
+   using(var tx=new InstallTransaction(target)) {
+    tx.Prepare(zip,null);
+    using var lockedStale=File.OpenRead(staleNested);
+    bool rolledBack=false;
+    try {tx.Commit(()=>{});}catch(IOException){rolledBack=true;}
+    Check(rolledBack&&File.Exists(staleNested)&&File.Exists(Path.Combine(target,"new.txt"))&&File.ReadAllText(exe)=="MZfixture",
+     "rollback restores previous files when obsolete file is locked");
+   }
+   using(var tx=new InstallTransaction(target)) {
+    tx.Prepare(zip,null);
+    tx.Commit(()=>{});
+   }
+   Check(!File.Exists(Path.Combine(target,"new.txt"))&&!File.Exists(staleNested)&&!Directory.Exists(Path.Combine(target,"oldsub"))&&
+    File.ReadAllText(exe)=="MZv2"&&File.ReadAllText(profile)=="user"&&File.ReadAllText(settings)=="preferences",
+    "obsolete files and empty dirs removed while preserving user data");
+  }
   var invalid=Path.Combine(root,"invalid.zip");
   using(var zip=ZipFile.Open(invalid,ZipArchiveMode.Create)) {
    using var writer=new StreamWriter(zip.CreateEntry("Studio.exe").Open());
@@ -168,7 +197,7 @@ static class Program {
   using(var tx=new InstallTransaction(target)) {
    bool rejected=false;
    try {tx.Prepare(zip,null);}catch(InvalidDataException){rejected=true;}
-   Check(rejected&&File.ReadAllText(exe)=="MZfixture","invalid executables rejected during staging");
+   Check(rejected&&File.ReadAllText(exe)=="MZv2","invalid executables rejected during staging");
   }
   if(payload!=null) {
    using var zip=ZipFile.OpenRead(payload);

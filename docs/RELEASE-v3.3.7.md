@@ -6,6 +6,8 @@
 - Автоматическое сохранение локального черновика каждые 850 мс и диалог восстановления после сбоя с предварительным сравнением.
 - Защита от перезаписи проекта, изменённого внешним редактором, с сохранением отдельной копии вместе с ресурсами.
 - Предварительная распаковка и проверка контрольных сумм CRC каждого файла в установщике с автоматическим откатом при ошибках замены.
+- Автоматическое создание и обновление ярлыка в меню «Пуск» и регистрация `App Paths` (`Orbinexis.exe`) при новой установке и обновлении, чтобы **Orbinexis Studio** всегда находилась в поиске Windows и запуске `Win + R`.
+- Полная замена старой версии: отслеживание файлов программы в `orbinexis-files.json` с безопасным удалением устаревших файлов и пустых папок (с откатом при блокировке), очистка старых ярлыков и дублей в реестре, а при установке в другую папку — остановка старого процесса, перенос `Settings\` и `Projects\` без перезаписи, удаление старых бинарников и обновление автозагрузки.
 - Подтверждение автоматического обновления с указанием версии, размера и открытого проекта и возвратом к нему после перезапуска.
 - Карточка очистки устаревших сессий Runtime и старых установщиков в **Настройки → Оптимизация** с защитой активной и последней рабочей сессий.
 
@@ -56,17 +58,17 @@
 
 | Файл | Размер | SHA-256 |
 | --- | --- | --- |
-| [`OrbinexisStudio-v3.3.7-Setup.exe`](https://github.com/Ramaifs/Orbinexis/releases/download/v3.3.7/OrbinexisStudio-v3.3.7-Setup.exe) | 192,6 МиБ | `701EE8BF331D7CAC7015206F71D2D90145FFC1D862B7B1F4B5E48FFCBEFE732D` |
-| [`OrbinexisStudio-v3.3.7-Portable.zip`](https://github.com/Ramaifs/Orbinexis/releases/download/v3.3.7/OrbinexisStudio-v3.3.7-Portable.zip) | 59,2 МиБ | `C73B1A51FF47350F0BE71B37DEC3C4B3D5DEBE7723122E2C20321BD4E84FF6EC` |
-| [`OrbinexisStudio-v3.3.7-Clean-Portable.zip`](https://github.com/Ramaifs/Orbinexis/releases/download/v3.3.7/OrbinexisStudio-v3.3.7-Clean-Portable.zip) | 59,2 МиБ | `B55F37F99E5368F4989B79841F27965BDDE80CB075FA8925C8437C23578DD941` |
+| [`OrbinexisStudio-v3.3.7-Setup.exe`](https://github.com/Ramaifs/Orbinexis/releases/download/v3.3.7/OrbinexisStudio-v3.3.7-Setup.exe) | 192,6 МиБ | `06C57AF86B295C1F56BF5930B3C9F2AE84FD92A8F7495B2C5C0660F5AEA40079` |
+| [`OrbinexisStudio-v3.3.7-Portable.zip`](https://github.com/Ramaifs/Orbinexis/releases/download/v3.3.7/OrbinexisStudio-v3.3.7-Portable.zip) | 59,2 МиБ | `3FF7F461DB0320A9231BCA8A4808C99C22E18FA26B092CA8F93EBFACF3795DA6` |
+| [`OrbinexisStudio-v3.3.7-Clean-Portable.zip`](https://github.com/Ramaifs/Orbinexis/releases/download/v3.3.7/OrbinexisStudio-v3.3.7-Clean-Portable.zip) | 59,2 МиБ | `C81E1C6B40141DED3311F3EABFEB97EB2AA6691A7EB8C27AF5A98365C06FAFFE` |
 
 ### 🧪 Проверки
 
 - `StudioPages`: **237 / 237**
 - `StudioSettings`: **123 / 123**
 - `TranslationEngine`: **29 / 29**
-- `StudioSafety`: **28 / 28**
+- `StudioSafety`: **31 / 31**
 - `StudioV337`: **22 / 22**
-- Проверены `SHA-256`, CRC обеих ZIP-сборок и версии исполняемых файлов (`Studio.exe`, `PieMenu.exe`, `Setup.exe` — `3.3.7.0`).
+- Проверены `SHA-256`, CRC обеих ZIP-сборок, обновление живой копии с созданием ярлыка в меню «Пуск», регистрацией `App Paths` и версии исполняемых файлов (`Studio.exe`, `PieMenu.exe`, `Setup.exe` — `3.3.7.0`).
 
 **Требования** — Windows 10 или 11 (x64).

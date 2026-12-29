@@ -2,6 +2,8 @@ using System.Diagnostics;
 using System.IO;
 using System.IO.Compression;
 using System.Reflection;
+using System.Runtime.InteropServices;
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -18,6 +20,12 @@ internal static class Program {
  public const string AppVersion="3.3.7";
  public const string DefaultRepoUrl="https://github.com/Ramaifs/Orbinexis";
  const string UninstallRegKey=@"Software\Microsoft\Windows\CurrentVersion\Uninstall\OrbinexisStudio";
+ const string AppPathsRegKey=@"Software\Microsoft\Windows\CurrentVersion\App Paths\Orbinexis.exe";
+ const string RunRegKey=@"Software\Microsoft\Windows\CurrentVersion\Run";
+ const string RunRegValue="Orbinexis Studio";
+
+ [DllImport("shell32.dll")]
+ static extern void SHChangeNotify(int wEventId,uint uFlags,IntPtr dwItem1,IntPtr dwItem2);
 
  [STAThread]
  public static int Main(string[] args) {
@@ -36,14 +44,14 @@ internal static class Program {
    string edition=ReadOpt(args,"--edition");
    bool upgrade=args.Contains("--upgrade",StringComparer.OrdinalIgnoreCase);
    bool relaunch=args.Contains("--relaunch",StringComparer.OrdinalIgnoreCase);
-   bool shortcuts=!args.Contains("--no-shortcuts",StringComparer.OrdinalIgnoreCase)&&!upgrade;
+   bool noShortcuts=args.Contains("--no-shortcuts",StringComparer.OrdinalIgnoreCase);
    WaitForPid(ReadOpt(args,"--wait-pid"));
    var options=new InstallOptions(
     TargetDirectory:Path.GetFullPath(dir),
     CleanEdition:string.Equals(edition,"clean",StringComparison.OrdinalIgnoreCase),
     PreserveEditionOnUpgrade:upgrade&&string.IsNullOrEmpty(edition),
-    DesktopShortcut:shortcuts,
-    StartMenuShortcut:shortcuts);
+    DesktopShortcut:!noShortcuts&&!upgrade,
+    StartMenuShortcut:!noShortcuts);
    PerformInstall(options,null);
    if(relaunch)LaunchStudio(options.TargetDirectory);
    return 0;
@@ -109,15 +117,18 @@ internal static class Program {
   bool StartMenuShortcut);
 
  internal static void PerformInstall(InstallOptions options,IProgress<(int Percent,string Message)> progress) {
-  string target=Path.GetFullPath(options.TargetDirectory);
+  string target=Path.TrimEndingDirectorySeparator(Path.GetFullPath(options.TargetDirectory));
   if(string.IsNullOrWhiteSpace(target)||target.Length<4)
    throw new InvalidDataException("Укажите корректную папку установки.");
 
+  string previousDir=FindPreviousInstallDirectory(target);
   using var payloadStream=Assembly.GetExecutingAssembly().GetManifestResourceStream("OrbinexisSetup.Payload.zip")
    ??throw new InvalidOperationException("Встроенный архив установки не найден в исполняемом файле.");
 
-  // Preserve previous manifest metadata on upgrade
-  string manifestPath=Path.Combine(target,"orbinexis-install.json");
+  // Preserve previous manifest metadata on upgrade (same folder or relocated install)
+  string manifestPath=File.Exists(Path.Combine(target,"orbinexis-install.json"))
+   ?Path.Combine(target,"orbinexis-install.json")
+   :(previousDir!=null?Path.Combine(previousDir,"orbinexis-install.json"):Path.Combine(target,"orbinexis-install.json"));
   string repoUrl=DefaultRepoUrl;
   string feedUrl="";
   string presetMode=options.CleanEdition?"clean":"standard";
@@ -174,20 +185,18 @@ internal static class Program {
   transaction.Commit(()=>{
    progress?.Report((80,"Закрытие Studio и ожидание выхода переводчика…"));
    StopProcessesInDirectory(target);
+   if(previousDir!=null)StopProcessesInDirectory(previousDir);
    progress?.Report((87,"Замена проверенных файлов…"));
   });
+
+  if(previousDir!=null) {
+   progress?.Report((92,"Замена прежней установленной версии и перенос данных…"));
+   ReplacePreviousInstall(previousDir,target,StopProcessesInDirectory);
+  }
   WriteRegistry(target);
 
-  progress?.Report((96,"Обновление ярлыков…"));
-  string studioExe=Path.Combine(target,"Studio.exe");
-  if(options.DesktopShortcut) {
-   string desktop=Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory);
-   CreateShortcut(Path.Combine(desktop,"Orbinexis Studio.lnk"),studioExe,target,"Orbinexis Studio");
-  }
-  if(options.StartMenuShortcut) {
-   string programs=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Programs),"Orbinexis Studio");
-   CreateShortcut(Path.Combine(programs,"Orbinexis Studio.lnk"),studioExe,target,"Orbinexis Studio");
-  }
+  progress?.Report((96,"Обновление ярлыков и поиска Windows…"));
+  UpdateShortcuts(target,options.DesktopShortcut,options.StartMenuShortcut,previousDir);
   progress?.Report((100,"Orbinexis Studio готов к работе. Настройки и проекты сохранены."));
  }
 
@@ -228,8 +237,9 @@ internal static class Program {
   string script="@echo off\r\n"+
    "chcp 65001 >nul\r\n"+
    "echo Удаление Orbinexis Studio (папки Projects и Settings будут удалены вместе с программой)...\r\n"+
-   "reg delete \"HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run\" /v \"Orbinexis Studio\" /f >nul 2>nul\r\n"+
+   "reg delete \"HKCU\\"+RunRegKey+"\" /v \""+RunRegValue+"\" /f >nul 2>nul\r\n"+
    "reg delete \"HKCU\\"+UninstallRegKey+"\" /f >nul 2>nul\r\n"+
+   "reg delete \"HKCU\\"+AppPathsRegKey+"\" /f >nul 2>nul\r\n"+
    "del /f /q \"%USERPROFILE%\\Desktop\\Orbinexis Studio.lnk\" >nul 2>nul\r\n"+
    "rmdir /s /q \"%APPDATA%\\Microsoft\\Windows\\Start Menu\\Programs\\Orbinexis Studio\" >nul 2>nul\r\n"+
    "start \"\" /b cmd /c \"ping 127.0.0.1 -n 2 >nul & rmdir /s /q \"\"%~dp0\"\"\"\r\n";
@@ -237,18 +247,208 @@ internal static class Program {
  }
  static void WriteRegistry(string targetDir) {
   string uninstallCmd=Path.Combine(targetDir,"Uninstall-Orbinexis.cmd");
+  string studioExe=Path.Combine(targetDir,"Studio.exe");
 
   try {
+   using var uninstallRoot=Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Uninstall",true);
+   if(uninstallRoot!=null) {
+    foreach(string sub in uninstallRoot.GetSubKeyNames()) {
+     if(string.Equals(sub,"OrbinexisStudio",StringComparison.OrdinalIgnoreCase))continue;
+     try {
+      using var legacy=uninstallRoot.OpenSubKey(sub,false);
+      string pub=legacy?.GetValue("Publisher")?.ToString();
+      string name=legacy?.GetValue("DisplayName")?.ToString();
+      if(string.Equals(pub,"Orbinexis",StringComparison.OrdinalIgnoreCase)&&
+         name!=null&&name.StartsWith("Orbinexis",StringComparison.OrdinalIgnoreCase)) {
+       uninstallRoot.DeleteSubKeyTree(sub,false);
+      }
+     } catch {}
+    }
+   }
    using var key=Registry.CurrentUser.CreateSubKey(UninstallRegKey,true);
    if(key!=null) {
     key.SetValue("DisplayName","Orbinexis Studio");
     key.SetValue("DisplayVersion",AppVersion);
     key.SetValue("Publisher","Orbinexis");
     key.SetValue("InstallLocation",targetDir);
-    key.SetValue("DisplayIcon",Path.Combine(targetDir,"Studio.exe"));
+    key.SetValue("DisplayIcon",studioExe);
     key.SetValue("UninstallString",$"\"{uninstallCmd}\"");
     key.SetValue("NoModify",1,RegistryValueKind.DWord);
     key.SetValue("NoRepair",1,RegistryValueKind.DWord);
+   }
+  } catch {}
+  try {
+   using var appPath=Registry.CurrentUser.CreateSubKey(AppPathsRegKey,true);
+   if(appPath!=null) {
+    appPath.SetValue("",studioExe);
+    appPath.SetValue("Path",targetDir);
+   }
+  } catch {}
+ }
+
+ internal static string FindPreviousInstallDirectory(string newTarget) {
+  string candidate=DetectExistingInstallDirectory();
+  if(string.IsNullOrWhiteSpace(candidate))return null;
+  return IsReplaceablePreviousInstall(candidate,newTarget)?Path.TrimEndingDirectorySeparator(Path.GetFullPath(candidate)):null;
+ }
+
+ internal static bool IsReplaceablePreviousInstall(string candidateDir,string newTargetDir) {
+  if(string.IsNullOrWhiteSpace(candidateDir)||string.IsNullOrWhiteSpace(newTargetDir))return false;
+  string oldFull=Path.TrimEndingDirectorySeparator(Path.GetFullPath(candidateDir));
+  string newFull=Path.TrimEndingDirectorySeparator(Path.GetFullPath(newTargetDir));
+  if(oldFull.Equals(newFull,StringComparison.OrdinalIgnoreCase))return false;
+  if(oldFull.StartsWith(newFull+Path.DirectorySeparatorChar,StringComparison.OrdinalIgnoreCase)||
+     newFull.StartsWith(oldFull+Path.DirectorySeparatorChar,StringComparison.OrdinalIgnoreCase))return false;
+  if(!Directory.Exists(oldFull)||(File.GetAttributes(oldFull)&FileAttributes.ReparsePoint)!=0)return false;
+  if(!File.Exists(Path.Combine(oldFull,"Studio.exe")))return false;
+  string manifest=Path.Combine(oldFull,"orbinexis-install.json");
+  if(!File.Exists(manifest))return false;
+  try {
+   if(JsonNode.Parse(File.ReadAllText(manifest,Encoding.UTF8)) is JsonObject obj)
+    return string.Equals(obj["mode"]?.ToString(),"installed",StringComparison.OrdinalIgnoreCase);
+  } catch {}
+  return false;
+ }
+
+ static bool FilesEqualSha256(string a,string b) {
+  var fa=new FileInfo(a);
+  var fb=new FileInfo(b);
+  if(!fa.Exists||!fb.Exists||fa.Length!=fb.Length)return false;
+  using var sa=File.OpenRead(a);
+  using var sb=File.OpenRead(b);
+  return SHA256.HashData(sa).AsSpan().SequenceEqual(SHA256.HashData(sb));
+ }
+
+ static bool MigrateUserSubtree(string oldSub,string newSub) {
+  if(!Directory.Exists(oldSub))return true;
+  if((File.GetAttributes(oldSub)&FileAttributes.ReparsePoint)!=0)return false;
+  Directory.CreateDirectory(newSub);
+  bool allMatched=true;
+  foreach(string file in Directory.GetFiles(oldSub,"*",SearchOption.AllDirectories)) {
+   if((File.GetAttributes(file)&FileAttributes.ReparsePoint)!=0){allMatched=false;continue;}
+   string rel=Path.GetRelativePath(oldSub,file);
+   string dest=Path.Combine(newSub,rel);
+   Directory.CreateDirectory(Path.GetDirectoryName(dest));
+   if(!File.Exists(dest)) {
+    File.Copy(file,dest,false);
+    if(!FilesEqualSha256(file,dest)){allMatched=false;continue;}
+   } else if(!FilesEqualSha256(file,dest)) {
+    allMatched=false;
+   }
+  }
+  if(allMatched) {
+   try {Directory.Delete(oldSub,true);} catch {return false;}
+  }
+  return allMatched;
+ }
+
+ static readonly string[] LegacyProgramDirs=["runtime","assets","BrowserExtension","examples","docs"];
+ static readonly string[] LegacyRootFiles=["Studio.exe","Uninstall-Orbinexis.cmd","orbinexis-install.json",InstallTransaction.FileManifestName,"LICENSE-AutoHotPie.md"];
+
+ internal static void ReplacePreviousInstall(string oldDir,string newTarget,Action<string> stopProcesses,bool updateRunRegistry=true) {
+  if(!IsReplaceablePreviousInstall(oldDir,newTarget))return;
+  string oldFull=Path.TrimEndingDirectorySeparator(Path.GetFullPath(oldDir));
+  string newFull=Path.TrimEndingDirectorySeparator(Path.GetFullPath(newTarget));
+  try {stopProcesses?.Invoke(oldFull);} catch {}
+
+  // Migrate Settings\ and Projects\ without overwriting newer files in newTarget.
+  bool settingsMoved=MigrateUserSubtree(Path.Combine(oldFull,"Settings"),Path.Combine(newFull,"Settings"));
+  bool projectsMoved=MigrateUserSubtree(Path.Combine(oldFull,"Projects"),Path.Combine(newFull,"Projects"));
+
+  // Remove obsolete program files from oldDir.
+  var manifestPath=Path.Combine(oldFull,InstallTransaction.FileManifestName);
+  if(File.Exists(manifestPath)) {
+   try {
+    var tracked=JsonSerializer.Deserialize<string[]>(File.ReadAllText(manifestPath,Encoding.UTF8));
+    if(tracked!=null) {
+     foreach(string raw in tracked) {
+      string rel=raw.Replace('/',Path.DirectorySeparatorChar);
+      if(!InstallTransaction.IsSafeRelativePath(rel)||InstallTransaction.IsUserDataPath(rel))continue;
+      string fp=Path.Combine(oldFull,rel);
+      try {if(File.Exists(fp)&&(File.GetAttributes(fp)&FileAttributes.ReparsePoint)==0)File.Delete(fp);} catch {}
+     }
+    }
+   } catch {}
+  }
+  foreach(string dirName in LegacyProgramDirs) {
+   string dir=Path.Combine(oldFull,dirName);
+   try {
+    if(Directory.Exists(dir)&&(File.GetAttributes(dir)&FileAttributes.ReparsePoint)==0)
+     Directory.Delete(dir,true);
+   } catch {}
+  }
+  foreach(string name in LegacyRootFiles) {
+   string fp=Path.Combine(oldFull,name);
+   try {if(File.Exists(fp)&&(File.GetAttributes(fp)&FileAttributes.ReparsePoint)==0)File.Delete(fp);} catch {}
+  }
+  if(settingsMoved&&projectsMoved) {
+   try {
+    if(Directory.Exists(oldFull)&&!Directory.EnumerateFileSystemEntries(oldFull).Any())
+     Directory.Delete(oldFull);
+   } catch {}
+  }
+
+  if(updateRunRegistry) {
+   try {
+    using var runKey=Registry.CurrentUser.OpenSubKey(RunRegKey,true);
+    if(runKey?.GetValue(RunRegValue) is string cmd&&cmd.Contains(oldFull,StringComparison.OrdinalIgnoreCase)) {
+     string oldExe=Path.Combine(oldFull,"Studio.exe");
+     string newExe=Path.Combine(newFull,"Studio.exe");
+     string updated=cmd.Replace(oldExe,newExe,StringComparison.OrdinalIgnoreCase)
+      .Replace(oldFull+@"\Projects\",newFull+@"\Projects\",StringComparison.OrdinalIgnoreCase);
+     runKey.SetValue(RunRegValue,updated);
+    }
+   } catch {}
+  }
+ }
+
+ internal static void UpdateShortcuts(string target,bool desktopShortcut,bool startMenuShortcut,string previousDir=null) {
+  string studioExe=Path.Combine(target,"Studio.exe");
+  if(startMenuShortcut) {
+   string programsRoot=Environment.GetFolderPath(Environment.SpecialFolder.Programs);
+   string programsDir=Path.Combine(programsRoot,"Orbinexis Studio");
+   string canonicalLnk=Path.Combine(programsDir,"Orbinexis Studio.lnk");
+   CleanupStaleShortcuts(programsRoot,canonicalLnk,previousDir);
+   CleanupStaleShortcuts(programsDir,canonicalLnk,previousDir);
+   CreateShortcut(canonicalLnk,studioExe,target,"Orbinexis Studio");
+  }
+  string desktop=Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory);
+  string desktopLnk=Path.Combine(desktop,"Orbinexis Studio.lnk");
+  if(desktopShortcut) {
+   CleanupStaleShortcuts(desktop,desktopLnk,previousDir);
+   CreateShortcut(desktopLnk,studioExe,target,"Orbinexis Studio");
+  } else if(previousDir!=null&&File.Exists(desktopLnk)) {
+   string existingTarget=ReadShortcutTarget(desktopLnk);
+   string prevPrefix=Path.TrimEndingDirectorySeparator(previousDir)+Path.DirectorySeparatorChar;
+   if(existingTarget!=null&&(existingTarget.StartsWith(prevPrefix,StringComparison.OrdinalIgnoreCase)||existingTarget.Equals(previousDir,StringComparison.OrdinalIgnoreCase)))
+    CreateShortcut(desktopLnk,studioExe,target,"Orbinexis Studio");
+  }
+  try {SHChangeNotify(0x08000000,0,IntPtr.Zero,IntPtr.Zero);} catch {}
+ }
+
+ static string ReadShortcutTarget(string lnkPath) {
+  try {
+   var shellType=Type.GetTypeFromProgID("WScript.Shell");
+   if(shellType==null)return null;
+   dynamic shell=Activator.CreateInstance(shellType);
+   dynamic sc=shell.CreateShortcut(lnkPath);
+   return sc.TargetPath as string;
+  } catch {return null;}
+ }
+
+ internal static void CleanupStaleShortcuts(string folder,string canonicalLnk,string previousDir) {
+  if(string.IsNullOrWhiteSpace(folder)||!Directory.Exists(folder))return;
+  try {
+   foreach(string lnk in Directory.GetFiles(folder,"Orbinexis*.lnk",SearchOption.TopDirectoryOnly)) {
+    if(lnk.Equals(canonicalLnk,StringComparison.OrdinalIgnoreCase))continue;
+    string tgt=ReadShortcutTarget(lnk);
+    if(string.IsNullOrWhiteSpace(tgt))continue;
+    bool isOrbinexisExe=Path.GetFileName(tgt).Equals("Studio.exe",StringComparison.OrdinalIgnoreCase);
+    string prevPrefix=previousDir!=null?Path.TrimEndingDirectorySeparator(previousDir)+Path.DirectorySeparatorChar:null;
+    bool fromPrevDir=prevPrefix!=null&&tgt.StartsWith(prevPrefix,StringComparison.OrdinalIgnoreCase);
+    if(isOrbinexisExe||fromPrevDir) {
+     try {File.Delete(lnk);} catch {}
+    }
    }
   } catch {}
  }
@@ -307,9 +507,9 @@ internal sealed class InstallerWindow : Window {
 
   Title=isUpdateMode?"Обновление Orbinexis Studio":"Установка Orbinexis Studio";
   Width=600;
-  Height=isUpdateMode?360:475;
+  Height=isUpdateMode?390:475;
   MinWidth=540;
-  MinHeight=isUpdateMode?340:445;
+  MinHeight=isUpdateMode?370:445;
   ResizeMode=ResizeMode.CanMinimize;
   WindowStartupLocation=WindowStartupLocation.CenterScreen;
   Background=Hex("#1A191B");
@@ -463,8 +663,7 @@ internal sealed class InstallerWindow : Window {
 
   // Checkboxes
   desktopBox=MakeCheck("Создать ярлык на рабочем столе",isChecked:!isUpdateMode,enabled:!isUpdateMode);
-  startMenuBox=MakeCheck("Добавить ярлык в меню «Пуск»",isChecked:!isUpdateMode,enabled:!isUpdateMode);
-  if(isUpdateMode)startMenuBox.Visibility=Visibility.Collapsed;
+  startMenuBox=MakeCheck(isUpdateMode?"Обновить ярлык в меню «Пуск» (Поиск Windows)":"Добавить ярлык в меню «Пуск» (Поиск Windows)",isChecked:true,enabled:true);
   launchAfterBox=MakeCheck("Запустить Orbinexis Studio после завершения",isChecked:true,enabled:true);
   body.Children.Add(desktopBox);
   body.Children.Add(startMenuBox);
