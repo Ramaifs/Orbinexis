@@ -8,7 +8,7 @@ public class WorkspaceEditorWindow : Window {
  protected Window DialogOwner=>Completion==null?this:Owner;
  public void Finish(bool accepted) {
   if(Completion!=null)Completion(accepted);
-  else DialogResult=accepted;
+  else StudioModalHost.Close(this,accepted);
  }
  protected override void OnClosed(EventArgs e) {
   base.OnClosed(e);

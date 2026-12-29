@@ -19,15 +19,20 @@ public sealed class MenuTestWindow : Window {
   WindowStartupLocation=WindowStartupLocation.CenterOwner;StudioTheme.Apply(this);
   var root=new DockPanel{Margin=new Thickness(16)};Content=root;
   var toolbar=new WrapPanel();DockPanel.SetDock(toolbar,Dock.Top);root.Children.Add(toolbar);
-  AddButton(toolbar,"Назад",preview.Back);AddButton(toolbar,"Закрыть · Esc",Close);
-  var note=new TextBlock{Text=simulate?"Проверка меню в режиме симуляции":"Предпросмотр оформления",FontSize=18,Margin=new Thickness(8,5,0,12)};
+  AddButton(toolbar,"Назад",preview.Back);AddButton(toolbar,"Закрыть · Esc",()=>StudioModalHost.Close(this,false));
+  string tLabel=ProfileRules.TriggerModeLabel(ProfileRules.ReadTriggerMode(sampleKey["activationMode"]));
+  string sLabel=ProfileRules.SelectionModeLabel(ProfileRules.ReadSelectionMode(sampleKey["activationMode"]));
+  var note=new TextBlock{Text=simulate?$"Тест меню · {tLabel} · {sLabel}":"Предпросмотр оформления",FontSize=17,Margin=new Thickness(8,5,0,12)};
   toolbar.Children.Add(note);
-  var feedback=new TextBlock{Text="Выберите сектор мышью или стрелками. Enter открывает подменю.",
-   TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,12,0,0)};
+  var feedback=new TextBlock{Text=ProfileRules.ReadSelectionMode(sampleKey["activationMode"]) switch {
+   "hover"=>"Режим «По наведению»: наведите курсор на опцию, чтобы сразу открыть подменю или запустить действие.",
+   "hoverFurther"=>"Режим «При наведении дальше»: наведите на опцию и потяните курсор ближе к краю, чтобы развернуть её.",
+   _=>"Выберите сектор мышью или стрелками. Enter открывает подменю."
+  },TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,12,0,0)};
   DockPanel.SetDock(feedback,Dock.Bottom);root.Children.Add(feedback);root.Children.Add(preview);
   preview.StatusChanged+=text=>feedback.Text=text;
-  PreviewKeyDown+=(_,e)=>{
-   if(e.Key==Key.Escape){Close();e.Handled=true;return;}
+  root.PreviewKeyDown+=(_,e)=>{
+   if(e.Key==Key.Escape){StudioModalHost.Close(this,false);e.Handled=true;return;}
    e.Handled=preview.HandleKey(e.Key);
   };
  }
@@ -43,7 +48,10 @@ internal sealed class MenuTestPreview : Canvas {
  readonly Stack<int> parents=new();
  readonly List<(int Index,Rect Bounds)> cards=new();
  int menuIndex,selected=-1;
+ double hoverProgress,lastOuterTriggerRadius,lastHubRadius;
+ long stageOpenTicks;
  JsonObject Menu=>key?["pieMenus"]?[menuIndex] as JsonObject;
+ string SelectionMode=>ProfileRules.ReadSelectionMode(key?["activationMode"]);
  internal event Action<string> StatusChanged;
  internal event Action<JsonObject> MenuChanged;
 
@@ -52,6 +60,45 @@ internal sealed class MenuTestPreview : Canvas {
   Background=StudioTheme.DotGrid();
   System.Windows.Automation.AutomationProperties.SetName(this,"Предпросмотр Runtime");
   SizeChanged+=(_,_)=>Draw();
+  MouseMove+=(_,e)=>HandlePointerMove(e.GetPosition(this));
+  MouseLeave+=(_,_)=>{if(hoverProgress>0){hoverProgress=0;Draw();}};
+ }
+ void HandlePointerMove(Point pos) {
+  if(!simulate||Menu==null||ActualWidth<32||ActualHeight<32)return;
+  string sMode=SelectionMode;
+  if(sMode=="click")return;
+  var center=new Point(ActualWidth/2,ActualHeight/2);
+  var delta=pos-center;
+  double dist=delta.Length;
+  bool guardPassed=(Environment.TickCount64-stageOpenTicks)>=180;
+  if(dist<=lastHubRadius) {
+   if(hoverProgress>0){hoverProgress=0;Draw();}
+   return;
+  }
+  int nearest=cards.Where(c=>Available(c.Index)).OrderBy(c=>{
+   var cDelta=new Point(c.Bounds.Left+c.Bounds.Width/2,c.Bounds.Top+c.Bounds.Height/2)-center;
+   double a1=(Math.Atan2(delta.Y,delta.X)*180/Math.PI+450)%360;
+   double a2=(Math.Atan2(cDelta.Y,cDelta.X)*180/Math.PI+450)%360;
+   double diff=Math.Abs(a1-a2);return Math.Min(diff,360-diff);
+  }).Select(c=>c.Index).DefaultIfEmpty(-1).First();
+  if(nearest<0)return;
+  if(sMode=="hover") {
+   selected=nearest;
+   if(guardPassed){Choose(nearest);return;}
+   Draw();return;
+  }
+  // hoverFurther: pull cursor from hub toward outer edge to expand submenu / execute option
+  double span=Math.Max(22,lastOuterTriggerRadius-lastHubRadius);
+  double nextProg=Math.Clamp((dist-lastHubRadius)/span,0,1);
+  bool changed=selected!=nearest||Math.Abs(nextProg-hoverProgress)>=0.05;
+  selected=nearest;
+  hoverProgress=nextProg;
+  if(nextProg>=1.0&&guardPassed) {
+   hoverProgress=0;
+   Choose(nearest);
+   return;
+  }
+  if(changed)Draw();
  }
  internal void Show(JsonObject settings,JsonObject key,JsonObject menu,string directory,JsonObject profile,bool simulate=false,bool showSelection=false) {
   bool different=!ReferenceEquals(this.key,key)||!ReferenceEquals(Menu,menu)||!ReferenceEquals(this.profile,profile);
@@ -60,6 +107,8 @@ internal sealed class MenuTestPreview : Canvas {
    menuIndex=key==null?0:SettingsDocument.Array(key,"pieMenus").IndexOf(menu);
    parents.Clear();
    selected=InitialSelection();
+   hoverProgress=0;
+   stageOpenTicks=Environment.TickCount64;
   }
   Draw();
  }
@@ -90,7 +139,7 @@ internal sealed class MenuTestPreview : Canvas {
  internal void Back() {
   int parent=BackTarget();if(parent<0)return;
   if(parents.Count>0)parents.Pop();
-  menuIndex=parent;selected=InitialSelection();StatusChanged?.Invoke("Возврат в родительское меню.");MenuChanged?.Invoke(Menu);Draw();
+  menuIndex=parent;selected=InitialSelection();hoverProgress=0;stageOpenTicks=Environment.TickCount64;StatusChanged?.Invoke("Возврат в родительское меню.");MenuChanged?.Invoke(Menu);Draw();
  }
  void Choose(int index) {
   if(!Available(index))return;
@@ -101,9 +150,9 @@ internal sealed class MenuTestPreview : Canvas {
    if(sector["params"]["isBack"]?.ToString()=="true"){Back();return;}
    if(target==menuIndex)return;
    parents.Push(menuIndex);
-   menuIndex=target;selected=InitialSelection();StatusChanged?.Invoke("Подменю открыто.");MenuChanged?.Invoke(Menu);Draw();return;
+   menuIndex=target;selected=InitialSelection();hoverProgress=0;stageOpenTicks=Environment.TickCount64;StatusChanged?.Invoke("Подменю открыто.");MenuChanged?.Invoke(Menu);Draw();return;
   }
-  if(simulate)StatusChanged?.Invoke("Симуляция выбора · "+sector["label"]+" · "+sector["function"]);
+  if(simulate){hoverProgress=0;stageOpenTicks=Environment.TickCount64;StatusChanged?.Invoke("Симуляция выбора · "+sector["label"]+" · "+sector["function"]);Draw();}
  }
  void Draw() {
   Children.Clear();cards.Clear();
@@ -157,6 +206,8 @@ internal sealed class MenuTestPreview : Canvas {
    placed.Add((card.Index,card.Label,rect,available,active));
   }
   double hubR=radius*scale;
+  lastHubRadius=hubR;
+  lastOuterTriggerRadius=Math.Max(hubR+56*scale,distance*scale*0.92);
   double dialR=Math.Max(hubR+8*scale,(multi?radii.Min():distance)*scale*.78);
   if(isModern) {
    foreach(var p in placed) {
@@ -201,6 +252,21 @@ internal sealed class MenuTestPreview : Canvas {
      if(isModern&&colors.RingNodeEnabled&&colors.DialEnabled)MenuVisuals.DrawRingNode(this,center,dialR,p.Rect,colors,scale,lineOverride);
     }
     if(!isAhp)MenuVisuals.DrawDirection(this,center,isModern?hubR+3*scale:hubR,p.Rect,colors,scale,sectorAccent);
+    if(simulate&&hoverProgress>0.01) {
+     var outerGuide=new Ellipse{Width=2*lastOuterTriggerRadius,Height=2*lastOuterTriggerRadius,Stroke=StudioTheme.Brush(sectorAccent),StrokeThickness=1.2*scale,Opacity=0.28,StrokeDashArray=new DoubleCollection{4,4},IsHitTestVisible=false};
+     SetLeft(outerGuide,center.X-lastOuterTriggerRadius);SetTop(outerGuide,center.Y-lastOuterTriggerRadius);Children.Add(outerGuide);
+     double tRad=(isModern?hubR+9*scale:hubR+6*scale);
+     double sweep=Math.Clamp(359.5*hoverProgress,12,359.5);
+     var dir=new Point(p.Rect.Left+p.Rect.Width/2,p.Rect.Top+p.Rect.Height/2)-center;
+     double baseAng=Math.Atan2(dir.Y,dir.X);
+     double aStart=baseAng-(sweep*Math.PI/360.0),aEnd=baseAng+(sweep*Math.PI/360.0);
+     var p0=new Point(center.X+tRad*Math.Cos(aStart),center.Y+tRad*Math.Sin(aStart));
+     var p1=new Point(center.X+tRad*Math.Cos(aEnd),center.Y+tRad*Math.Sin(aEnd));
+     var fig=new PathFigure{StartPoint=p0};
+     fig.Segments.Add(new ArcSegment(p1,new Size(tRad,tRad),0,sweep>180,SweepDirection.Clockwise,true));
+     var arcPath=new System.Windows.Shapes.Path{Data=new PathGeometry{Figures={fig}},Stroke=StudioTheme.Brush(sectorAccent),StrokeThickness=3.2*scale,StrokeStartLineCap=PenLineCap.Round,StrokeEndLineCap=PenLineCap.Round,IsHitTestVisible=false};
+     Children.Add(arcPath);
+    }
    }
    string textHex=MenuVisuals.CardTextHex(colors,sector,p.Active);
    string iconHex=colors.CardStyle=="tinted"?textHex:(p.Active?sectorAccent:textHex);

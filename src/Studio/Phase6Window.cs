@@ -45,7 +45,7 @@ public sealed class Phase6Window : Window {
   var root=new DockPanel{Margin=new Thickness(24)};Content=root;
   var heading=new StackPanel{Margin=new Thickness(0,0,0,22)};heading.Children.Add(new TextBlock{Text="Кольца, динамика и жесты",FontSize=26,FontWeight=FontWeights.SemiBold});var context=new TextBlock{Text=(key["name"]?.ToString()??"Текущее меню")+" · параметры и назначение секторов",FontSize=12,Margin=new Thickness(0,6,0,0)};context.SetResourceReference(TextBlock.ForegroundProperty,"OrbitMuted");heading.Children.Add(context);DockPanel.SetDock(heading,Dock.Top);root.Children.Add(heading);
   var bottom=new StackPanel();DockPanel.SetDock(bottom,Dock.Bottom);root.Children.Add(bottom);bottom.Children.Add(message);
-  var buttons=new WrapPanel{HorizontalAlignment=HorizontalAlignment.Right};bottom.Children.Add(buttons);Button(buttons,"Применить",()=>{SaveFields();Phase6Features.Validate(Result);DialogResult=true;});Button(buttons,"Отмена",()=>DialogResult=false);
+  var buttons=new WrapPanel{HorizontalAlignment=HorizontalAlignment.Right};bottom.Children.Add(buttons);Button(buttons,"Применить",()=>{SaveFields();Phase6Features.Validate(Result);StudioModalHost.Close(this,true);});Button(buttons,"Отмена",()=>StudioModalHost.Close(this,false));
   var workspace=new Grid();workspace.ColumnDefinitions.Add(new(){Width=new GridLength(1.2,GridUnitType.Star)});workspace.ColumnDefinitions.Add(new(){Width=new GridLength(1,GridUnitType.Star)});
   workspace.RowDefinitions.Add(new());workspace.RowDefinitions.Add(new(){Height=GridLength.Auto});root.Children.Add(workspace);
   var sample=new StackPanel{Margin=new Thickness(16)};
@@ -61,7 +61,7 @@ public sealed class Phase6Window : Window {
   Button(ringPanel,"Применить радиусы и назначение",SaveRings);
   var dynamicPanel=Panel(tabs,"Динамический сектор");Add(dynamicPanel,new TextBlock{Text="Сектор выбирается на вкладке «Кольца». Варианты проверяются сверху вниз при открытии; основной сектор служит вариантом по умолчанию. Соседи сохраняют позиции.",TextWrapping=TextWrapping.Wrap});Add(dynamicPanel,dynamicEnabled);Add(dynamicPanel,variants);
   Field(dynamicPanel,"Условие: exe / class / title (содержит) / clipboardText / appRunning / fileExists",condition);Field(dynamicPanel,"Значение условия (для clipboardText не нужно)",value);
-  Button(dynamicPanel,"Составное условие · AND / OR / NOT…",()=>{var source=customCondition??new JsonObject{["kind"]=condition.SelectedItem?.ToString()??"always",["value"]=value.Text};var dialog=new ConditionWindow(source){Owner=this};if(dialog.ShowDialog()==true){condition.SelectedIndex=-1;customCondition=dialog.Result;dynamicPreview.Text=ConditionRules.Describe(customCondition);value.IsEnabled=false;}});
+  Button(dynamicPanel,"Составное условие · AND / OR / NOT…",()=>{var source=customCondition??new JsonObject{["kind"]=condition.SelectedItem?.ToString()??"always",["value"]=value.Text};var dialog=new ConditionWindow(source){Owner=this};if(StudioModalHost.Show(this,dialog)==true){condition.SelectedIndex=-1;customCondition=dialog.Result;dynamicPreview.Text=ConditionRules.Describe(customCondition);value.IsEnabled=false;}});
   replacement.ItemsSource=targets;Field(dynamicPanel,"Скопировать действие и параметры из сектора",replacement);Field(dynamicPanel,"Название в этом состоянии",variantLabel);symbol.SelectedIndex=0;Field(dynamicPanel,"Векторный значок",symbol);Add(dynamicPanel,visible);
   var ruleButtons=new WrapPanel();Add(dynamicPanel,ruleButtons);Button(ruleButtons,"Добавить вариант",()=>SaveVariant(false));Button(ruleButtons,"Изменить вариант",()=>SaveVariant(true));Button(ruleButtons,"Выше",()=>MoveVariant(-1));Button(ruleButtons,"Ниже",()=>MoveVariant(1));Button(ruleButtons,"Удалить",()=>{if(variants.SelectedIndex>=0){Dynamic["variants"].AsArray().RemoveAt(variants.SelectedIndex);RefreshVariants();}});
   Add(dynamicPanel,new Separator());Field(dynamicPanel,"Контекст предпросмотра: EXE",exe);Field(dynamicPanel,"Класс окна",windowClass);Field(dynamicPanel,"Заголовок окна",title);Add(dynamicPanel,clipboard);
@@ -78,7 +78,7 @@ public sealed class Phase6Window : Window {
   sectorList.SelectionChanged+=(_,_)=>LoadSector();variants.SelectionChanged+=(_,_)=>LoadVariant();
   ringAssignment.SelectionChanged+=(_,_)=>{if(!loading&&Selected is Target target&&target.Index>0&&ringAssignment.SelectedIndex>=0)target.Node["studioRing"]=ringAssignment.SelectedIndex;};
   dynamicEnabled.Checked+=(_,_)=>{if(!loading){EnsureDynamic();Dynamic["enabled"]=true;}};dynamicEnabled.Unchecked+=(_,_)=>{if(!loading&&Dynamic!=null)Dynamic["enabled"]=false;};
-  ComponentDispatcher.ThreadFilterMessage+=FilterKey;Closed+=(_,_)=>{ComponentDispatcher.ThreadFilterMessage-=FilterKey;SetKey(rawKey);};Deactivated+=(_,_)=>SetKey(rawKey);
+  ComponentDispatcher.ThreadFilterMessage+=FilterKey;root.Unloaded+=(_,_)=>{ComponentDispatcher.ThreadFilterMessage-=FilterKey;SetKey(rawKey);};Closed+=(_,_)=>{ComponentDispatcher.ThreadFilterMessage-=FilterKey;SetKey(rawKey);};Deactivated+=(_,_)=>SetKey(rawKey);
   ringsEnabled.IsChecked=Phase6Features.RingsEnabled(Menu);radii.Text=string.Join(", ",Phase6Features.Radii(Menu).Select(r=>r.ToString(CultureInfo.InvariantCulture)));transition.SelectedIndex=Menu["studioRings"]?["transition"]?.ToString()=="gap"?1:0;RefreshRingChoices();
   gesturesEnabled.IsChecked=Gestures["enabled"]?.GetValue<bool>()==true;SetKey(Gestures["hotkey"]?.ToString()??"^!F12");step.Text=Gestures["minDistance"].ToString();tolerance.Text=Gestures["tolerance"].ToString();RefreshGestures();
   sectorList.SelectedIndex=Math.Clamp(selectedSector,0,sectorList.Items.Count-1);replacement.SelectedItem=Selected;gestureTarget.SelectedIndex=0;condition.SelectedIndex=0;
@@ -92,7 +92,8 @@ public sealed class Phase6Window : Window {
  [DllImport("user32.dll")]static extern short GetKeyState(int key);
  [DllImport("user32.dll",EntryPoint="MapVirtualKeyW")]static extern uint MapVirtualKey(uint code,uint type);
  void FilterKey(ref MSG msg,ref bool handled) {
-  if(!recording||msg.hwnd!=new WindowInteropHelper(this).Handle||msg.message is not (0x100 or 0x104))return;
+  var hostWin=Window.GetWindow(gestureKey)??this;
+  if(!recording||msg.hwnd!=new WindowInteropHelper(hostWin).Handle||msg.message is not (0x100 or 0x104))return;
   int vk=msg.wParam.ToInt32();handled=true;if(vk==0xE5)vk=(int)MapVirtualKey((uint)((msg.lParam.ToInt64()>>16)&255),1);if(vk==0x1B){SetKey(rawKey);return;}if(vk is 0x10 or 0x11 or 0x12 or 0x5B or 0x5C)return;
   string key=vk==0x20?"Space":vk==9?"Tab":KeyInterop.KeyFromVirtualKey(vk).ToString();if(key.Length==2&&key[0]=='D'&&char.IsDigit(key[1]))key=key[1..];
   string modifiers=(GetKeyState(0x11)<0?"^":"")+(GetKeyState(0x12)<0?"!":"")+(GetKeyState(0x10)<0?"+":"")+(GetKeyState(0x5B)<0||GetKeyState(0x5C)<0?"#":"");SetKey(modifiers+key);
@@ -120,5 +121,5 @@ public sealed class Phase6Window : Window {
 
 public sealed partial class StudioWindow {
  void EditPhase6()=>OpenPhase6(0);
- void OpenPhase6(int tab){if(menus.Current is not MenuChoice selected)throw new InvalidOperationException("Откройте проект и выберите меню.");var dialog=new Phase6Window(selected.Key,SettingsDocument.Array(selected.Key,"pieMenus").IndexOf(selected.Menu),Math.Max(0,sectors.SelectedIndex),runtime,document.Settings,System.IO.Path.GetDirectoryName(document.FilePath)){Owner=this};dialog.SelectTab(tab);if(dialog.ShowDialog()!=true)return;Edit(_=>{selected.Key.Clear();foreach(var pair in dialog.Result)selected.Key[pair.Key]=pair.Value?.DeepClone();});}
+ void OpenPhase6(int tab){if(menus.Current is not MenuChoice selected)throw new InvalidOperationException("Откройте проект и выберите меню.");var dialog=new Phase6Window(selected.Key,SettingsDocument.Array(selected.Key,"pieMenus").IndexOf(selected.Menu),Math.Max(0,sectors.SelectedIndex),runtime,document.Settings,System.IO.Path.GetDirectoryName(document.FilePath)){Owner=this};dialog.SelectTab(tab);if(StudioModalHost.Show(this,dialog)!=true)return;Edit(_=>{selected.Key.Clear();foreach(var pair in dialog.Result)selected.Key[pair.Key]=pair.Value?.DeepClone();});}
 }

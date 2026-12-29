@@ -125,6 +125,45 @@ Check("Stage3.Item26 Profile simulation winner explanation and skip kinds",()=>{
  Assert(sim.Skipped.Any(x=>x.Name=="Default Profile"&&x.Kind==ProfileWindow.ProfileSkipKind.FallbackUnused),"Expected FallbackUnused skip kind");
 });
 
+Check("R1 Profile simulation respects class, running processes, conditional fallback and priority",()=>{
+ var items=new JsonArray(
+  new JsonObject{["name"]="Default",["ahkHandles"]=new JsonArray("ahk_group regApps")},
+  new JsonObject{["name"]="Class",["ahkHandles"]=new JsonArray("ahk_class CabinetWClass")},
+  new JsonObject{["name"]="Conditional",["ahkHandles"]=new JsonArray("ahk_group regApps"),
+   ["studioProfile"]=new JsonObject{["priority"]=2,["when"]=new JsonObject{["kind"]="appRunning",["value"]="note.exe"}}});
+ var before=items.ToJsonString();
+ Assert(ProfileWindow.EvaluateSimulation(items,"explorer.exe","",-1,"CabinetWClass",_=>false).WinnerName=="Class","Class rule ignored");
+ Assert(ProfileWindow.EvaluateSimulation(items,"explorer.exe","",-1,"CabinetWClass",name=>name=="note.exe").WinnerName=="Conditional","Matched condition must participate in priority selection");
+ Assert(ProfileWindow.EvaluateSimulation(items,"other.exe","",-1).WinnerName=="Default","Unconditional fallback missing");
+ Assert(items.ToJsonString()==before,"Simulation changed source");
+});
+if(args.Contains("--ocr-download"))Check("R1 Live Chinese model transfer, cancellation and retry",()=>{
+ string folder=Directory.CreateTempSubdirectory("orbinexis-model-zh-").FullName;
+ try{
+  string path=Path.Combine(folder,"chi_sim.traineddata");
+  File.WriteAllText(path,"previous");
+  var progress=new Progress<string>();
+  try{
+   OcrPackages.DownloadModel("zh",folder,progress,new CancellationToken(true)).GetAwaiter().GetResult();
+   throw new Exception("Expected cancellation");
+  }catch(OperationCanceledException){}
+  Assert(File.ReadAllText(path)=="previous","Cancellation damaged previous model");
+  using var timeout=new CancellationTokenSource(30000);
+  OcrPackages.DownloadModel("zh",folder,progress,timeout.Token).GetAwaiter().GetResult();
+  Assert(new FileInfo(path).Length==2469156&&!Directory.EnumerateFiles(folder,"*.part").Any(),"Incomplete Chinese model");
+ }finally{Directory.Delete(folder,true);}
+});
+Check("R1 OPUS removal keeps environment, personal files and other packages",()=>{
+ string folder=Directory.CreateTempSubdirectory("orbinexis-model-test-").FullName;
+ try{
+  string[] sample=["opus-env/ready","en-ru/config.json","ru-en/tokenizer.json","en-ru/notes.txt","opus-env/keep","ocr/keep"];
+  foreach(string file in sample){
+   string path=Path.Combine(folder,file);Directory.CreateDirectory(Path.GetDirectoryName(path));File.WriteAllText(path,"test");
+  }
+  TranslationModels.RemoveOpus(folder);
+  for(int i=0;i<sample.Length;i++)Assert(File.Exists(Path.Combine(folder,sample[i]))==(i>=3),"Wrong removal scope "+sample[i]);
+ }finally{Directory.Delete(folder,true);}
+});
 Check("Stage3.Item27 Unified hotkey conflicts across menus, enableKey, gestures, translator",()=>{
  var s=SampleSettings();
  var tr=new TranslatorPreferences{Enabled=true,TranslateKey="Ctrl + E",SpeakKey="Ctrl + Y",ImageKey="Ctrl + Shift + E",ScreenKey="Ctrl + Shift + Y"};
@@ -323,10 +362,10 @@ Check("Stage6.Item34 Provider capability summary and error classification",()=>{
 
 // --- STAGE 7 TESTS ---
 Check("Stage7.Item11 Version sync and practical Help topics in HELP.md",()=>{
- Assert(StudioDistribution.CurrentVersion=="3.3.9","Expected CurrentVersion 3.3.9");
+ Assert(StudioDistribution.CurrentVersion=="3.4.0","Expected CurrentVersion 3.4.0");
  string helpPath=Path.GetFullPath(Path.Combine(AppContext.BaseDirectory,"..","..","..","..","..","docs","HELP.md"));
  string help=File.ReadAllText(helpPath);
- Assert(help.Contains("v3.3.9"),"HELP.md must reference v3.3.9");
+ Assert(help.Contains("v3.4.0"),"HELP.md must reference v3.4.0");
  Assert(help.Contains("Как остановить меню")&&help.Contains("Как распознать китайский")&&help.Contains("Как освободить место")&&help.Contains("Какой способ перевода быстрее"),"HELP.md missing required practical topics");
 });
 
@@ -387,6 +426,12 @@ Check("v3.3.9 Extended TranslatorChord, multiline speed summary, HelpExampleWind
   reloaded.UpdateTranslator(reloaded.Translator with {OverlayBackgroundImage=dstPng,OverlayBackgroundOpacity=0.55});
   var reloaded2=StudioPreferences.Load(prefsFile);
   Assert(reloaded2.Translator.OverlayBackgroundImage==dstPng&&Math.Abs(reloaded2.Translator.OverlayBackgroundOpacity-0.55)<0.01,"Translator overlay background must persist");
+  reloaded2.UpdateTranslator(reloaded2.Translator with {OverlayTheme="aurora",UseOverlayImage=false});
+  Assert(TranslationCardTheme.Find("orbit").Id=="orbit"&&TranslationCardTheme.Find("orbit").Pattern is System.Windows.Media.DrawingBrush,"Keep the purple star field theme");
+  var savedCard=StudioPreferences.Load(prefsFile).Translator;
+  Assert(savedCard.OverlayTheme=="aurora"&&!savedCard.UseOverlayImage&&savedCard.OverlayBackgroundImage==dstPng,"Switching to a built-in theme must keep the personal image");
+  var draft=ImageCropWindow.Crop(ImageCropWindow.LoadImageNoLock(dstPng),new Int32Rect(1,2,14,12),1280);
+  Assert(draft.PixelWidth==14&&ImageCropWindow.LoadImageNoLock(dstPng).PixelWidth==60,"Draft crop modified saved background");
   reloaded2.UpdateBackground(imagePath:"");
   Assert(string.IsNullOrEmpty(StudioPreferences.Load(prefsFile).BackgroundImage),"Clearing Studio background must remove backgroundImage");
  } finally {
@@ -427,6 +472,31 @@ Check("Stage7.Item38 Diagnostics worker spike annotation and sanitized JSON repo
  string json=DiagnosticsReport.FormatSanitizedJson(snap);
  Assert(!json.Contains("Секретный текст")&&!json.Contains("личная фраза"),"Sanitized diagnostics report must never leak translation/user text");
  Assert(json.Contains("peakCpuPercent")&&json.Contains("peakRamMiB"),"Report must include session peaks");
+});
+
+Check("v3.4.0 3x3 trigger/selection modes, direct profile trigger, and legacy fallback",()=>{
+ var legacyClick=new JsonObject{["submenuMode"]=4};
+ Assert(ProfileRules.ReadTriggerMode(legacyClick)=="oneshot"&&ProfileRules.ReadSelectionMode(legacyClick)=="click","Legacy submenuMode 4 must map to oneshot+click");
+ var legacyHold=new JsonObject{["submenuMode"]=1};
+ Assert(ProfileRules.ReadTriggerMode(legacyHold)=="hold"&&ProfileRules.ReadSelectionMode(legacyHold)=="hover","Legacy submenuMode 1 must map to hold+hover");
+ var key=new JsonObject{["hotkey"]="^space",["enable"]=true,["pieMenus"]=new JsonArray()};
+ ProfileRules.WriteActivationModes(key,"toggle","hoverFurther");
+ Assert(ProfileRules.ReadTriggerMode(key["activationMode"])=="toggle"&&ProfileRules.ReadSelectionMode(key["activationMode"])=="hoverFurther","Modern triggerMode/selectionMode must round-trip");
+ Assert(key["activationMode"]["submenuMode"].GetValue<int>()==4,"hoverFurther must keep valid legacy submenuMode");
+ var doc=new JsonObject{["appProfiles"]=new JsonArray{new JsonObject{
+  ["name"]="Default Profile",["enable"]=true,["ahkHandles"]=new JsonArray("ahk_group regApps"),
+  ["pieKeys"]=new JsonArray{key.DeepClone()},
+  ["studioProfile"]=new JsonObject{["id"]="p1",["profileTriggerKey"]="!F9",["profileTriggerMode"]="hold"}
+ }}};
+ var profiles=doc["appProfiles"].AsArray();
+ var mat=ProfileRules.Materialize(doc);
+ Assert(mat["appProfiles"][0]["studioProfile"]["profileTriggerKey"].ToString()=="!f9"&&mat["appProfiles"][0]["studioProfile"]["profileTriggerMode"].ToString()=="hold","Materialize must normalize profileTriggerKey and preserve hold mode");
+ var p2=(JsonObject)profiles[0].DeepClone();
+ p2["name"]="Second";
+ p2["studioProfile"]["id"]="p2";
+ profiles.Add(p2);
+ var conflicts=ProfileRules.Conflicts(doc);
+ Assert(conflicts.Any(c=>c.Contains("клавиша вызова профиля")),"Duplicate profileTriggerKey across profiles must report a conflict");
 });
 
 Console.WriteLine($"\nStudioV337 total: {passed} passed, {failed} failed.");

@@ -358,9 +358,9 @@ TrayPopupDraw() {
         Gdip_GraphicsClear(graphics)
         Gdip_ScaleWorldTransform(graphics,s,s)
         Gdip_SetSmoothingMode(graphics,4)
-        text := t.light ? "ff20262c" : "ffedf0f4", muted := t.light ? "ff576473" : "ff969fab"
-        border := t.light ? 0xffcbd2d9 : 0xff3b414a
-        TrayPopupFill(graphics,t.light ? 0xffffffff : 0xff20242a,0.5,0.5,309, height-1,12)
+        text := t.light ? "ff20262c" : "ffedf0f4", muted := t.light ? "ff576473" : "ff9aa0b4"
+        border := t.light ? 0xffcbd2d9 : 0xff373b49
+        TrayPopupFill(graphics,t.light ? 0xffffffff : 0xff1d212b,0.5,0.5,309, height-1,12)
         pen := Gdip_CreatePen(border,1)
         Gdip_DrawRoundedRectangle(graphics,pen,0.5,0.5,309,height-1,12)
         Gdip_DrawLine(graphics,pen,10,57,300,57)
@@ -368,29 +368,30 @@ TrayPopupDraw() {
         if (t.sep2Y)
             Gdip_DrawLine(graphics,pen,10,t.sep2Y,300,t.sep2Y)
         Gdip_DeletePen(pen)
-        TrayPopupIcon(graphics,"brand",18,16,0xff4748c3)
+        TrayPopupIcon(graphics,"brand",18,16,TrayPopupIconColor("brand",true,t.light))
         TrayPopupText(graphics,"Orbinexis",58,9,221,24,16,text," Bold")
         status := P4.error!="" ? "Ошибка Runtime" : P4.trayPaused ? "Runtime приостановлен" : "Runtime активен"
         TrayPopupText(graphics,status,58,33,226,18,12,muted)
-        dot := Gdip_BrushCreateSolid(P4.error!="" ? 0xffd67b7b : P4.trayPaused ? 0xff969fab : 0xff4748c3)
+        dot := Gdip_BrushCreateSolid(P4.error!="" ? 0xffff8891 : P4.trayPaused ? 0xffffd18c : 0xff73e0be)
         Gdip_FillEllipse(graphics,dot,285,22,8,8), Gdip_DeleteBrush(dot)
         for index, row in t.rows {
             top := TrayPopupRowTop(index,row)
             if (top<0)
                 continue
-            color := !row.enabled ? (t.light ? "ff707a85" : "ff858c96") : row.id="exit" ? (t.light ? "ffab3838" : "ffd67b7b") : text
+            color := !row.enabled ? (t.light ? "ff707a85" : "ff7a8190") : row.id="exit" ? (t.light ? "ffc7383f" : "ffff989b") : text
             if (row.id="studio" && row.enabled) {
-                TrayPopupFill(graphics,index=t.selected ? 0xff5859d5 : 0xff4748c3,9,top,292,row.h,6)
+                TrayPopupFill(graphics,index=t.selected ? 0xff5859d5 : 0xff4748c3,9,top,292,row.h,7)
                 color := "ffffffff"
             }
             if (index=t.selected) {
                 if (row.id!="studio")
-                    TrayPopupFill(graphics,t.light ? 0xffe6e6f9 : 0xff333553,9,top,292,row.h,6)
-                focus := Gdip_CreatePen(row.id="studio" ? 0xffc4c4ff : 0xff7778e0,1.3)
-                Gdip_DrawRoundedRectangle(graphics,focus,9.5,top+0.5,291,row.h-1,6)
+                    TrayPopupFill(graphics,t.light ? 0xffe6e6f9 : 0xff2b2840,9,top,292,row.h,7)
+                focus := Gdip_CreatePen(row.id="studio" ? 0xffc4c4ff : 0xff7463a8,1.3)
+                Gdip_DrawRoundedRectangle(graphics,focus,9.5,top+0.5,291,row.h-1,7)
                 Gdip_DeletePen(focus)
             }
-            TrayPopupIcon(graphics,row.id,18,top+(row.h-18)//2,"0x" color)
+            iconColor := TrayPopupIconColor(row.id,row.enabled,t.light)
+            TrayPopupIcon(graphics,row.id,18,top+(row.h-18)//2,iconColor)
             TrayPopupText(graphics,row.text,45,top, row.tail!="" ? 205 : 247, row.detail!="" ? 27 : row.h,14,color,row.id="studio" ? " Bold" : "")
             if (row.detail!="")
                 TrayPopupText(graphics,row.detail,45,top+24,237,19,12,muted)
@@ -418,10 +419,41 @@ TrayPopupFill(graphics,color,x,y,w,h,radius) {
     Gdip_DeleteBrush(brush)
 }
 
+TrayPopupIconColor(id,enabled,light) {
+    if (!enabled)
+        return light ? 0xff707a85 : 0xff7a8190
+    if (id="studio")
+        return 0xffffffff
+    if (light) {
+        switch id {
+        case "brand": return 0xff4748c3
+        case "profiles": return 0xff6c47d4
+        case "auto", "gestures": return 0xff1a73c7
+        case "pause", "resume": return 0xffb4690e
+        case "restart": return 0xff5a46cf
+        case "startup": return 0xff17876a
+        case "settings": return 0xff5c4ac2
+        case "exit", "cancel": return 0xffc7383f
+        default: return 0xff20262c
+        }
+    }
+    switch id {
+    case "brand": return 0xffc4b8ff
+    case "profiles": return 0xffc6acff
+    case "auto", "gestures": return 0xff8dcaff
+    case "pause", "resume": return 0xffffd18c
+    case "restart": return 0xffa694ff
+    case "startup": return 0xff7ce2c4
+    case "settings": return 0xffc4b8ff
+    case "exit", "cancel": return 0xffff989b
+    default: return 0xffedf0f4
+    }
+}
+
 TrayPopupIcon(graphics,id,x,y,color) {
     if (id="profile" || id="back")
         return
-    ; Paths are in the r4 SVG's 24-unit view box.
+    ; Two-tone ("Два тона") icons in a 24-unit view box: ~24% alpha volume fill + 1.75px rounded stroke.
     paths := {studio:["3,4|21,4|21,20|3,20|3,4","3,9|21,9","9,9|9,20","13,13|18,13","13,16|17,16"]
         ,auto:["4,7|19,7","15,3|19,7|15,11","20,17|5,17","9,13|5,17|9,21"]
         ,gestures:["12,7|12,11"]
@@ -435,6 +467,40 @@ TrayPopupIcon(graphics,id,x,y,color) {
     Gdip_TranslateWorldTransform(graphics,x,y)
     ratio := id="brand" ? 1.25 : 0.75
     Gdip_ScaleWorldTransform(graphics,ratio,ratio)
+    ; Soft duotone fill (~24% alpha) under the crisp stroke
+    fillBrush := Gdip_BrushCreateSolid((color & 0x00ffffff) | 0x3d000000)
+    switch id {
+    case "studio":
+        Gdip_FillRoundedRectangle(graphics,fillBrush,3,4,18,16,2)
+    case "brand":
+        Gdip_FillEllipse(graphics,fillBrush,3,3,18,18)
+        Gdip_FillEllipse(graphics,fillBrush,8.5,8.5,7,7)
+    case "profiles":
+        Gdip_FillEllipse(graphics,fillBrush,8,3,8,8)
+        Gdip_FillPie(graphics,fillBrush,3,13,18,14,185,170)
+    case "auto":
+        Gdip_FillRoundedRectangle(graphics,fillBrush,4,6,16,12,5)
+    case "gestures":
+        Gdip_FillRoundedRectangle(graphics,fillBrush,6,3,12,18,6)
+    case "pause":
+        Gdip_FillRoundedRectangle(graphics,fillBrush,7,5,4,14,1.5)
+        Gdip_FillRoundedRectangle(graphics,fillBrush,13,5,4,14,1.5)
+    case "resume":
+        Gdip_FillPolygon(graphics,fillBrush,"8,5|20,12|8,19")
+    case "cancel":
+        Gdip_FillEllipse(graphics,fillBrush,3,3,18,18)
+    case "restart":
+        Gdip_FillEllipse(graphics,fillBrush,5,5,14,14)
+    case "startup":
+        Gdip_FillRoundedRectangle(graphics,fillBrush,5,13,14,7,2)
+    case "settings":
+        Gdip_FillEllipse(graphics,fillBrush,6,4,4,4)
+        Gdip_FillEllipse(graphics,fillBrush,13,10,4,4)
+        Gdip_FillEllipse(graphics,fillBrush,8,16,4,4)
+    case "exit":
+        Gdip_FillRoundedRectangle(graphics,fillBrush,4,4,7,16,1.5)
+    }
+    Gdip_DeleteBrush(fillBrush)
     pen := Gdip_CreatePen(color,1.75)
     DllCall("gdiplus\GdipSetPenStartCap","Ptr",pen,"Int",2)
     DllCall("gdiplus\GdipSetPenEndCap","Ptr",pen,"Int",2)

@@ -78,8 +78,12 @@ partial class Program {
   string ColorOf(string key)=>((SolidColorBrush)window.FindResource(key)).Color.ToString()[3..].Insert(0,"#");
   void Click(DependencyObject target,string caption)=>All<Button>(target).Single(button=>button.Content?.ToString()==caption).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
   void ClickNamed(string name)=>All<Button>(window).Single(button=>AutomationProperties.GetName(button)==name).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-  void InDialog(string button,Action<Window> test) {
-   Dispatcher.CurrentDispatcher.BeginInvoke(DispatcherPriority.ApplicationIdle,new Action(()=>test(window.OwnedWindows.Cast<Window>().Single())));
+  void InDialog(string button,Action<FrameworkElement> test) {
+   Dispatcher.CurrentDispatcher.BeginInvoke(DispatcherPriority.ApplicationIdle,new Action(()=>{
+    var card=window.ModalHost.TopCard;
+    Check(card!=null&&app.Windows.OfType<Window>().Count(w=>w.IsVisible)==1&&window.ModalHost.IsBlurred,"in-app modal renders inside single window with blur");
+    test(card);
+   }));
    ClickNamed(button);Pump();
   }
   Navigate("Home");Call("RefreshRuntimePresentation");Pump();
@@ -165,17 +169,17 @@ partial class Program {
   var pinsPath=Path.Combine(root,"Home.actions.json");
   List<string> Pins()=>(List<string>)Call("ReadHomeActions");
   Check(Pins().SequenceEqual(new[]{"open","chain","test"}),"missing pins use defaults");
-  void Configure(Action<Window> test)=>InDialog("Настроить действия",dlg=>{
+  void Configure(Action<FrameworkElement> test)=>InDialog("Настроить действия",dlg=>{
    try {test(dlg);}
-   finally {if(dlg.IsVisible)dlg.Close();}
+   finally {window.ModalHost.CloseCard(dlg,false);}
   });
-  CheckBox Pin(Window dlg,string name)=>All<CheckBox>(dlg).Single(b=>AutomationProperties.GetName(b)=="Закрепить · "+name);
+  CheckBox Pin(DependencyObject dlg,string name)=>All<CheckBox>(dlg).Single(b=>AutomationProperties.GetName(b)=="Закрепить · "+name);
   Configure(dlg=>{
    Check(!All<Button>(dlg).Any(b=>AutomationProperties.GetName(b)=="Создать меню"),"pin editor cannot execute commands");
    Pin(dlg,"Создать меню").IsChecked=true;
    Check(Pin(dlg,"Открыть проект").IsEnabled&&!Pin(dlg,"Создать проект").IsEnabled&&
     All<TextBlock>(dlg).Any(t=>t.Text=="4 из 4"),"four selections lock only unpinned commands");
-   Screenshot(dlg,Path.Combine(output,"pins-editor.png"));
+   Screenshot(window,Path.Combine(output,"pins-editor.png"));
    void MovePin(Key direction,int expected) {
     PinShortcut(Pin(dlg,"Создать меню"),direction);
     var pinned=All<CheckBox>(dlg).Where(p=>p.IsChecked==true).ToArray();
@@ -301,7 +305,7 @@ partial class Program {
   Check(nav.Skip(4).Take(2).All(button=>All<System.Windows.Shapes.Path>(button).Count()==1&&
    All<System.Windows.Shapes.Path>(button).Single().Stroke is SolidColorBrush),"both R8 path icons render with the themed native stroke");
   window.Width=900;window.Height=600;Pump();Capture("navigation-900x600");
-  window.Width=680;window.Height=460;Pump();categories.ScrollToTop();Pump();
+  window.WindowState=WindowState.Normal;window.Width=680;window.Height=460;window.UpdateLayout();Pump();Thread.Sleep(60);Pump();categories.ScrollToTop();Pump();
   var railRuntime=Field<Button>("runtimeStatus");
   var firstIcon=All<Viewbox>(visibleNav[0]).First(v=>v.Child is Canvas);
   Check(firstIcon.ActualWidth>=17&&firstIcon.TranslatePoint(new Point(firstIcon.ActualWidth,0),visibleNav[0]).X<=visibleNav[0].ActualWidth,
@@ -318,7 +322,8 @@ partial class Program {
    AutomationProperties.GetName(railRuntime)=="Запустить Runtime","category scrolling keeps the Runtime command fixed and named");
   window.Width=1200;window.Height=760;Pump();categories.ScrollToTop();Navigate("Settings");
   Dispatcher.CurrentDispatcher.BeginInvoke(DispatcherPriority.ApplicationIdle,new Action(()=>{
-   var picker=window.OwnedWindows.Cast<Window>().Single();
+   var picker=window.ModalHost.TopCard;
+   Check(picker!=null&&app.Windows.OfType<Window>().Count(w=>w.IsVisible)==1&&window.ModalHost.IsBlurred,"accent picker renders inside blurred in-app modal");
    var inputs=All<TextBox>(picker).ToArray();
    inputs[1].Text="18 103 168";
    Check(inputs[0].Text=="#1267A8","RGB input updates the native HEX and preview");
@@ -327,17 +332,18 @@ partial class Program {
    inputs[1].Text="999 0 1";Click(picker,"Применить");
    Check(picker.IsVisible&&StudioTheme.IsLight==false&&ColorOf("OrbitAccent")=="#1267A8"&&StudioTheme.GetHasFieldError(inputs[1]),
     "out-of-range RGB leaves the applied accent intact");
-   inputs[0].Text="#1267A8";Screenshot(picker,Path.Combine(output,"accent-picker.png"));Click(picker,"Применить");
+   inputs[0].Text="#1267A8";Screenshot(window,Path.Combine(output,"accent-picker.png"));Click(picker,"Применить");
   }));
   ClickNamed("Выбрать акцент Studio");Pump();
   Dispatcher.CurrentDispatcher.BeginInvoke(DispatcherPriority.ApplicationIdle,new Action(()=>{
-   var paletteEditor=window.OwnedWindows.Cast<Window>().Single();
+   var paletteEditor=window.ModalHost.TopCard;
+   Check(paletteEditor!=null&&app.Windows.OfType<Window>().Count(w=>w.IsVisible)==1&&window.ModalHost.IsBlurred,"palette editor renders inside blurred in-app modal");
    var inputs=All<TextBox>(paletteEditor).ToArray();
    inputs[5].Text=inputs[0].Text;Click(paletteEditor,"Применить");
    Check(paletteEditor.IsVisible&&StudioPreferences.Current.Theme=="orbital","Custom rejects low-contrast text before committing");
    inputs[5].Text="#EEE8F8";inputs[0].Text="#121022";inputs[7].Text="#51C796";
    Check(!All<TextBlock>(paletteEditor).Any(text=>text.Text.Contains("должен иметь контраст")),"editing the palette clears the previous validation message");
-   Screenshot(paletteEditor,Path.Combine(output,"palette-editor.png"));Click(paletteEditor,"Применить");
+   Screenshot(window,Path.Combine(output,"palette-editor.png"));Click(paletteEditor,"Применить");
   }));
   Click(window,"Редактор палитры…");Pump();
   Check(StudioPreferences.Current.Theme=="custom"&&ColorOf("OrbitBackground")=="#121022"&&ColorOf("OrbitAccent")=="#51C796"&&
@@ -357,7 +363,7 @@ partial class Program {
   settingsTabs.SelectedIndex=1;Pump();
   InDialog("Выбрать акцент меню Runtime",dialog=>{
    All<TextBox>(dialog).First().Text="#AABBDD";
-   Screenshot(dialog,Path.Combine(output,"runtime-accent-picker.png"));Click(dialog,"Применить");
+   Screenshot(window,Path.Combine(output,"runtime-accent-picker.png"));Click(dialog,"Применить");
   });
   Check(MenuAppearance.Resolve(doc.Settings,menu).Accent=="#AABBDD"&&
    Export().Contains((0xFFAABBDDL).ToString())&&ColorOf("OrbitAccent")=="#1267A8","selected menu accent reaches Runtime export independently of Studio");
@@ -369,30 +375,31 @@ partial class Program {
   });
   Check(Export()==runtimeExport&&!Field<bool>("dirty"),"reset removes only the per-menu override");
   Dispatcher.CurrentDispatcher.BeginInvoke(DispatcherPriority.ApplicationIdle,new Action(()=>{
-   var dialog=window.OwnedWindows.Cast<Window>().Single();
+   var dialog=window.ModalHost.TopCard;
+   Check(dialog!=null&&app.Windows.OfType<Window>().Count(w=>w.IsVisible)==1&&window.ModalHost.IsBlurred,"appearance modal renders inside single window with blur");
    try {
     var tabs=All<TabControl>(dialog).Single();
     Check(tabs.Items.Count==3,"redesigned appearance dialog exposes 3 tabs (Style, Effects, Geometry)");
     tabs.SelectedIndex=0;dialog.UpdateLayout();Pump();
-    Screenshot(dialog,Path.Combine(output,"appearance-v33-style.png"));
+    Screenshot(window,Path.Combine(output,"appearance-v33-style.png"));
     All<Button>(dialog).Single(b=>AutomationProperties.GetName(b)=="Стиль карточек: Стекло").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
     All<Button>(dialog).Single(b=>b.Content?.ToString()=="Обои").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
     dialog.UpdateLayout();Pump();
-    Screenshot(dialog,Path.Combine(output,"appearance-v33-glass.png"));
+    Screenshot(window,Path.Combine(output,"appearance-v33-glass.png"));
     tabs.SelectedIndex=1;dialog.UpdateLayout();Pump();
-    Screenshot(dialog,Path.Combine(output,"appearance-v33-effects.png"));
+    Screenshot(window,Path.Combine(output,"appearance-v33-effects.png"));
     tabs.SelectedIndex=2;dialog.UpdateLayout();Pump();
     var angleSlider=All<Slider>(dialog).Single(s=>AutomationProperties.GetName(s)=="Поворот, градусы (ползунок)");
     var angleInput=All<TextBox>(dialog).Single(t=>AutomationProperties.GetName(t)=="Поворот, градусы");
     angleSlider.Value=112;dialog.UpdateLayout();Pump();
     Check(angleInput.Text=="112","Geometry slider updates numeric TextBox live (got '"+angleInput.Text+"')");
-    Screenshot(dialog,Path.Combine(output,"appearance-v33-geometry.png"));
+    Screenshot(window,Path.Combine(output,"appearance-v33-geometry.png"));
     tabs.SelectedIndex=0;dialog.UpdateLayout();Pump();
     All<Button>(dialog).Single(b=>AutomationProperties.GetName(b)=="Стиль карточек: Стандартная").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
     All<Button>(dialog).Single(b=>b.Content?.ToString()=="Тёмный").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
     All<Button>(dialog).Single(b=>AutomationProperties.GetName(b)=="Стиль Runtime: Классический AutoHotPie").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
     dialog.UpdateLayout();Pump();
-    Screenshot(dialog,Path.Combine(output,"appearance-autohotpie.png"));
+    Screenshot(window,Path.Combine(output,"appearance-autohotpie.png"));
     All<Button>(dialog).Single(b=>AutomationProperties.GetName(b)=="Стиль Runtime: Классический Orbinexis").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
     All<ComboBox>(dialog).Single(combo=>AutomationProperties.GetName(combo)=="Пресет или палитра").SelectedValue="signature";
     var canvas=All<Canvas>(dialog).Single(item=>AutomationProperties.GetName(item)=="Предпросмотр Runtime");
@@ -406,11 +413,11 @@ partial class Program {
      shapes.Any(shape=>shape.Fill is SolidColorBrush fill&&fill.Color==accent&&shape.Width<=6&&Centered(shape))&&
      !All<TextBlock>(canvas).Any(label=>label.Text=="Центр"),
      "appearance dialog replaces the center card with the Signature ring and dot in Classic mode");
-    Screenshot(dialog,Path.Combine(output,"appearance-signature-center.png"));
+    Screenshot(window,Path.Combine(output,"appearance-signature-center.png"));
     Check(All<ComboBox>(dialog).Where(combo=>AutomationProperties.GetName(combo) is "Пресет или палитра" or "Форма карточек")
       .All(combo=>combo.Items.Cast<object>().All(item=>!item.ToString().Contains("compact",StringComparison.OrdinalIgnoreCase))),
      "appearance selectors omit the retired radial Compact preset and shape");
-   } finally {dialog.Close();}
+   } finally {window.ModalHost.CloseCard(dialog,false);}
   }));
   Click(window,"Оформление меню…");Pump();
   Navigate("Help");Pump();
@@ -440,10 +447,10 @@ partial class Program {
    "command search toolbar uses a single accessible icon");
   InDialog("Поиск команд",dialog=>{
    var filter=All<TextBox>(dialog).Single();
-   Screenshot(dialog,Path.Combine(output,"search.png"));
+   Screenshot(window,Path.Combine(output,"search.png"));
    filter.Text="Профили";Pump();
    Check(All<ListBox>(dialog).Single().Items.Count>0,"native search field filters the existing results");
-   dialog.Close();
+   window.ModalHost.CloseCard(dialog,false);
   });
   settingsTabs.SelectedIndex=1;Pump();
   Field<CheckBox>("settingsLine").IsChecked=false;Field<CheckBox>("settingsGlow").IsChecked=true;Pump();

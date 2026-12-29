@@ -79,6 +79,8 @@ public sealed partial class StudioWindow : Window {
  readonly TextBox menuName=new();
  readonly TextBlock status=new(){TextWrapping=TextWrapping.Wrap},project=new(){Text="Проект не открыт",TextTrimming=TextTrimming.CharacterEllipsis},details=new(){TextWrapping=TextWrapping.Wrap};
  readonly ComboBox action=new(){DisplayMemberPath="Name"},mode=new(){DisplayMemberPath="Name"};
+ readonly ComboBox triggerModeBox=new(){DisplayMemberPath="Name"},selectionModeBox=new(){DisplayMemberPath="Name"};
+ readonly TextBlock selectionModeHint=new(){TextWrapping=TextWrapping.Wrap,FontSize=11.5,Margin=new Thickness(0,4,0,0)};
  readonly CheckBox execute=new(){Content="Выполнять встроенные команды",IsChecked=true,Margin=new Thickness(0,12,0,8)};
  readonly CheckBox modern=new(){Content="Современное оформление",IsChecked=true,Margin=new Thickness(0,12,0,8)};
  readonly CheckBox highlight=new(){Content="Выделять выбранную карточку",IsChecked=true,Margin=new Thickness(0,0,0,8)};
@@ -88,6 +90,8 @@ public sealed partial class StudioWindow : Window {
  readonly TextBlock menuConflictText=new(){TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,0,0,4)};
  readonly WindowActionFields windowAction=new();
  readonly List<ModeChoice> modes=new(){new(4,"Щелчок · остаётся открытым"),new(1,"Удержание · выбор при отпускании"),new(2,"Отпускание, затем наведение"),new(3,"Выбор наведением")};
+ readonly List<ActionChoice> triggerModes=new(){new("oneshot","Одноразовое нажатие (по умолчанию)"),new("toggle","Переключение (1-е — вкл, 2-е — выкл)"),new("hold","Зажатие (отжал — убрать меню)")};
+ readonly List<ActionChoice> selectionModes=new(){new("click","По клику (по умолчанию)"),new("hover","По наведению"),new("hoverFurther","При наведении дальше (к краю)")};
  readonly List<ActionChoice> actions=new(){new("launchBatch","Запустить BAT / CMD"),new("textSnippet","Вставить шаблон"),new("windowLayout","Управление расположением окна"),new("mediaControl","Управление проигрывателем"),new("none","Без действия"),new("chain","Цепочка действий"),new("conditional","Действие по условию"),new("openFile","Открыть файл"),new("setVolume","Громкость"),new("muteVolume","Отключение звука"),new("waitEvent","Ожидать событие"),new("runScript","AutoHotkey-скрипт с разрешением"),new("sendText","Вставить текст"),new("sendKey","Нажать клавиши"),new("openURL","Открыть сайт"),new("openFolder","Открыть папку"),new("submenu","Подменю (сохранить переход)"),new("switchApplication","Запустить / активировать приложение"),new("launchApplication","Запустить новый экземпляр"),new("activateApplication","Активировать окно"),new("moveWindow","Переместить окно"),new("resizeWindow","Изменить размер окна"),new("mouseClick","Щелчок мыши"),new("menuSelect","Команда меню окна"),new("repeatLastFunction","Повторить действие")};
  bool dirty,loading,invalidArgument;
  [DllImport("user32.dll",CharSet=CharSet.Unicode)]
@@ -121,6 +125,17 @@ public sealed partial class StudioWindow : Window {
   };
   argument.TextChanged+=(_,_)=>{if(!loading&&sectors.SelectedItem is Sector selected) {Guard(()=>{PrepareFieldEdit(argument);UpdateArgument(selected);MarkDirty();});}};
   mode.SelectionChanged+=(_,_)=>{if(!loading&&menus.Current is MenuChoice selected&&mode.SelectedItem is ModeChoice choice){var activation=selected.Key["activationMode"] as JsonObject??new JsonObject();if(selected.Key["activationMode"]==null)selected.Key["activationMode"]=activation;activation["submenuMode"]=choice.Code;activation["pieKeyAction"]="Exit Menu";document.Settings["global"]["enableEscapeKeyMenuCancel"]=true;MarkDirty();}};
+  void SyncModernActivation() {
+   if(loading||menus.Current is not MenuChoice selected)return;
+   string t=(triggerModeBox.SelectedItem as ActionChoice)?.Code??"oneshot";
+   string s=(selectionModeBox.SelectedItem as ActionChoice)?.Code??"click";
+   ProfileRules.WriteActivationModes(selected.Key,t,s);
+   document.Settings["global"]["enableEscapeKeyMenuCancel"]=true;
+   UpdateSelectionModeHint(t,s);
+   MarkDirty();
+  }
+  triggerModeBox.SelectionChanged+=(_,_)=>SyncModernActivation();
+  selectionModeBox.SelectionChanged+=(_,_)=>SyncModernActivation();
   action.SelectionChanged+=(_,_)=>{if(!loading&&sectors.SelectedItem is Sector selected&&action.SelectedItem is ActionChoice choice){selected.Node["function"]=choice.Code;if(choice.Code!="submenu"||selected.Node["params"]?["pieMenuNumber"]==null)selected.Node["params"]=ActionParameters.Defaults(choice.Code);SelectSector();UpdateArgument(selected);MarkDirty();}};
   Closing+=(_,e)=>{if(actionRunning){actionCancellation?.Cancel();e.Cancel=true;return;}try {ReleaseWorkspace(true);if(!ConfirmChanges())e.Cancel=true;else if(menuVisited)RememberSelectedMenu();}catch(Exception error){status.Text=error.Message;e.Cancel=true;}};Closed+=(_,_)=>runtime.Dispose();
   status.Text="Откройте пример или импортируйте настройки. Проекты сохраняются рядом с приложением в Projects.";
@@ -176,7 +191,12 @@ public sealed partial class StudioWindow : Window {
    StudioPreferences.Current.RememberLastProject(next.FilePath);
   if(resetHistory)OfferRecovery();
  }
- void SelectMenu(){EndTextEdit();loading=true;SubmenuReturnState restored=null;try{if(menus.Current is not MenuChoice selected){sectors.ItemsSource=null;deleteSubmenuButton.IsEnabled=false;menuConflictPanel.Visibility=Visibility.Collapsed;RefreshCanvasMenuSwitcher();RefreshSubmenuBreadcrumb();return;}restored=menus.ConsumeRestoredState();deleteSubmenuButton.IsEnabled=SettingsDocument.Array(selected.Key,"pieMenus").IndexOf(selected.Menu)>0;breadcrumb.Text=FormatMenuBreadcrumb(selected);hotkey.Text=HotkeyText.Display(selected.Key["hotkey"]?.ToString());menuName.Text=selected.Key["name"]?.ToString()??"Меню";var code=selected.Key["activationMode"]?["submenuMode"]?.GetValue<int>()??1;mode.SelectedItem=modes.FirstOrDefault(m=>m.Code==code);sectors.ItemsSource=SettingsDocument.Array(selected.Menu,"functions").Select((n,i)=>new Sector(n.AsObject(),i)).ToList();RefreshCanvasMenuSwitcher();RefreshSubmenuBreadcrumb();}finally{loading=false;}if(sectors.Items.Count>0)sectors.SelectedIndex=restored!=null?Math.Clamp(restored.SelectedSector,0,sectors.Items.Count-1):0;if(restored!=null){SetPreviewZoom(restored.Zoom);double scrollTarget=restored.InspectorScroll;Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Loaded,new Action(()=>sectorInspectorScroll?.ScrollToVerticalOffset(scrollTarget)));}RefreshMenuConflict();RefreshSectorInspectorMeta();DrawPreview();}
+ void UpdateSelectionModeHint(string tCode,string sCode) {
+  string tText=tCode switch{"toggle"=>"1-е нажатие запускает, 2-е выключает.","hold"=>"Отпускание клавиши сразу убирает меню Runtime.",_=>"Одно нажатие открывает меню."};
+  string sText=sCode switch{"hover"=>"Наведение на сектор сразу открывает подменю или запускает опцию.","hoverFurther"=>"Наведение подсвечивает опцию, а движение ближе к краю разворачивает подменю или запускает действие.",_=>"Наведение подсвечивает, клик запускает."};
+  selectionModeHint.Text=tText+"\n"+sText;
+ }
+ void SelectMenu(){EndTextEdit();loading=true;SubmenuReturnState restored=null;try{if(menus.Current is not MenuChoice selected){sectors.ItemsSource=null;deleteSubmenuButton.IsEnabled=false;menuConflictPanel.Visibility=Visibility.Collapsed;RefreshCanvasMenuSwitcher();RefreshSubmenuBreadcrumb();return;}restored=menus.ConsumeRestoredState();deleteSubmenuButton.IsEnabled=SettingsDocument.Array(selected.Key,"pieMenus").IndexOf(selected.Menu)>0;breadcrumb.Text=FormatMenuBreadcrumb(selected);hotkey.Text=HotkeyText.Display(selected.Key["hotkey"]?.ToString());menuName.Text=selected.Key["name"]?.ToString()??"Меню";var code=selected.Key["activationMode"]?["submenuMode"]?.GetValue<int>()??1;mode.SelectedItem=modes.FirstOrDefault(m=>m.Code==code);string tCode=ProfileRules.ReadTriggerMode(selected.Key["activationMode"]);string sCode=ProfileRules.ReadSelectionMode(selected.Key["activationMode"]);triggerModeBox.SelectedItem=triggerModes.FirstOrDefault(m=>m.Code==tCode)??triggerModes[0];selectionModeBox.SelectedItem=selectionModes.FirstOrDefault(m=>m.Code==sCode)??selectionModes[0];UpdateSelectionModeHint(tCode,sCode);sectors.ItemsSource=SettingsDocument.Array(selected.Menu,"functions").Select((n,i)=>new Sector(n.AsObject(),i)).ToList();RefreshCanvasMenuSwitcher();RefreshSubmenuBreadcrumb();}finally{loading=false;}if(sectors.Items.Count>0)sectors.SelectedIndex=restored!=null?Math.Clamp(restored.SelectedSector,0,sectors.Items.Count-1):0;if(restored!=null){SetPreviewZoom(restored.Zoom);double scrollTarget=restored.InspectorScroll;Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Loaded,new Action(()=>sectorInspectorScroll?.ScrollToVerticalOffset(scrollTarget)));}RefreshMenuConflict();RefreshSectorInspectorMeta();DrawPreview();}
  void RefreshMenuConflict() {
   if(document==null||menus.Current is not MenuChoice selected||!ProfileRules.Enabled(selected.Key)) {
    menuConflictPanel.Visibility=Visibility.Collapsed;return;
@@ -236,7 +256,7 @@ public sealed partial class StudioWindow : Window {
   ClearRecovery();
   if(!string.IsNullOrEmpty(savedState)&&document.Envelope.ToJsonString()!=savedState)RecordSessionSnapshot();
   savedState=document.Envelope.ToJsonString();dirty=false;Title="Orbinexis Studio";RefreshShellSessionState();status.Text="Сохранено: "+document.FilePath;}
- void EditProfiles(){if(document==null)throw new InvalidOperationException("Откройте проект.");var dialog=new ProfileWindow(document.Settings,runtime,projectDirectory:System.IO.Path.GetDirectoryName(document.FilePath)){Owner=this};if(dialog.ShowDialog()!=true||!dialog.ChangedFrom(document.Settings))return;dialog.ApplyTo(document.Settings);Load(document,false);MarkDirty();status.Text="Профили изменены. Сохраните проект и перезапустите меню, чтобы применить правила.";}
+ void EditProfiles(){if(document==null)throw new InvalidOperationException("Откройте проект.");var dialog=new ProfileWindow(document.Settings,runtime,projectDirectory:System.IO.Path.GetDirectoryName(document.FilePath)){Owner=this};if(StudioModalHost.Show(this,dialog)!=true||!dialog.ChangedFrom(document.Settings))return;dialog.ApplyTo(document.Settings);Load(document,false);MarkDirty();status.Text="Профили изменены. Сохраните проект и перезапустите меню, чтобы применить правила.";}
  internal void GuardStartup(string[] args) {
   bool realStudioExe=string.Equals(Path.GetFileName(Environment.ProcessPath),"Studio.exe",StringComparison.OrdinalIgnoreCase);
   int launchNumber=0;

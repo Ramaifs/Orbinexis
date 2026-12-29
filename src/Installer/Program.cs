@@ -17,7 +17,7 @@ using Microsoft.Win32;
 namespace OrbinexisSetup;
 
 internal static class Program {
- public const string AppVersion="3.3.9";
+ public const string AppVersion="3.4.0";
  public const string DefaultRepoUrl="https://github.com/Ramaifs/Orbinexis";
  const string UninstallRegKey=@"Software\Microsoft\Windows\CurrentVersion\Uninstall\OrbinexisStudio";
  const string AppPathsRegKey=@"Software\Microsoft\Windows\CurrentVersion\App Paths\Orbinexis.exe";

@@ -34,6 +34,6 @@ public sealed partial class StudioWindow {
    }
    if(content.Children.Count==0)content.Children.Add(new TextBlock{Text="По заданным фильтрам темы не найдены."});
   }
-  categories.SelectionChanged+=(_,_)=>Refresh();filter.TextChanged+=(_,_)=>Refresh();Refresh();dialog.ShowDialog();
+  categories.SelectionChanged+=(_,_)=>Refresh();filter.TextChanged+=(_,_)=>Refresh();Refresh();StudioModalHost.Show(this,dialog,closeOnBackdropClick:true);
  }
 }

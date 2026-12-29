@@ -33,8 +33,10 @@ internal sealed class ImageCropWindow : Window {
 
  internal Int32Rect SelectedPixelRect {get;private set;}
 
- internal ImageCropWindow(Window owner,string sourcePath,string title,double? preferredAspect=null) {
-  sourceImage=LoadImageNoLock(sourcePath)??throw new InvalidDataException("Не удалось открыть выбранное изображение.");
+ internal ImageCropWindow(Window owner,string sourcePath,string title,double? preferredAspect=null)
+  :this(owner,LoadImageNoLock(sourcePath),title,preferredAspect){}
+ internal ImageCropWindow(Window owner,BitmapSource bitmap,string title,double? preferredAspect=null) {
+  sourceImage=bitmap??throw new InvalidDataException("Не удалось открыть выбранное изображение.");
   defaultAspect=preferredAspect;
   activeAspect=preferredAspect;
 
@@ -91,12 +93,12 @@ internal sealed class ImageCropWindow : Window {
   var actions=new WrapPanel{HorizontalAlignment=HorizontalAlignment.Right};
   DockPanel.SetDock(actions,Dock.Right);
   var cancelBtn=new Button{Content="Отмена",Padding=new Thickness(14,7,14,7),Margin=new Thickness(0,0,8,0),IsCancel=true};
-  cancelBtn.Click+=(_,_)=>DialogResult=false;
+  cancelBtn.Click+=(_,_)=>StudioModalHost.Close(this,false);
   var applyBtn=new Button{Content="Применить и сохранить",Padding=new Thickness(16,7,16,7),IsDefault=true};
   applyBtn.SetResourceReference(StyleProperty,"OrbitPrimaryButton");
   applyBtn.Click+=(_,_)=>{
    SelectedPixelRect=ComputePixelRect();
-   DialogResult=true;
+   StudioModalHost.Close(this,true);
   };
   actions.Children.Add(cancelBtn);
   actions.Children.Add(applyBtn);
@@ -331,6 +333,11 @@ internal sealed class ImageCropWindow : Window {
 
  internal static Int32Rect CropAndSave(string sourcePath,Int32Rect pixelRect,string destPath,int maxWidth=1920) {
   var src=LoadImageNoLock(sourcePath)??throw new InvalidDataException("Не удалось загрузить исходное изображение.");
+  var cropped=Crop(src,pixelRect,maxWidth);
+  SaveBackground(cropped,destPath);
+  return new Int32Rect(0,0,cropped.PixelWidth,cropped.PixelHeight);
+ }
+ internal static BitmapSource Crop(BitmapSource src,Int32Rect pixelRect,int maxWidth){
   int x=Math.Clamp(pixelRect.X,0,Math.Max(0,src.PixelWidth-1));
   int y=Math.Clamp(pixelRect.Y,0,Math.Max(0,src.PixelHeight-1));
   int w=Math.Clamp(pixelRect.Width<=0?src.PixelWidth-x:pixelRect.Width,1,src.PixelWidth-x);
@@ -340,6 +347,10 @@ internal sealed class ImageCropWindow : Window {
    double scale=(double)maxWidth/cropped.PixelWidth;
    cropped=new TransformedBitmap(cropped,new ScaleTransform(scale,scale));
   }
+  cropped.Freeze();
+  return cropped;
+ }
+ internal static void SaveBackground(BitmapSource cropped,string destPath){
   string dir=System.IO.Path.GetDirectoryName(destPath);
   if(!string.IsNullOrEmpty(dir))Directory.CreateDirectory(dir);
   string tmp=destPath+".tmp";
@@ -347,7 +358,6 @@ internal sealed class ImageCropWindow : Window {
   encoder.Frames.Add(BitmapFrame.Create(cropped));
   using(var fs=File.Create(tmp))encoder.Save(fs);
   File.Move(tmp,destPath,overwrite:true);
-  return new Int32Rect(0,0,cropped.PixelWidth,cropped.PixelHeight);
  }
 
  internal static string PickCropAndSave(Window owner,string title,string destFileName,double? preferredAspect=null,int maxWidth=1920) {
@@ -357,7 +367,7 @@ internal sealed class ImageCropWindow : Window {
   };
   if(picker.ShowDialog(owner)!=true||string.IsNullOrWhiteSpace(picker.FileName))return null;
   var cropper=new ImageCropWindow(owner,picker.FileName,title,preferredAspect);
-  if(cropper.ShowDialog()!=true)return null;
+  if(StudioModalHost.Show(owner,cropper)!=true)return null;
   string destPath=System.IO.Path.Combine(StudioPreferences.DefaultRoot,"Backgrounds",destFileName);
   CropAndSave(picker.FileName,cropper.SelectedPixelRect,destPath,maxWidth);
   return destPath;

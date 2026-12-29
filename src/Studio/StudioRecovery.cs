@@ -79,10 +79,10 @@ public sealed partial class StudioWindow {
   foreach(string label in choices) {
    var button=new Button{Content=label,Margin=new Thickness(0,4,8,0),Padding=new Thickness(10,6,10,6)};
    if(label is "Восстановить" or "Сохранить копию")button.SetResourceReference(StyleProperty,"OrbitPrimaryButton");
-   button.Click+=(_,_)=>{result=label;dialog.Close();};
+   button.Click+=(_,_)=>{result=label;StudioModalHost.Close(dialog,true);};
    actions.Children.Add(button);
   }
-  dialog.ShowDialog();
+  StudioModalHost.Show(this,dialog);
   return result;
  }
  void OfferRecovery() {

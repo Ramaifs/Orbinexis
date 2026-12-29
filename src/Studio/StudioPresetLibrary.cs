@@ -135,14 +135,14 @@ public sealed partial class StudioWindow {
   var importFileBtn=new Button{Content="Импортировать пакет (.ahpprofile.json)…",Padding=new Thickness(12,6,12,6)};
   importFileBtn.Click+=(_,_)=>Guard(()=>{
    var picker=new OpenFileDialog{Filter="Пакет профиля AutoHotPie|*.ahpprofile.json"};
-   if(picker.ShowDialog(dialog)!=true)return;
+   if(picker.ShowDialog(this)!=true)return;
    string dir=Path.GetDirectoryName(document.FilePath);
    EndTextEdit();
    MenuPackage.ImportProfile(document.Settings,picker.FileName,dir);
    Load(document,false);
    MarkDirty();
    status.Text="Пакет профиля импортирован в черновик.";
-   dialog.Close();
+   StudioModalHost.Close(dialog,true);
   });
   footer.Children.Add(importFileBtn);
   DockPanel.SetDock(footer,Dock.Bottom);
@@ -203,7 +203,7 @@ public sealed partial class StudioWindow {
     HorizontalAlignment=HorizontalAlignment.Left,
     Margin=new Thickness(0,14,0,0)
    };
-   installBtn.Click+=(_,_)=>Guard(()=>{InstallBuiltInPreset(preset);dialog.Close();});
+   installBtn.Click+=(_,_)=>Guard(()=>{InstallBuiltInPreset(preset);StudioModalHost.Close(dialog,true);});
    detailPanel.Children.Add(installBtn);
   }
 
@@ -214,5 +214,5 @@ public sealed partial class StudioWindow {
   return dialog;
  }
 
- void OpenPresetLibraryDialog()=>CreatePresetLibraryDialog().ShowDialog();
+ void OpenPresetLibraryDialog()=>StudioModalHost.Show(this,CreatePresetLibraryDialog(),closeOnBackdropClick:true);
 }

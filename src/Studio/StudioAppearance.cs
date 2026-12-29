@@ -14,7 +14,7 @@ public sealed partial class StudioWindow {
   var owner=selected?.Key?.Parent?.Parent;
   int index=owner==null?0:Math.Max(0,profiles.IndexOf(owner));
   var dialog=new MenuAppearanceWindow(document.Settings,Path.GetDirectoryName(document.FilePath),scope,index,selected,initialTab){Owner=this};
-  if(dialog.ShowDialog()!=true||!dialog.Changed)return;
+  if(StudioModalHost.Show(this,dialog)!=true||!dialog.Changed)return;
   MarkDirty();RefreshSectorInspectorMeta();DrawPreview();RefreshStudioSettings();
   status.Text="Оформление применено к черновику. Сохраните проект и перезапустите меню.";
  }

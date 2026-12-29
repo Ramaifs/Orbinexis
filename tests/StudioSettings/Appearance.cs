@@ -28,16 +28,17 @@ partial class Program {
    AutomationProperties.GetName(button)==caption).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
   T ByName<T>(DependencyObject dialog,string name) where T:DependencyObject=>
    All<T>(dialog).Single(control=>AutomationProperties.GetName(control)==name);
-  void Visit(Action open,Action<Window> test,string title="Оформление меню") {
+  void Visit(Action open,Action<FrameworkElement> test,string title="Оформление меню") {
    bool entered=false;
    Exception failure=null;
    var operation=Dispatcher.CurrentDispatcher.BeginInvoke(DispatcherPriority.ApplicationIdle,new Action(()=>{
-    var dialog=app.Windows.OfType<Window>().SingleOrDefault(item=>item.Title==title&&item.IsVisible);
+    var dialog=window.ModalHost.FindCard(t=>t==title);
     if(dialog==null)return;
     entered=true;
+    Check(app.Windows.OfType<Window>().Count(w=>w.IsVisible)==1&&window.ModalHost.IsBlurred,$"{title} opens inside blurred StudioModalHost with single OS window");
     try {test(dialog);}
     catch(Exception exception){failure=exception;}
-    finally {if(dialog.IsVisible)dialog.Close();}
+    finally {window.ModalHost.CloseCard(dialog,false);}
    }));
    open();operation.Abort();
    if(failure!=null)throw failure;
@@ -76,12 +77,12 @@ partial class Program {
     (string)ByName<ComboBox>(dialog,"Линия выбора").SelectedValue=="false","zero and false survive changing the preview menu");
    var fields=ByName<ScrollViewer>(dialog,"Параметры оформления");
    Check(fields.TranslatePoint(new Point(),dialog).X<canvas.TranslatePoint(new Point(),dialog).X,"preview appears to the right of appearance controls");
-   Screenshot(dialog,Path.Combine(output,"appearance.png"));
-   dialog.Width=710;dialog.Height=540;Pump();
+   Screenshot(window,Path.Combine(output,"appearance.png"));
+   window.ModalHost.ResizeTop(710,540);Pump();
    var apply=All<Button>(dialog).Single(button=>button.Content?.ToString()=="Применить");
    Check(apply.TranslatePoint(new Point(0,apply.ActualHeight),dialog).Y<=dialog.ActualHeight&&
     canvas.ActualWidth>0,"narrow dialog retains actions and preview");
-   Screenshot(dialog,Path.Combine(output,"appearance-narrow.png"));
+   Screenshot(window,Path.Combine(output,"appearance-narrow.png"));
    Click(dialog,"Применить");
   });
   Check((string)profiles[1]["studioProfile"]["menuAppearance"]["accent"]=="#58B6FF"&&
@@ -104,6 +105,7 @@ partial class Program {
   void EditFromProfiles(bool accept) {
    Visit(()=>Call("EditProfiles"),profileWindow=>{
     Visit(()=>Click(profileWindow,"Оформление профиля…"),dialog=>{
+     Check(window.ModalHost.Depth==2&&app.Windows.OfType<Window>().Count(w=>w.IsVisible)==1&&window.ModalHost.IsBlurred,"nested modals stack inside single blurred host");
      var scope=ByName<ListBox>(dialog,"Уровень оформления");
      Check(scope.SelectedIndex==1,"profile editor opens the unified screen at profile scope");
      scope.SelectedIndex=0;

@@ -160,9 +160,7 @@ internal static class OcrPackages {
  static readonly HttpClient client=new();
  static readonly SemaphoreSlim gate=new(1,1);
  internal static async Task Install(string code,IProgress<string> progress,CancellationToken ct){
-  var m=catalog[code];
   await gate.WaitAsync(ct);
-  string temp=FileOf(m)+"."+Guid.NewGuid()+".part";
   try{
    var diskCheck=CheckPreflight([code],pythonCheck:()=>true);
    if(!diskCheck.DiskSpaceOk)throw new IOException(diskCheck.Summary);
@@ -183,7 +181,16 @@ internal static class OcrPackages {
     await Run(Python,"-I","-c","import tesserocr,rapidocr_onnxruntime");
     File.WriteAllText(Path.Combine(Root,"ready"),"1");
    }
-   Directory.CreateDirectory(Data);
+   await DownloadModel(code,Data,progress,ct);
+  }finally{gate.Release();}
+ }
+ internal static async Task DownloadModel(string code,string directory,IProgress<string> progress,CancellationToken ct){
+  var m=catalog[code];
+  string target=Path.Combine(directory,m.Name+".traineddata");
+  string temp=target+"."+Guid.NewGuid()+".part";
+  try{
+   ct.ThrowIfCancellationRequested();
+   Directory.CreateDirectory(directory);
    using var input=await client.GetStreamAsync($"https://raw.githubusercontent.com/tesseract-ocr/tessdata_fast/4.1.0/{m.Name}.traineddata",ct);
    using(var output=File.Create(temp)){
     var buf=new byte[65536];
@@ -197,8 +204,8 @@ internal static class OcrPackages {
    using(var file=File.OpenRead(temp))
     if(Convert.ToHexString(await SHA256.HashDataAsync(file,ct))!=m.Hash)throw new IOException("Контрольная сумма модели не совпала.");
    ct.ThrowIfCancellationRequested();
-   File.Move(temp,FileOf(m),true);
-  }finally{gate.Release();if(File.Exists(temp))File.Delete(temp);}
+   File.Move(temp,target,true);
+  }finally{if(File.Exists(temp))File.Delete(temp);}
  }
  static string Marker=>Path.Combine(TranslationModels.Root,"clear-cache");
  internal static string CacheAckPath=>Path.Combine(TranslationModels.Root,"clear-cache.ack");
@@ -225,8 +232,10 @@ internal static class OcrPackages {
            where File.Exists(path) select path;
   return files.Concat(audio).Concat(opus).Where(f=>File.GetLastWriteTimeUtc(f)<cutoff).ToArray();
  }
- internal static void Controls(Panel list,TextBlock state){
-  list.Children.Add(TranslatorSurface.Text("Языки OCR для картинок · Local для экрана",13,true,"OrbitMuted"));
+ internal static void Controls(Panel list,TextBlock state,Action installed=null){
+  var title=TranslatorSurface.Text("",15,true);title.Margin=new(0,14,0,4);
+  list.Children.Add(title);
+  list.Children.Add(TranslatorSurface.Text("Скачайте язык исходного текста. Если вы его не знаете, скачайте все языки и выберите «Авто» для изображения.",12,false,"OrbitMuted"));
   var storageHeader=new DockPanel{Margin=new(0,4,0,4)};
   var openFolderBtn=new Button{Content="Открыть папку",Padding=new(9,3,9,3),FontSize=11.5,MinHeight=26};
   System.Windows.Automation.AutomationProperties.SetName(openFolderBtn,"Открыть папку хранилища переводчика");
@@ -239,42 +248,103 @@ internal static class OcrPackages {
   DockPanel.SetDock(openFolderBtn,Dock.Right);
   storageHeader.Children.Add(openFolderBtn);
   storageHeader.Children.Add(TranslatorSurface.Text("Кэш переводов и языковые пакеты OCR",13,true));
-  list.Children.Add(storageHeader);
+  var storage=new StackPanel();storage.Children.Add(storageHeader);
   var storageInfo=TranslatorSurface.Text("",12,false,"OrbitMuted");
-  list.Children.Add(storageInfo);
+  storage.Children.Add(storageInfo);
   void UpdateStorageInfo() {
    var s=GetStorageBreakdown();
    string engText=s.EngineInstalled?$"{s.EngineBytes/1048576d:F1} МиБ (установлен)":"не установлен (~341 МиБ на диске, трафик ~125 МиБ)";
    string modText=$"{s.InstalledModelCount} шт. · {s.ModelsBytes/1048576d:F1} МиБ";
    storageInfo.Text=$"Папка пакетов: {TranslationModels.Root}\nБиблиотеки OCR (Python/RapidOCR): {engText}\nЯзыковые модели (tessdata): {modText}";
   }
-  UpdateStorageInfo();
-  var row=new DockPanel{Margin=new(0,6,0,10)};
-  var button=new Button{MinWidth=105,Padding=new(10,4,10,4)};
-  System.Windows.Automation.AutomationProperties.SetName(button,"Загрузить или переустановить языковой пакет OCR");
-  var combo=new ComboBox{ItemsSource=TranslatorLanguages.Catalog.Select(l=>$"{l.Name} · {catalog[l.Code].Size/1048576d:F1} МиБ").ToArray(),SelectedIndex=0,Margin=new(0,0,8,0)};
-  System.Windows.Automation.AutomationProperties.SetName(combo,"Выбор языка OCR для загрузки");
-  string Code()=>TranslatorLanguages.Catalog[combo.SelectedIndex].Code;
-  void Refresh(){button.Content=Ready(Code())?"Переустановить":"Загрузить";UpdateStorageInfo();}
-  combo.SelectionChanged+=(_,_)=>{if(combo.SelectedIndex>=0)Refresh();};
+  var filters=new DockPanel{Margin=new(0,8,0,8)};
+  var only=new CheckBox{Content="Установленные",VerticalAlignment=VerticalAlignment.Center,Margin=new(8,0,0,0)};
+  DockPanel.SetDock(only,Dock.Right);filters.Children.Add(only);
+  var query=new TextBox{ToolTip="Название языка или код, например zh"};
+  System.Windows.Automation.AutomationProperties.SetName(query,"Поиск языковых пакетов");
+  filters.Children.Add(query);
+  var all=new Button{Padding=new(12,7,12,7),HorizontalAlignment=HorizontalAlignment.Left};
+  all.SetResourceReference(FrameworkElement.StyleProperty,"OrbitPrimaryButton");
+  all.Margin=new(0,9,0,0);
+  var status=TranslatorSurface.Text("",12,true);
+  status.Margin=new(0,6,0,6);
+  list.Children.Add(all);list.Children.Add(status);
+  list.Children.Add(TranslatorSurface.Text("Поиск по названию или коду",12,false,"OrbitMuted"));
+  list.Children.Add(filters);
+  var rows=new StackPanel();
+  list.Children.Add(rows);
   CancellationTokenSource active=null;
-  button.Click+=async (_,_)=>{
+  string failed=null;
+  string[] Missing()=>catalog.Where(x=>!Ready(x.Key)).Select(x=>x.Key).ToArray();
+  async Task Fetch(string[] codes){
    if(active!=null){active.Cancel();return;}
-   string code=Code();
-   var pre=CheckPreflight([code]);
-   if(!pre.Ok){state.Text="Проверка перед установкой: "+pre.Summary;return;}
+   if(codes.Length==0)return;
    using var work=new CancellationTokenSource();
-   active=work;combo.IsEnabled=false;button.Content="Отмена";
+   active=work;
+   string current=codes[0];
    try{
-    state.Text=pre.Summary;
-    await Install(code,new Progress<string>(s=>{if(active==work)state.Text=s;}),work.Token);
-    state.Text="Пакет установлен · "+TranslatorLanguages.Find(code).Name;
-   }catch(OperationCanceledException){state.Text="Загрузка отменена.";}
-   catch(Exception e){state.Text="Ошибка установки OCR · "+e.Message;}
-   finally{active=null;combo.IsEnabled=true;Refresh();}
-  };
-  Refresh();DockPanel.SetDock(button,Dock.Right);
-  row.Children.Add(button);row.Children.Add(combo);list.Children.Add(row);
+    var pre=CheckPreflight(codes);
+    if(!pre.DiskSpaceOk){status.Text=pre.Summary;return;}
+    if((!Engine||codes.Length>1)&&MessageBox.Show(
+      $"Языков для загрузки · {codes.Length}\nТрафик ≈ {pre.DownloadTrafficBytes/1048576d:F1} МиБ. Свободное место с запасом ≈ {pre.RequiredDiskBytes/1048576d:F0} МиБ.\n"+
+      (pre.PythonReady?"":"Дополнительно будет установлен Python 3.12 (около 26 МиБ).\n")+"Начать загрузку?",
+      "Языки для изображений",MessageBoxButton.YesNo,MessageBoxImage.Question,MessageBoxResult.No)!=MessageBoxResult.Yes)return;
+    failed=null;Refresh();all.BringIntoView();
+    int completed=0;
+    foreach(string code in codes){
+     current=code;
+     string label=$"{++completed} из {codes.Length} · {TranslatorLanguages.Find(code).Name} · ";
+     status.Text=label+"Подготовка…";
+     await Install(code,new Progress<string>(text=>{if(active==work&&current==code)status.Text=label+text;}),work.Token);
+     installed?.Invoke();
+     Refresh();
+    }
+    status.Text="Готово. Установлено языков за этот раз · "+completed;
+   }catch(OperationCanceledException){status.Text="Загрузка отменена. Установленные языки сохранены.";}
+   catch(Exception e){failed=current;status.Text=TranslatorLanguages.Find(current).Name+" · "+e.Message;}
+   finally{active=null;Refresh();}
+  }
+  void Refresh(bool rescan=true){
+   if(rescan)UpdateStorageInfo();
+   string[] remaining=Missing();
+   title.Text=$"Языки распознавания   ·   установлено {catalog.Count-remaining.Length} из {catalog.Count}";
+   all.Content=active!=null?"Отменить загрузку":remaining.Length==0?"Все языки установлены":$"Скачать все · {remaining.Sum(c=>catalog[c].Size)/1048576d:F1} МиБ"+(Engine?"":" + движок");
+   all.IsEnabled=active!=null||remaining.Length>0;
+   string term=query.Text.Trim();
+   rows.Children.Clear();
+   foreach(var lang in TranslatorLanguages.Catalog){
+    string code=lang.Code;
+    var model=catalog[code];
+    bool ready=Ready(code);
+    if(only.IsChecked==true&&!ready||!lang.Name.Contains(term,StringComparison.OrdinalIgnoreCase)&&!code.Contains(term,StringComparison.OrdinalIgnoreCase))continue;
+    var row=new DockPanel{Margin=new(0,6,0,6)};
+    string action=ready?"Удалить":failed==code?"Повторить":"Скачать";
+    var button=TranslatorSurface.ActionButton(ready?"close":"download",action,async ()=>{
+     if(active!=null)return;
+     if(!Ready(code)){await Fetch([code]);return;}
+     try{Remove("Язык распознавания · "+lang.Name,[FileOf(model)]);status.Text=state.Text;}
+     catch(Exception e){status.Text=e.Message;}
+    },tip:action+" · "+lang.Name,iconSize:15);
+    System.Windows.Automation.AutomationProperties.SetName(button,action+" · "+lang.Name);
+    button.IsEnabled=active==null;
+    DockPanel.SetDock(button,Dock.Right);row.Children.Add(button);
+    var info=new StackPanel();
+    info.Children.Add(TranslatorSurface.Text(lang.Name+"   ·   "+code.ToUpperInvariant(),13.5,true));
+    info.Children.Add(TranslatorSurface.Text($"{model.Size/1048576d:F1} МиБ"+(ready?"   ✓ Установлен":""),12,false,ready?"TranslatorMint":"OrbitMuted"));
+    row.Children.Add(info);
+    rows.Children.Add(row);rows.Children.Add(TranslatorSurface.Rule());
+   }
+   if(rows.Children.Count==0){
+    rows.Children.Add(TranslatorSurface.Text("Подходящих пакетов нет.",13));
+    rows.Children.Add(TranslatorSurface.Button("Сбросить фильтры",()=>{query.Clear();only.IsChecked=false;}));
+   }
+  }
+  all.Click+=async (_,_)=>await Fetch(Missing());
+  query.TextChanged+=(_,_)=>Refresh(false);
+  only.Checked+=(_,_)=>Refresh(false);only.Unchecked+=(_,_)=>Refresh(false);
+  rows.IsVisibleChanged+=(_,_)=>{if(rows.IsVisible)Refresh();};
+  Refresh();
+  list.Children.Add(storage);
   var cleanup=new WrapPanel();
   list.Children.Add(cleanup);
   void ActionButton(string caption,Action action){
@@ -287,6 +357,7 @@ internal static class OcrPackages {
    cleanup.Children.Add(b);
   }
   void Remove(string title,string[] files){
+   state.Text="";
    var existing=files.Where(File.Exists).ToArray();
    if(existing.Length==0){state.Text="Нет файлов для удаления.";return;}
    double size=existing.Sum(f=>new FileInfo(f).Length)/1048576d;
@@ -294,7 +365,6 @@ internal static class OcrPackages {
    foreach(string file in existing)File.Delete(file);
    Refresh();state.Text=$"Удалено файлов · {existing.Length}. Освобождено {size:F2} МиБ.";
   }
-  ActionButton("Удалить язык",()=>Remove("OCR · "+TranslatorLanguages.Find(Code()).Name,[FileOf(catalog[Code()])]));
   ActionButton("Удалить все языки",()=>Remove("Все языковые пакеты OCR. Движок останется",catalog.Values.Select(FileOf).ToArray()));
   ActionButton("Удалить весь локальный OCR",()=>{
    var s=GetStorageBreakdown();

@@ -108,7 +108,9 @@ internal sealed class TranslatorOverlay : Window {
   onSelectHistory=selectHistoryAction;
  }
 
+ double patternOpacity=.7;
  internal void SetBackgroundImage(string path,double opacity) {
+  patternOpacity=Math.Clamp(opacity,0.08,.85);
   double clamped=Math.Clamp(opacity<=0?0.32:opacity,0.08,0.85);
   if(string.IsNullOrWhiteSpace(path)||!System.IO.File.Exists(path)) {
    lastBgPath=null;
@@ -701,6 +703,24 @@ internal sealed class TranslatorOverlay : Window {
 
   bool light=theme=="light";
   ApplyColors(light);
+  var palette=TranslationCardTheme.Find(theme);
+  frame.Background=palette.Surface;
+  topCaret.Fill=bottomCaret.Fill=palette.Surface;
+  if(lastBgPath==null){
+   overlayBgLayer.Background=palette.Pattern;
+   overlayBgLayer.Visibility=palette.Pattern==null?Visibility.Collapsed:Visibility.Visible;
+   overlayBgLayer.Opacity=patternOpacity;
+  }
+  providerLabel.Effect=null;
+  if(palette.Pattern!=null||lastBgPath!=null) {
+   if(lastBgPath!=null){
+    providerLabel.Foreground=light?Brush("#212133"):Brush("#F4F4FB");
+    providerLabel.Effect=new DropShadowEffect{BlurRadius=4,ShadowDepth=0,Opacity=.95,Color=light?Colors.White:Colors.Black};
+   }
+   resultCard.Background=Brush(light?"#E8F5F1FF":"#B7161427");
+   original.Background=Brush(light?"#E8F1F1F8":"#AF171723");
+   topCaret.Stroke=bottomCaret.Stroke=frame.BorderBrush=resultCard.BorderBrush=Brush(palette.Accent);
+  }
 
   bool showVariants=(hasResult||translations.Count>0)&&tones&&!compact;
   if(!activeTones.SequenceEqual(supportedTones)) {

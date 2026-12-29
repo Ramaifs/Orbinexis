@@ -288,15 +288,14 @@ public sealed partial class StudioWindow {
   var dialog=CatalogWindow("Все команды",510,570);StudioTheme.Apply(dialog);
   var list=new StackPanel{Margin=new Thickness(16)};
   dialog.Content=InspectorScroll(list);
-  dialog.PreviewKeyDown+=(_,e)=>{if(e.Key==Key.Escape){e.Handled=true;dialog.Close();}};
   foreach(var action in HomeActionCatalog()) {
-   var button=Command(list,"",()=>{dialog.Close();Guard(action.Run);});
+   var button=Command(list,"",()=>{StudioModalHost.Close(dialog,true);Guard(action.Run);});
    button.Content=HomeActionSummary(action);
    button.HorizontalContentAlignment=HorizontalAlignment.Stretch;
    button.IsEnabled=!action.NeedsProject||document!=null;
    AutomationProperties.SetName(button,action.Caption);
   }
-  dialog.ShowDialog();
+  StudioModalHost.Show(this,dialog,closeOnBackdropClick:true);
  }
  void OpenHomeActions() {
   var dialog=CatalogWindow("Закреплённые команды",626,616);StudioTheme.Apply(dialog);
@@ -375,11 +374,11 @@ public sealed partial class StudioWindow {
    } catch(Exception e)when(e is IOException or UnauthorizedAccessException) {
     hint.Text="Сохранение не удалось. "+e.Message;return;
    }
-   dialog.Close();Navigate(StudioPage.Home);
+   StudioModalHost.Close(dialog,true);Navigate(StudioPage.Home);
   });
   DockPanel.SetDock(save,Dock.Right);save.SetResourceReference(StyleProperty,"OrbitPrimaryButton");
-  var cancel=Command(foot,"Отмена",dialog.Close);cancel.IsCancel=true;DockPanel.SetDock(cancel,Dock.Right);
-  dialog.ShowDialog();
+  var cancel=Command(foot,"Отмена",()=>StudioModalHost.Close(dialog,false));cancel.IsCancel=true;DockPanel.SetDock(cancel,Dock.Right);
+  StudioModalHost.Show(this,dialog);
  }
  Border launchShortcutSection;
  Button launchShortcutButton;
@@ -428,7 +427,7 @@ public sealed partial class StudioWindow {
   }
   var runtimeShortcut=new DockPanel();var keyRow=ShortcutKeys(HotkeyText.Display(menus.Current?.Key?["hotkey"]?.ToString()??""));DockPanel.SetDock(keyRow,Dock.Right);runtimeShortcut.Children.Add(keyRow);
   runtimeShortcut.Children.Add(new TextBlock{Text="Запуск выбранного меню Runtime",TextWrapping=TextWrapping.Wrap,VerticalAlignment=VerticalAlignment.Center});var runtimeCard=Card(runtimeShortcut,"OrbitSurface");runtimeCard.Padding=new Thickness(14);panel.Children.Add(runtimeCard);
-  var close=new WrapPanel{HorizontalAlignment=HorizontalAlignment.Right,Margin=new Thickness(0,14,0,0)};panel.Children.Add(close);Command(close,"Закрыть",dialog.Close).IsCancel=true;dialog.ShowDialog();
+  var close=new WrapPanel{HorizontalAlignment=HorizontalAlignment.Right,Margin=new Thickness(0,14,0,0)};panel.Children.Add(close);Command(close,"Закрыть",()=>StudioModalHost.Close(dialog,false)).IsCancel=true;StudioModalHost.Show(this,dialog,closeOnBackdropClick:true);
  }
  void OpenLaunchHotkeySettings() {
   Navigate(StudioPage.Settings);settingsTabs.SelectedIndex=1;

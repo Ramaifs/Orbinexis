@@ -5,13 +5,31 @@
 namespace Studio;
 #pragma warning disable WPF0001
 
-public sealed class ProfileWindow : WorkspaceEditorWindow {
+public sealed partial class ProfileWindow : WorkspaceEditorWindow {
  readonly JsonObject settings;
  readonly RuntimeSession runtime;
  readonly string projectDirectory;
  readonly ListBox profiles=new();
  readonly TextBlock summaryHint=new(){TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,12,0,16)};
- readonly TextBlock ruleValue=new(){FontSize=12,TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,4,0,0)};
+ readonly StackPanel rulePage=new(),keyPage=new(),testPage=new(),conditionRows=new(),appEditor=new();
+ readonly WrapPanel nav=new();
+ readonly TextBox simClass=new();
+ readonly Expander rankPanel=new();
+ readonly Button commonMode=new(),appMode=new();
+ readonly TextBlock rankCaption=new();
+ readonly TextBlock gateExample=new(){TextWrapping=TextWrapping.Wrap,Margin=new(0,6,0,0)};
+ readonly DockPanel profileHead=new(){Margin=new(0,0,0,8)};
+ readonly Button checkSectionBtn=new(){HorizontalContentAlignment=HorizontalAlignment.Stretch,Padding=new Thickness(12,10,12,10)};
+ readonly CheckBox profileTriggerToggle=new(){Content="Вызывать профиль клавишей поверх любых окон"};
+ readonly Button profileTriggerCaptureBtn=new(){Padding=new Thickness(14,7,14,7),MinHeight=34,FontWeight=FontWeights.SemiBold};
+ readonly ComboBox profileTriggerModeBox=new(){ItemsSource=new[]{"Одноразовое нажатие (по умолчанию)","Переключение (1-е — вкл, 2-е — выкл)","Зажатие (отжал — убрать меню Runtime)"}};
+ readonly TextBlock profileTriggerExample=new(){TextWrapping=TextWrapping.Wrap,FontSize=12,Margin=new Thickness(0,6,0,0)};
+ readonly StackPanel profileTriggerDetails=new(){Margin=new Thickness(0,8,0,0)};
+ bool capturingProfileTrigger,checkingMode;
+ string currentProfileTriggerKey="";
+ int activeProfileTab;
+ Button clearConditionBtn;
+ Action updateRow;
  readonly TextBlock profileType=new(){FontSize=11.5,Padding=new Thickness(9,5,9,5),VerticalAlignment=VerticalAlignment.Center};
  static string Rules(JsonNode profile) {
   string baseRules=string.Join(", ",SettingsDocument.Array(profile,"ahkHandles").Select(h=>h.ToString().Replace("ahk_exe ","").Replace("ahk_group regApps","Для всех приложений")));
@@ -24,7 +42,7 @@ public sealed class ProfileWindow : WorkspaceEditorWindow {
 
  readonly TextBox name=new(),handles=new(){AcceptsReturn=true,MinHeight=65},priority=new(),report=new(){IsReadOnly=true,AcceptsReturn=true,TextWrapping=TextWrapping.Wrap,VerticalScrollBarVisibility=ScrollBarVisibility.Auto,MinHeight=170};
  readonly CheckBox enabled=new(){Content="Профиль включён"};
- readonly CheckBox enableKeyToggle=new(){Content="Включать профиль по клавише"};
+ readonly CheckBox enableKeyToggle=new(){Content="Использовать дополнительную клавишу"};
  readonly CheckBox enableKeyPassThrough=new(){Content="Передавать обычное действие клавиши"};
  readonly ComboBox enableKeyMode=new(){ItemsSource=new[]{"Переключение (нажал — вкл/выкл)","Удержание (пока клавиша нажата)"}};
  readonly Button enableKeyCaptureBtn=new(){Padding=new Thickness(14,7,14,7),MinHeight=34,FontWeight=FontWeights.SemiBold};
@@ -63,11 +81,11 @@ public sealed class ProfileWindow : WorkspaceEditorWindow {
  JsonArray Items=>SettingsDocument.Array(settings,"appProfiles");
  internal int SelectedProfileIndex=>profiles.SelectedIndex;
  public ProfileWindow(JsonObject source,RuntimeSession session,int initialIndex=0,string projectDirectory=null) {
-  StudioTheme.UseSwitch(enabled,enableKeyToggle,enableKeyPassThrough);
+  StudioTheme.UseSwitch(enabled,enableKeyToggle,enableKeyPassThrough,profileTriggerToggle);
   settings=(JsonObject)source.DeepClone();runtime=session;this.projectDirectory=projectDirectory;
   ThemeMode=ThemeMode.Dark;StudioTheme.Apply(this);
   MinWidth=600;MinHeight=460;
-  Width=Math.Min(900,Math.Max(MinWidth,SystemParameters.WorkArea.Width-24));
+  Width=Math.Min(1120,Math.Max(MinWidth,SystemParameters.WorkArea.Width-24));
   Height=Math.Min(830,Math.Max(MinHeight,SystemParameters.WorkArea.Height-24));
   ResizeMode=ResizeMode.CanResize;
   Title="Профили и диагностика";
@@ -96,7 +114,7 @@ public sealed class ProfileWindow : WorkspaceEditorWindow {
    return c;
   }
 
-  var columns=new Grid();columns.ColumnDefinitions.Add(new(){Width=new GridLength(.8,GridUnitType.Star)});columns.ColumnDefinitions.Add(new(){Width=new GridLength(17)});columns.ColumnDefinitions.Add(new(){Width=new GridLength(1.35,GridUnitType.Star)});columns.RowDefinitions.Add(new(){Height=GridLength.Auto});columns.RowDefinitions.Add(new());var pageScroll=new ScrollViewer{Content=columns,VerticalScrollBarVisibility=ScrollBarVisibility.Auto,HorizontalScrollBarVisibility=ScrollBarVisibility.Disabled};shell.Children.Add(pageScroll);
+  var columns=new Grid();columns.ColumnDefinitions.Add(new(){Width=new GridLength(.58,GridUnitType.Star)});columns.ColumnDefinitions.Add(new(){Width=new GridLength(17)});columns.ColumnDefinitions.Add(new(){Width=new GridLength(1.35,GridUnitType.Star)});columns.RowDefinitions.Add(new(){Height=GridLength.Auto});columns.RowDefinitions.Add(new());var pageScroll=new ScrollViewer{Content=columns,VerticalScrollBarVisibility=ScrollBarVisibility.Auto,HorizontalScrollBarVisibility=ScrollBarVisibility.Disabled};shell.Children.Add(pageScroll);
   var leftInner=new DockPanel();
   var leftTitle=new TextBlock{Text="Мои профили",FontSize=18,FontWeight=FontWeights.SemiBold,Margin=new Thickness(2,0,0,8),Opacity=0.78};
   leftTitle.SetResourceReference(TextBlock.ForegroundProperty,"OrbitText");
@@ -104,25 +122,54 @@ public sealed class ProfileWindow : WorkspaceEditorWindow {
   var tools=new WrapPanel{Margin=new Thickness(0,10,0,0)};DockPanel.SetDock(tools,Dock.Bottom);leftInner.Children.Add(tools);
   profiles.BorderThickness=new Thickness(0);profiles.Background=System.Windows.Media.Brushes.Transparent;
   ScrollViewer.SetHorizontalScrollBarVisibility(profiles,ScrollBarVisibility.Disabled);
+  var listRows=new Dictionary<int,ContentControl>();
+  FrameworkElement ProfileRow(int index){
+   var item=Items[index];
+   bool current=ReferenceEquals(item,selected);
+   string rules=current?handles.Text.Replace("\r","").Replace("\n",", ").Replace("ahk_exe ","").Replace(CommonHandle,"Общий профиль"):Rules(item);
+   bool common=rules.Contains("Общий профиль")||rules.Contains("Для всех приложений");
+   if(common&&item["studioProfile"]?["when"]!=null)rules="По условиям окна";
+   bool on=current?enabled.IsChecked==true:ProfileRules.Enabled(item);
+   return WorkspaceGlyphs.Row(current?name.Text:item["name"]?.ToString(),string.IsNullOrWhiteSpace(rules)?"Выберите приложение":rules,
+    common?"Слои":"Профиль",common?"#74DDBB":"#93BDFF",on?"›":"Выкл");
+  }
   profiles.ItemTemplate=WorkspaceGlyphs.Template(value=>{
-   var c=(Choice)value;var p=Items[c.Index];string rules=Rules(p);bool common=rules.Contains("Для всех приложений");
-   return WorkspaceGlyphs.Row(p["name"]?.ToString(),rules,common?"Слои":"Профиль",common?"#74DDBB":"#93BDFF",ProfileRules.Enabled(p)?"›":"Выкл");
+   int index=((Choice)value).Index;
+   return listRows[index]=new ContentControl{Content=ProfileRow(index),HorizontalContentAlignment=HorizontalAlignment.Stretch};
   });
+  void UpdateRow(){
+   if(!loading&&selected!=null&&listRows.TryGetValue(Items.IndexOf(selected),out var row))row.Content=ProfileRow(Items.IndexOf(selected));
+  }
+  name.TextChanged+=(_,_)=>UpdateRow();
+  handles.TextChanged+=(_,_)=>UpdateRow();
+  enabled.Checked+=(_,_)=>UpdateRow();enabled.Unchecked+=(_,_)=>UpdateRow();
+  updateRow=UpdateRow;
   leftInner.Children.Add(profiles);
-  profiles.MinHeight=55;profiles.MaxHeight=220;
-  var profileLibrary=SectionCard(leftInner,new Thickness(0,0,0,17));
-  var leftStack=new StackPanel();leftStack.Children.Add(profileLibrary);Grid.SetRowSpan(leftStack,2);columns.Children.Add(leftStack);
+  profiles.MinHeight=55;profiles.MaxHeight=390;
+  var profileLibrary=SectionCard(leftInner,new Thickness(0,0,0,12));
+  var leftStack=new StackPanel();leftStack.Children.Add(profileLibrary);
+  var checkSectionTitle=new TextBlock{Text="ДИАГНОСТИКА",FontSize=11,FontWeight=FontWeights.SemiBold,Margin=new Thickness(4,2,0,6),Opacity=0.68};
+  checkSectionTitle.SetResourceReference(TextBlock.ForegroundProperty,"OrbitMuted");
+  leftStack.Children.Add(checkSectionTitle);
+  checkSectionBtn.Content=WorkspaceGlyphs.Row("Проверка","Симуляция окна и живая диагностика","Поиск","#74DDBB","›");
+  AutomationProperties.SetName(checkSectionBtn,"Проверка");
+  checkSectionBtn.ToolTip="Проверить, какой профиль сработает для окна, и посмотреть диагностику Runtime";
+  checkSectionBtn.SetResourceReference(Control.BackgroundProperty,"OrbitSurface");
+  checkSectionBtn.SetResourceReference(Control.BorderBrushProperty,"OrbitStroke");
+  checkSectionBtn.Click+=(_,_)=>{try{Commit();ShowCheckSection();}catch(Exception ex){message.Text=ex.Message;}};
+  leftStack.Children.Add(checkSectionBtn);
+  Grid.SetRowSpan(leftStack,2);columns.Children.Add(leftStack);
   Button(tools,"Добавить",()=>{Commit();var p=(JsonObject)Items[0].DeepClone();p["name"]="Новый профиль";p["ahkHandles"]=new JsonArray("ahk_exe notepad.exe");p["studioProfile"]=new JsonObject{["id"]=Guid.NewGuid().ToString("N"),["priority"]=0};Items.Add(p);Refresh(Items.Count-1);});
   Button(tools,"Копия",()=>{Commit();if(selected==null)return;var p=(JsonObject)selected.DeepClone();p["name"]=p["name"]+" — копия";Metadata(p)["id"]=Guid.NewGuid().ToString("N");Items.Add(p);Refresh(Items.Count-1);});
   Button(tools,"Удалить",DeleteProfile);
 
-  var fields=new StackPanel{Margin=new Thickness(0,0,14,0)};
+  var fields=new StackPanel{Margin=new Thickness(0,0,14,18)};
   var scroll=new ScrollViewer{Content=fields,VerticalScrollBarVisibility=ScrollBarVisibility.Auto};
-  var detailFrame=SectionCard(scroll,new Thickness(0));detailFrame.Padding=new Thickness(24);
+  var detailFrame=SectionCard(scroll,new Thickness(0));detailFrame.Padding=new Thickness(18);
   Grid.SetColumn(detailFrame,2);Grid.SetRowSpan(detailFrame,2);columns.Children.Add(detailFrame);
   columns.SizeChanged+=(_,e)=>{
    bool wide=e.NewSize.Width>=720;
-   columns.ColumnDefinitions[0].Width=wide?new GridLength(.8,GridUnitType.Star):new GridLength(1,GridUnitType.Star);
+   columns.ColumnDefinitions[0].Width=wide?new GridLength(.58,GridUnitType.Star):new GridLength(1,GridUnitType.Star);
    columns.ColumnDefinitions[1].Width=wide?new GridLength(17):new GridLength(0);
    columns.ColumnDefinitions[2].Width=wide?new GridLength(1.35,GridUnitType.Star):new GridLength(0);
    Grid.SetColumnSpan(leftStack,wide?1:3);Grid.SetRowSpan(leftStack,wide?2:1);leftStack.Height=double.NaN;
@@ -144,8 +191,15 @@ public sealed class ProfileWindow : WorkspaceEditorWindow {
   AutomationProperties.SetName(simExe,"Симуляция процесса EXE");
   AutomationProperties.SetName(simTitle,"Симуляция заголовка окна");
   AutomationProperties.SetName(simManual,"Симуляция ручного выбора");
-  Field(simPanel,"Открытое приложение · EXE",simExe);Field(simPanel,"Выбор профиля",simManual);
-  var contextFields=new StackPanel{Margin=new Thickness(0,8,0,0)};Field(contextFields,"Заголовок окна",simTitle);
+  var pickTest=new WrapPanel();
+  Button(pickTest,"Выбрать открытое окно",()=>{
+   var window=RunningWindowPicker.Pick(DialogOwner);
+   if(window==null)return;
+   simExe.Text=window.Exe;simTitle.Text=window.Title;simClass.Text=window.ClassName;RunProfileSimulation();
+  });
+  simPanel.Children.Add(pickTest);
+  Field(simPanel,"Приложение · EXE",simExe);Field(simPanel,"Выбор профиля",simManual);
+  var contextFields=new StackPanel{Margin=new Thickness(0,8,0,0)};Field(contextFields,"Заголовок окна",simTitle);Field(contextFields,"Класс окна",simClass);
   simPanel.Children.Add(new Expander{Header="Дополнительный контекст",Content=contextFields,IsExpanded=false,Margin=new Thickness(0,8,0,0)});
   var spotHeader=new WrapPanel{VerticalAlignment=VerticalAlignment.Center};
   simStatusPill.Child=simStatusPillText;
@@ -176,72 +230,60 @@ public sealed class ProfileWindow : WorkspaceEditorWindow {
   var simNote=new TextBlock{Text="Симуляция не переключает активное окно и профиль Runtime.",FontSize=12,TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,4,0,0)};
   simNote.SetResourceReference(TextBlock.ForegroundProperty,"OrbitMuted");
   simPanel.Children.Add(simNote);
-  simPanel.Children.Add(simRunBtn);leftStack.Children.Add(SectionCard(simPanel,new Thickness(0)));
+  simPanel.Children.Add(simRunBtn);testPage.Children.Add(simPanel);
 
-  // Card 2: Basic settings (name + priority side-by-side)
-  var basicCard=new StackPanel();
-  var basicHead=new DockPanel{Margin=new Thickness(0,0,0,6)};
-  enabled.Margin=new Thickness(10,0,0,0);
-  profileType.SetResourceReference(TextBlock.BackgroundProperty,"OrbitSelection");profileType.SetResourceReference(TextBlock.ForegroundProperty,"OrbitFocus");
-  DockPanel.SetDock(profileType,Dock.Right);basicHead.Children.Add(profileType);
-  var profileTitle=new TextBlock{FontSize=24,FontWeight=FontWeights.SemiBold,VerticalAlignment=VerticalAlignment.Center,TextWrapping=TextWrapping.Wrap};AutomationProperties.SetName(profileTitle,"Выбранный профиль");profileTitle.SetBinding(TextBlock.TextProperty,new System.Windows.Data.Binding("Text"){Source=name});basicHead.Children.Add(profileTitle);
-  basicCard.Children.Add(basicHead);
-  var basicGrid=new Grid();
-  basicGrid.ColumnDefinitions.Add(new(){Width=new GridLength(2,GridUnitType.Star)});
-  basicGrid.ColumnDefinitions.Add(new(){Width=new GridLength(10)});
-  basicGrid.ColumnDefinitions.Add(new(){Width=new GridLength(1,GridUnitType.Star)});
-  var nameCell=new StackPanel();Field(nameCell,"Название",name);Grid.SetColumn(nameCell,0);basicGrid.Children.Add(nameCell);
-  priority.ToolTip="Большее число побеждает; при равенстве используется порядок в списке профилей";
-  var prioCell=new StackPanel();Field(prioCell,"Приоритет",priority);Grid.SetColumn(prioCell,2);basicGrid.Children.Add(prioCell);
-  summaryHint.SetResourceReference(TextBlock.ForegroundProperty,"OrbitMuted");basicCard.Children.Add(summaryHint);
-  var summaryRow=new DockPanel{Margin=new Thickness(0,8,0,14)};
-  Button(summaryRow,"Изменить правило",()=>{advancedRules.IsExpanded=true;handles.Focus();handles.BringIntoView();});
-  DockPanel.SetDock(summaryRow.Children[0],Dock.Right);var when=new StackPanel{VerticalAlignment=VerticalAlignment.Center};when.Children.Add(new TextBlock{Text="Когда включать",FontWeight=FontWeights.SemiBold});ruleValue.SetResourceReference(TextBlock.ForegroundProperty,"OrbitMuted");when.Children.Add(ruleValue);summaryRow.Children.Add(when);basicCard.Children.Add(summaryRow);
-  var priorityRow=new DockPanel{Margin=new Thickness(0,6,0,12)};
-  var score=new TextBlock{Padding=new Thickness(10,5,10,5),VerticalAlignment=VerticalAlignment.Center};
-  score.SetBinding(TextBlock.TextProperty,new System.Windows.Data.Binding("Text"){Source=priority});score.SetResourceReference(TextBlock.BackgroundProperty,"OrbitControl");DockPanel.SetDock(score,Dock.Right);priorityRow.Children.Add(score);
-  var help=new StackPanel();help.Children.Add(new TextBlock{Text="Приоритет",FontWeight=FontWeights.SemiBold});
-  var priorityNote=new TextBlock{Text="При совпадении правил выбирается больший приоритет.",FontSize=12,Margin=new Thickness(0,5,6,0),TextWrapping=TextWrapping.Wrap};priorityNote.SetResourceReference(TextBlock.ForegroundProperty,"OrbitMuted");help.Children.Add(priorityNote);priorityRow.Children.Add(help);basicCard.Children.Add(priorityRow);
-  fields.Children.Add(SectionCard(basicCard,new Thickness(0,0,0,12)));
-
-  // Card 3: Conditions & AHK rules
-  var rulesCard=new StackPanel();
-  rulesCard.Children.Add(basicGrid);rulesCard.Children.Add(enabled);
-  rulesCard.Children.Add(HeadingForConditions());
-  rulesCard.Children.Add(conditionSummary);
-  var ruleTools=new WrapPanel();rulesCard.Children.Add(ruleTools);
-  Button(ruleTools,"Дополнительное условие…",()=>{
-   if(selected==null)return;
-   var condition=new ConditionWindow(selected["studioProfile"]?["when"] as JsonObject??ConditionRules.Always(),ProfileRules.ConditionKinds){Owner=DialogOwner};
-   if(condition.ShowDialog()!=true)return;
-   ProfileRules.ValidateCondition(condition.Result);
-   Metadata(selected)["when"]=condition.Result.DeepClone();
-   RefreshConditionSummary();
-  });
-  editConditionBtn=ruleTools.Children.OfType<Button>().Last();
-  Button(ruleTools,"Убрать условие",()=>{selected?["studioProfile"]?.AsObject().Remove("when");RefreshConditionSummary();});
-  var ahk=new StackPanel{Margin=new Thickness(0,8,0,6)};
-  rulesCard.Children.Add(ahk);advancedRules.Content=rulesCard;
-  ahk.Children.Add(new TextBlock{Text="Правила приложений (когда включать профиль)",FontWeight=FontWeights.SemiBold,Margin=new Thickness(0,4,0,4)});
-  var ruleHint=new TextBlock {
-   Text="Профиль сработает, если активно хотя бы одно из указанных ниже приложений.\nДобавьте приложение кнопками — синтаксис AHK подставится автоматически.",
-   TextWrapping=TextWrapping.Wrap,FontSize=12,Margin=new Thickness(0,0,0,6)
+  enabled.Content="Включён";enabled.Margin=new(10,0,0,0);
+  DockPanel.SetDock(enabled,Dock.Right);profileHead.Children.Add(enabled);
+  name.FontSize=19;name.FontWeight=FontWeights.SemiBold;
+  AutomationProperties.SetName(name,"Название профиля");
+  profileHead.Children.Add(name);fields.Children.Add(profileHead);
+  fields.Children.Add(nav);
+  foreach(var (caption,index) in new[]{("Правила выбора",0),("Меню и клавиши",1)})
+   Button(nav,caption,()=>ShowPage(index));
+  foreach(var page in new[]{rulePage,keyPage,testPage}){
+   page.Margin=new(0,14,0,0);fields.Children.Add(page);
+  }
+  ShowPage(0);
+  var scopeHead=new DockPanel();
+  profileType.SetResourceReference(TextBlock.BackgroundProperty,"OrbitSelection");
+  profileType.SetResourceReference(TextBlock.ForegroundProperty,"OrbitFocus");
+  DockPanel.SetDock(profileType,Dock.Right);scopeHead.Children.Add(profileType);
+  scopeHead.Children.Add(new TextBlock{Text="Где использовать профиль?",FontSize=17,FontWeight=FontWeights.SemiBold,TextWrapping=TextWrapping.Wrap});
+  rulePage.Children.Add(scopeHead);
+  var modes=new System.Windows.Controls.Primitives.UniformGrid{Columns=2,Margin=new(0,10,0,10)};
+  modes.SizeChanged+=(_,e)=>modes.Columns=e.NewSize.Width<410?1:2;
+  void Mode(Button button,string title,string hint){
+   var content=new StackPanel();
+   content.Children.Add(new TextBlock{Text=title,FontWeight=FontWeights.SemiBold,TextWrapping=TextWrapping.Wrap});
+   var note=new TextBlock{Text=hint,TextWrapping=TextWrapping.Wrap,FontSize=12,Margin=new(0,4,0,0)};
+   note.SetResourceReference(TextBlock.ForegroundProperty,"OrbitMuted");content.Children.Add(note);
+   button.Content=content;button.Padding=new(12);button.Margin=new(0,3,7,3);button.HorizontalContentAlignment=HorizontalAlignment.Stretch;
+   AutomationProperties.SetName(button,title);modes.Children.Add(button);
+  }
+  Mode(commonMode,"Общий профиль","Для всех окон, если нет более точного правила.");
+  Mode(appMode,"В выбранных приложениях","Добавьте окна из списка или введите имя программы.");
+  commonMode.Click+=(_,_)=>{
+   if(handles.Text.Trim()=="ahk_group regApps"){UpdateScope();return;}
+   if(!string.IsNullOrWhiteSpace(handles.Text)&&MessageBox.Show(DialogOwner,"Убрать привязку к приложениям? Дополнительные условия сохранятся.","Общий профиль",MessageBoxButton.YesNo,MessageBoxImage.Question,MessageBoxResult.No)!=MessageBoxResult.Yes)return;
+   handles.Text="ahk_group regApps";
   };
-  ruleHint.SetResourceReference(TextBlock.ForegroundProperty,"OrbitMuted");
-  ahk.Children.Add(ruleHint);
-  ahk.Children.Add(ruleChips);
-  var quickRuleRow=new WrapPanel{Margin=new Thickness(0,0,0,8),VerticalAlignment=VerticalAlignment.Center};
-  var pickAppBtn=new Button{Content="+ Из открытых окон…",Padding=new Thickness(10,5,10,5),Margin=new Thickness(0,0,6,6)};
-  pickAppBtn.SetResourceReference(StyleProperty,"OrbitPrimaryButton");
-  pickAppBtn.Click+=(_,_)=>{
-   var picked=RunningWindowPicker.Pick(this,"Выберите приложение для профиля");
+  appMode.Click+=(_,_)=>{
+   if(handles.Text.Trim()==CommonHandle)handles.Clear();
+   appEditor.Visibility=Visibility.Visible;quickExeBox.Focus();
+  };
+  rulePage.Children.Add(modes);
+  rulePage.Children.Add(appEditor);
+
+  var quickRuleRow=new WrapPanel{Margin=new(0,0,0,4)};
+  Button(quickRuleRow,"+ Выбрать окно",()=>{
+   var picked=RunningWindowPicker.Pick(DialogOwner,"Выберите приложение для профиля");
    if(picked!=null)AddRuleLine("ahk_exe "+picked.Exe);
-  };
-  quickRuleRow.Children.Add(pickAppBtn);
-  var fallbackRuleBtn=new Button{Content="+ Все остальные (запасной)",Padding=new Thickness(10,5,10,5),Margin=new Thickness(0,0,6,6)};
-  fallbackRuleBtn.Click+=(_,_)=>AddRuleLine("ahk_group regApps");
-  quickRuleRow.Children.Add(fallbackRuleBtn);
-  ahk.Children.Add(quickRuleRow);
+  });
+  var appLine=new DockPanel();
+  DockPanel.SetDock(quickRuleRow,Dock.Right);appLine.Children.Add(quickRuleRow);
+  appLine.Children.Add(ruleChips);appEditor.Children.Add(appLine);
+  var ahk=new StackPanel();
+  advancedRules.Content=ahk;
 
   var manualAddRow=new DockPanel{Margin=new Thickness(0,0,0,8)};
   var addExeBtn=new Button{Content="+ Добавить .exe",Padding=new Thickness(10,5,10,5),Margin=new Thickness(8,0,0,0)};
@@ -260,7 +302,8 @@ public sealed class ProfileWindow : WorkspaceEditorWindow {
   quickExeBox.ToolTip="Введите имя процесса, например Code.exe или Photoshop.exe";
   AutomationProperties.SetName(quickExeBox,"Имя процесса для добавления в профиль");
   manualAddRow.Children.Add(quickExeBox);
-  ahk.Children.Add(manualAddRow);
+  appEditor.Children.Add(manualAddRow);
+  manualAddRow.Margin=new(0,0,0,4);
 
   var manualRulesNote=new TextBlock {
    Text="Текстовый список правил (по одному на строку).\nПримеры: ahk_exe notepad.exe, ahk_class CabinetWClass.\nЗапасной профиль: ahk_group regApps.",
@@ -272,26 +315,122 @@ public sealed class ProfileWindow : WorkspaceEditorWindow {
   handles.TextChanged+=(_,_)=>{if(!loading)RefreshRuleChips();};
   ahk.Children.Add(handles);
 
-  // Visible Profile Enable Key Card («Клавиша включения профиля»)
+  rulePage.Children.Add(HeadingForConditions());
+  rulePage.Children.Add(conditionRows);
+  conditionSummary.SetResourceReference(TextBlock.ForegroundProperty,"OrbitMuted");
+  rulePage.Children.Add(conditionSummary);
+  var toolsRow=new WrapPanel();
+  Button(toolsRow,"+ Добавить условие",AddCondition);
+  editConditionBtn=toolsRow.Children.OfType<Button>().Last();
+  Button(toolsRow,"Группы и исключения…",()=>{
+   if(selected==null)return;
+   var condition=new ConditionWindow(selected["studioProfile"]?["when"] as JsonObject??NewCondition(),ProfileRules.ConditionKinds){Owner=DialogOwner};
+   if(StudioModalHost.Show(DialogOwner,condition)!=true)return;
+   ProfileRules.ValidateCondition(condition.Result);
+   Metadata(selected)["when"]=condition.Result.DeepClone();
+   RefreshConditionSummary();
+  });
+  Button(toolsRow,"Убрать условия",()=>{selected?["studioProfile"]?.AsObject().Remove("when");RefreshConditionSummary();});
+  clearConditionBtn=toolsRow.Children.OfType<Button>().Last();
+  rulePage.Children.Add(toolsRow);
+  var rankBody=new StackPanel();
+  Field(rankBody,"Приоритет",priority);
+  rankBody.Children.Add(TranslatorSurface.Text("Выигрывает большее число. При равенстве выбирается первый профиль в списке.",12,false,"OrbitMuted"));
+  priority.TextChanged+=(_,_)=>rankCaption.Text="Если совпало несколько профилей   ·   Приоритет "+priority.Text;
+  rankCaption.TextWrapping=TextWrapping.Wrap;
+  rankPanel.Header=rankCaption;rankPanel.Content=rankBody;rankPanel.Margin=new(0,10,0,0);
+  rulePage.Children.Add(rankPanel);rulePage.Children.Add(advancedRules);
+  var summaryRow=new DockPanel();
+  var check=new WrapPanel{VerticalAlignment=VerticalAlignment.Center};
+  Button(check,"Проверить",()=>ShowPage(2));
+  DockPanel.SetDock(check,Dock.Right);summaryRow.Children.Add(check);
+  summaryHint.VerticalAlignment=VerticalAlignment.Center;summaryHint.Margin=new(0,0,10,0);
+  summaryRow.Children.Add(summaryHint);
+  var summaryBox=SectionCard(summaryRow,new Thickness(0,8,0,0));
+  summaryBox.Padding=new(12,6,8,6);summaryBox.SetResourceReference(Border.BackgroundProperty,"OrbitCanvas");
+  rulePage.Children.Add(summaryBox);
+  enabled.Checked+=(_,_)=>UpdateScope();enabled.Unchecked+=(_,_)=>UpdateScope();
+  keyPage.Children.Add(new TextBlock{Text="Меню профиля",FontSize=17,FontWeight=FontWeights.SemiBold,Margin=new(0,0,0,10)});
+  keyPage.Children.Add(profileMenusV31);
+
+  var triggerPanel=new StackPanel();
+  triggerPanel.Children.Add(new TextBlock{Text="Вызов профиля по клавише",FontSize=15.5,FontWeight=FontWeights.SemiBold,Margin=new Thickness(0,0,0,4)});
+  var triggerDesc=new TextBlock {
+   Text="Позволяет вызвать этот профиль и его меню поверх любого окна без переключения правил.",
+   FontSize=12,TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,0,0,8)
+  };
+  triggerDesc.SetResourceReference(TextBlock.ForegroundProperty,"OrbitMuted");
+  triggerPanel.Children.Add(triggerDesc);
+  profileTriggerToggle.Margin=new Thickness(0,0,0,4);
+  AutomationProperties.SetName(profileTriggerToggle,"Вызывать профиль клавишей");
+  triggerPanel.Children.Add(profileTriggerToggle);
+  var trigCaptureRow=new DockPanel{Margin=new Thickness(0,4,0,8)};
+  profileTriggerCaptureBtn.SetResourceReference(StyleProperty,"OrbitPrimaryButton");
+  AutomationProperties.SetName(profileTriggerCaptureBtn,"Клавиша вызова профиля");
+  var clearTrigBtn=new Button{Content="Сбросить",Padding=new Thickness(10,6,10,6),Margin=new Thickness(8,0,0,0)};
+  clearTrigBtn.Click+=(_,_)=>{
+   capturingProfileTrigger=false;
+   currentProfileTriggerKey="";
+   profileTriggerToggle.IsChecked=false;
+   SaveProfileTriggerToSelected();
+   RefreshProfileTriggerUi();
+  };
+  DockPanel.SetDock(clearTrigBtn,Dock.Right);
+  trigCaptureRow.Children.Add(clearTrigBtn);
+  trigCaptureRow.Children.Add(profileTriggerCaptureBtn);
+  profileTriggerDetails.Children.Add(trigCaptureRow);
+  AutomationProperties.SetName(profileTriggerModeBox,"Режим вызова профиля");
+  Field(profileTriggerDetails,"Режим клавиши вызова",profileTriggerModeBox);
+  profileTriggerExample.SetResourceReference(TextBlock.ForegroundProperty,"OrbitMuted");
+  profileTriggerDetails.Children.Add(profileTriggerExample);
+  triggerPanel.Children.Add(profileTriggerDetails);
+
+  profileTriggerToggle.Checked+=(_,_)=>{if(!loading){SaveProfileTriggerToSelected();RefreshProfileTriggerUi();}};
+  profileTriggerToggle.Unchecked+=(_,_)=>{if(!loading){capturingProfileTrigger=false;SaveProfileTriggerToSelected();RefreshProfileTriggerUi();}};
+  profileTriggerModeBox.SelectionChanged+=(_,_)=>{if(!loading){SaveProfileTriggerToSelected();RefreshProfileTriggerUi();}};
+  profileTriggerCaptureBtn.Click+=(_,_)=>{
+   capturingProfileTrigger=!capturingProfileTrigger;
+   RefreshProfileTriggerUi();
+   if(capturingProfileTrigger)profileTriggerCaptureBtn.Focus();
+  };
+  profileTriggerCaptureBtn.LostKeyboardFocus+=(_,_)=>{if(capturingProfileTrigger){capturingProfileTrigger=false;RefreshProfileTriggerUi();}};
+  profileTriggerCaptureBtn.PreviewKeyDown+=(_,e)=>{
+   if(!capturingProfileTrigger)return;
+   var k=e.Key==System.Windows.Input.Key.System?e.SystemKey:e.Key;
+   if(k==System.Windows.Input.Key.Escape){capturingProfileTrigger=false;RefreshProfileTriggerUi();e.Handled=true;return;}
+   string ahkKey=CaptureKeyToAhk(e);
+   if(string.IsNullOrEmpty(ahkKey))return;
+   e.Handled=true;
+   capturingProfileTrigger=false;
+   currentProfileTriggerKey=ahkKey;
+   profileTriggerToggle.IsChecked=true;
+   SaveProfileTriggerToSelected();
+   RefreshProfileTriggerUi();
+  };
+  var triggerCard=new Border{Child=triggerPanel,CornerRadius=new CornerRadius(12),BorderThickness=new Thickness(1),Padding=new Thickness(14,12,14,12),Margin=new Thickness(0,0,0,14)};
+  triggerCard.SetResourceReference(Border.BackgroundProperty,"OrbitCanvas");
+  triggerCard.SetResourceReference(Border.BorderBrushProperty,"OrbitStroke");
+  keyPage.Children.Add(triggerCard);
+
   var enableKeyPanel=new StackPanel();
-  enableKeyPanel.Children.Add(new TextBlock{Text="Клавиша включения профиля",FontSize=15.5,FontWeight=FontWeights.SemiBold,Margin=new Thickness(0,0,0,4)});
+  enableKeyPanel.Children.Add(new TextBlock{Text="Дополнительная клавиша для всех меню",FontSize=15.5,FontWeight=FontWeights.SemiBold,Margin=new Thickness(0,0,0,4)});
   var enableKeyDesc=new TextBlock {
-   Text="Можно включать или удерживать этот профиль отдельной клавишей — не только по активному окну.\nНажмите кнопку ниже и прожмите нужную клавишу или сочетание.",
+   Text="Когда профиль уже выбран, эта клавиша разрешает вызов его меню. Для смены профиля используйте правила или меню в трее.",
    FontSize=12,TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,0,0,8)
   };
   enableKeyDesc.SetResourceReference(TextBlock.ForegroundProperty,"OrbitMuted");
   enableKeyPanel.Children.Add(enableKeyDesc);
   enableKeyToggle.Margin=new Thickness(0,0,0,4);
-  AutomationProperties.SetName(enableKeyToggle,"Включать профиль по клавише");
+  AutomationProperties.SetName(enableKeyToggle,"Использовать дополнительную клавишу");
   enableKeyPanel.Children.Add(enableKeyToggle);
 
   var keyCaptureRow=new DockPanel{Margin=new Thickness(0,4,0,8)};
   enableKeyCaptureBtn.SetResourceReference(StyleProperty,"OrbitPrimaryButton");
-  AutomationProperties.SetName(enableKeyCaptureBtn,"Выбрать клавишу включения профиля");
+  AutomationProperties.SetName(enableKeyCaptureBtn,"Записать дополнительную клавишу");
   var clearEnableKeyBtn=new Button{Content="Сбросить",Padding=new Thickness(10,6,10,6),Margin=new Thickness(8,0,0,0)};
   clearEnableKeyBtn.Click+=(_,_)=>{
    capturingEnableKey=false;
-   currentEnableKey="";
+   currentEnableKey="capslock";
    SaveEnableKeyToSelected();
    RefreshEnableKeyUi();
   };
@@ -302,14 +441,14 @@ public sealed class ProfileWindow : WorkspaceEditorWindow {
   Field(enableKeyDetails,"Режим клавиши",enableKeyMode);
   enableKeyPassThrough.Margin=new Thickness(0,8,0,0);
   enableKeyDetails.Children.Add(enableKeyPassThrough);
-  enableKeyDetails.Children.Add(enableKeyConflict);
+  enableKeyDetails.Children.Add(enableKeyConflict);enableKeyDetails.Children.Add(gateExample);
   enableKeyPanel.Children.Add(enableKeyDetails);
 
   enableKeyToggle.Checked+=(_,_)=>{if(!loading){SaveEnableKeyToSelected();RefreshEnableKeyUi();}};
   enableKeyToggle.Unchecked+=(_,_)=>{if(!loading){capturingEnableKey=false;SaveEnableKeyToSelected();RefreshEnableKeyUi();}};
-  enableKeyMode.SelectionChanged+=(_,_)=>{if(!loading)SaveEnableKeyToSelected();};
-  enableKeyPassThrough.Checked+=(_,_)=>{if(!loading)SaveEnableKeyToSelected();};
-  enableKeyPassThrough.Unchecked+=(_,_)=>{if(!loading)SaveEnableKeyToSelected();};
+  enableKeyMode.SelectionChanged+=(_,_)=>{if(!loading){SaveEnableKeyToSelected();RefreshEnableKeyUi();}};
+  enableKeyPassThrough.Checked+=(_,_)=>{if(!loading){SaveEnableKeyToSelected();RefreshEnableKeyUi();}};
+  enableKeyPassThrough.Unchecked+=(_,_)=>{if(!loading){SaveEnableKeyToSelected();RefreshEnableKeyUi();}};
   enableKeyCaptureBtn.Click+=(_,_)=>{
    capturingEnableKey=!capturingEnableKey;
    RefreshEnableKeyUi();
@@ -332,12 +471,10 @@ public sealed class ProfileWindow : WorkspaceEditorWindow {
   var enableKeyCard=new Border{Child=enableKeyPanel,CornerRadius=new CornerRadius(12),BorderThickness=new Thickness(1),Padding=new Thickness(14,12,14,12),Margin=new Thickness(0,0,0,16)};
   enableKeyCard.SetResourceReference(Border.BackgroundProperty,"OrbitCanvas");
   enableKeyCard.SetResourceReference(Border.BorderBrushProperty,"OrbitStroke");
-  fields.Children.Add(enableKeyCard);
+  keyPage.Children.Add(enableKeyCard);
+  var profileAppearance=new DockPanel{Margin=new Thickness(0,22,0,18)};Button(profileAppearance,"Настроить оформление",EditProfileAppearance);DockPanel.SetDock(profileAppearance.Children[0],Dock.Right);profileAppearance.Children.Add(new TextBlock{Text="Оформление",FontWeight=FontWeights.SemiBold,VerticalAlignment=VerticalAlignment.Center});keyPage.Children.Add(profileAppearance);
 
-  fields.Children.Add(new TextBlock{Text="Меню профиля",FontSize=16,FontWeight=FontWeights.SemiBold,Margin=new Thickness(0,4,0,12)});fields.Children.Add(profileMenusV31);
-  var profileAppearance=new DockPanel{Margin=new Thickness(0,22,0,18)};Button(profileAppearance,"Настроить оформление",EditProfileAppearance);DockPanel.SetDock(profileAppearance.Children[0],Dock.Right);profileAppearance.Children.Add(new TextBlock{Text="Оформление",FontWeight=FontWeights.SemiBold,VerticalAlignment=VerticalAlignment.Center});fields.Children.Add(profileAppearance);
 
-  fields.Children.Add(advancedRules);advancedRules.Header="Название, приоритет и правила";
   // Card 4: Inheritance & Checks
   var inheritCard=new StackPanel();
   inheritCard.Children.Add(new TextBlock{Text="Наследование и проверки",FontSize=15,FontWeight=FontWeights.SemiBold,Margin=new Thickness(0,0,0,4)});
@@ -350,25 +487,25 @@ public sealed class ProfileWindow : WorkspaceEditorWindow {
   Button(appearanceTools,"Оформление профиля…",EditProfileAppearance);
   Button(appearanceTools,"Просмотр меню профиля…",()=>PreviewProfileMenus());
   var checks=new WrapPanel();inheritCard.Children.Add(checks);
-  Button(checks,"Проверить конфликты и совместимость",()=>{Commit();var lines=ProfileRules.Conflicts(settings).Concat(ProfileRules.Compatibility(settings)).ToList();report.Text=lines.Count==0?"Конфликтов и неподдержанных команд не найдено.":string.Join("\n",lines);liveExpander.IsExpanded=true;});
-  Button(checks,"Проверить сочетания в Windows",()=>{Commit();report.Text=string.Join("\n",SystemHotkeyCheck.Check(settings));liveExpander.IsExpanded=true;});
-  fields.Children.Add(SectionCard(new Expander{Header="Наследование и проверки",Content=inheritCard,IsExpanded=false},new Thickness(0,0,0,12)));
+  Button(checks,"Проверить конфликты и совместимость",()=>{Commit();var lines=ProfileRules.Conflicts(settings).Concat(ProfileRules.Compatibility(settings)).ToList();report.Text=lines.Count==0?"Конфликтов и неподдержанных команд не найдено.":string.Join("\n",lines);liveExpander.IsExpanded=true;ShowPage(2);});
+  Button(checks,"Проверить сочетания в Windows",()=>{Commit();report.Text=string.Join("\n",SystemHotkeyCheck.Check(settings));liveExpander.IsExpanded=true;ShowPage(2);});
+  keyPage.Children.Add(SectionCard(new Expander{Header="Наследование и проверки",Content=inheritCard,IsExpanded=false},new Thickness(0,0,0,12)));
 
   // Card 5: Live Runtime override & report (collapsible)
   var liveCard=new StackPanel();
   Field(liveCard,"Профиль до возврата в Авто",manual);
   var controls=new WrapPanel{Margin=new Thickness(0,6,0,0)};liveCard.Children.Add(controls);
   Button(controls,"Переключить",()=>{if(manual.SelectedItem is Choice choice)runtime.SelectProfile(choice.Index);message.Text="Команда отправлена. Обновите диагностику для подтверждения.";});
-  Button(controls,"Обновить диагностику",()=>{ReadDiagnostics();liveExpander.IsExpanded=true;});
+  Button(controls,"Обновить диагностику",()=>{ReadDiagnostics();liveExpander.IsExpanded=true;ShowPage(2);});
   var liveNote=new TextBlock{Text="Переключение относится к профилям последнего запуска. После редактирования сохраните проект и перезапустите меню.",TextWrapping=TextWrapping.Wrap,FontSize=12,Margin=new Thickness(0,6,0,8)};
   liveNote.SetResourceReference(TextBlock.ForegroundProperty,"OrbitMuted");
   liveCard.Children.Add(liveNote);
   liveCard.Children.Add(report);
   liveExpander.Content=liveCard;
-  fields.Children.Add(SectionCard(liveExpander,new Thickness(0)));
+  testPage.Children.Add(liveExpander);
 
-  foreach(var section in fields.Children.OfType<Border>()){if(ReferenceEquals(section,enableKeyCard))continue;section.BorderThickness=new Thickness(0);section.Background=System.Windows.Media.Brushes.Transparent;section.Padding=new Thickness(0);section.Margin=new Thickness(0,0,0,20);}
-  profiles.SelectionChanged+=(_,_)=>{if(loading)return;int previous=selected==null?-1:Items.IndexOf(selected);try{Commit();Select();}catch(Exception e){loading=true;profiles.SelectedIndex=previous;loading=false;message.Text=e.Message;}};
+  profiles.SelectionChanged+=(_,_)=>{if(loading)return;int previous=selected==null?-1:Items.IndexOf(selected);try{Commit();Select();if(checkingMode)ShowPage(activeProfileTab);}catch(Exception e){loading=true;profiles.SelectedIndex=previous;loading=false;message.Text=e.Message;}};
+  profiles.PreviewMouseLeftButtonDown+=(_,_)=>{if(checkingMode)Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Input,new Action(()=>{if(checkingMode)ShowPage(activeProfileTab);}));};
   // Runtime indices refer to the unchanged snapshot passed on opening, not to edits in this dialog.
   manual.ItemsSource=new[]{new Choice(0,"","Авто")}.Concat(runtime.ProfileNames.Select((name,i)=>new Choice(i+1,"",name))).ToList();manual.SelectedIndex=0;
   Refresh(initialIndex);
@@ -378,7 +515,7 @@ public sealed class ProfileWindow : WorkspaceEditorWindow {
   if(selected==null)return;
   Commit();
   var dialog=new MenuAppearanceWindow(settings,projectDirectory,MenuAppearanceWindow.Scope.Profile,Items.IndexOf(selected)){Owner=DialogOwner};
-  if(dialog.ShowDialog()!=true||!dialog.Changed)return;
+  if(StudioModalHost.Show(DialogOwner,dialog)!=true||!dialog.Changed)return;
   message.Text="Оформление обновлено в черновике профилей.";
  }
  void PreviewProfileMenus(int startIndex=0) {
@@ -402,11 +539,11 @@ public sealed class ProfileWindow : WorkspaceEditorWindow {
   Button(tools,"Предпросмотр меню",()=>ShowMenu(false));
   Button(tools,"Тест меню",()=>ShowMenu(true));
   tools.Children.Add(new Button{Content="Закрыть",IsCancel=true});
-  dialog.ShowDialog();
+  StudioModalHost.Show(DialogOwner,dialog,closeOnBackdropClick:true);
 
   void ShowMenu(bool simulate) {
    if(picker.SelectedItem is ProfileMenuChoice item)
-    new MenuTestWindow(effective,item.Menu.Key,item.Menu.Menu,projectDirectory,simulate){Owner=dialog}.ShowDialog();
+    StudioModalHost.Show(DialogOwner,new MenuTestWindow(effective,item.Menu.Key,item.Menu.Menu,projectDirectory,simulate){Owner=DialogOwner});
   }
  }
  void Button(Panel panel,string title,Action handler){var b=new Button{Content=title,Margin=new Thickness(0,5,7,5),Padding=new Thickness(8,5,8,5)};b.Click+=(_,_)=>{try{handler();}catch(Exception e){message.Text=e.Message;}};panel.Children.Add(b);}
@@ -429,10 +566,11 @@ public sealed class ProfileWindow : WorkspaceEditorWindow {
  }
  void Commit() {
   if(selected==null)return;
+  if(Condition!=null)ProfileRules.ValidateCondition(Condition);
   if(string.IsNullOrWhiteSpace(name.Text))throw new InvalidOperationException("Укажите название.");
   if(!int.TryParse(priority.Text,out int rank))throw new InvalidOperationException("Приоритет должен быть целым числом.");
   var rules=handles.Text.Replace("\r","").Split('\n',StringSplitOptions.RemoveEmptyEntries|StringSplitOptions.TrimEntries);
-  if(rules.Length==0){advancedRules.IsExpanded=true;throw new InvalidOperationException("Укажите EXE или класс окна.");}
+  if(rules.Length==0){ShowPage(0);advancedRules.IsExpanded=true;throw new InvalidOperationException("Укажите EXE или класс окна.");}
   if(handles.Text!=loadedHandles) {
    selected["ahkHandles"]=new JsonArray(rules.Select(r=>(JsonNode)JsonValue.Create(ProfileRules.Handle(r))).ToArray());
    loadedHandles=handles.Text;
@@ -449,7 +587,7 @@ public sealed class ProfileWindow : WorkspaceEditorWindow {
  public sealed record ProfileSkipEntry(int Index,string Name,ProfileSkipKind Kind,string Reason);
  public sealed record ProfileSimulationReport(int WinnerIndex,string WinnerName,string Summary,IReadOnlyList<ProfileSkipEntry> Skipped);
 
- public static ProfileSimulationReport EvaluateSimulation(JsonArray items,string exe,string title,int manualChoice) {
+ public static ProfileSimulationReport EvaluateSimulation(JsonArray items,string exe,string title,int manualChoice,string windowClass="",Func<string,bool> running=null) {
   exe=(exe??"").Trim();title=(title??"").Trim();
   var skipped=new List<ProfileSkipEntry>();
   if(manualChoice>=0&&manualChoice<items.Count) {
@@ -461,7 +599,7 @@ public sealed class ProfileWindow : WorkspaceEditorWindow {
    }
    return new(manualChoice,mName,$"Результат: {mName}\nПричина: Ручной выбор имеет приоритет над правилами приложений, условиями и приоритетом.",skipped);
   }
-  var ctx=new SectorContext(Exe:exe,Title:title);
+  var ctx=new SectorContext(Exe:exe,Title:title,WindowClass:windowClass,AppRunning:running);
   var candidates=new List<(int Index,string Name,bool IsFallback,int Priority,string Note,bool HasCondition)>();
   var preReasons=new Dictionary<int,(ProfileSkipKind Kind,string Text)>();
   for(int i=0;i<items.Count;i++) {
@@ -469,13 +607,15 @@ public sealed class ProfileWindow : WorkspaceEditorWindow {
    if(!ProfileRules.Enabled(p)){preReasons[i]=(ProfileSkipKind.Disabled,"отключён");continue;}
    var rules=SettingsDocument.Array(p,"ahkHandles").Select(h=>ProfileRules.Handle(h.ToString())).ToArray();
    bool isFallback=rules.Contains("ahk_group regApps",StringComparer.OrdinalIgnoreCase);
-   bool matchedApp=!isFallback&&rules.Any(r=>
+   bool matchedApp=rules.Any(r=>
+    r.StartsWith("ahk_class ",StringComparison.OrdinalIgnoreCase)&&string.Equals(r[10..].Trim(),windowClass,StringComparison.OrdinalIgnoreCase)||
     r.StartsWith("ahk_exe ",StringComparison.OrdinalIgnoreCase)&&string.Equals(r[8..].Trim(),exe,StringComparison.OrdinalIgnoreCase));
    if(!isFallback&&!matchedApp){preReasons[i]=(ProfileSkipKind.AppRuleMismatch,$"нет совпадения правила для {exe}");continue;}
    bool hasCond=p["studioProfile"]?["when"] is JsonNode;
    bool extraOk=!hasCond||Phase6Features.Matches(p["studioProfile"]["when"],ctx);
    if(!extraOk){preReasons[i]=(ProfileSkipKind.ConditionMismatch,"дополнительное условие не выполнено");continue;}
-   candidates.Add((i,pName,isFallback,ProfileRules.Priority(p),isFallback?"Запасной профиль (ahk_group regApps)":"Совпало правило "+exe,hasCond));
+   bool fallback=isFallback&&!matchedApp&&!hasCond;
+   candidates.Add((i,pName,fallback,ProfileRules.Priority(p),fallback?"Общий профиль":matchedApp?"Совпало правило "+exe:"Условия для всех окон",hasCond));
   }
   var specific=candidates.Where(c=>!c.IsFallback).OrderByDescending(c=>c.Priority).ThenBy(c=>c.Index).FirstOrDefault();
   var chosen=candidates.Any(c=>!c.IsFallback)?specific:candidates.OrderByDescending(c=>c.Priority).ThenBy(c=>c.Index).FirstOrDefault();
@@ -509,7 +649,8 @@ public sealed class ProfileWindow : WorkspaceEditorWindow {
   if(kind==ProfileSkipKind.ManualOverride){simManual.SelectedIndex=0;RunProfileSimulation();return;}
   if(profileIndex<0||profileIndex>=Items.Count)return;
   profiles.SelectedIndex=profileIndex;
-  advancedRules.IsExpanded=true;
+  ShowPage(0);rankPanel.IsExpanded=kind==ProfileSkipKind.LowerPriority;
+  advancedRules.IsExpanded=kind==ProfileSkipKind.AppRuleMismatch;
   Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Loaded,new Action(()=>{
    switch(kind) {
     case ProfileSkipKind.Disabled:enabled.Focus();enabled.BringIntoView();break;
@@ -524,7 +665,7 @@ public sealed class ProfileWindow : WorkspaceEditorWindow {
  void RunProfileSimulation() {
   Commit();
   int manualChoice=(simManual.SelectedItem as Choice)?.Index??-1;
-  var sim=EvaluateSimulation(Items,simExe.Text,simTitle.Text,manualChoice);
+  var sim=EvaluateSimulation(Items,simExe.Text,simTitle.Text,manualChoice,simClass.Text,IsRunning);
   simResult.Text=sim.Summary;
   if(sim.WinnerIndex>=0&&sim.WinnerIndex<Items.Count) {
    var winObj=Items[sim.WinnerIndex];
@@ -588,6 +729,7 @@ public sealed class ProfileWindow : WorkspaceEditorWindow {
 
  void AddRuleLine(string rule) {
   var list=handles.Text.Replace("\r","").Split('\n',StringSplitOptions.RemoveEmptyEntries|StringSplitOptions.TrimEntries).ToList();
+  list.RemoveAll(r=>r.Equals("ahk_group regApps",StringComparison.OrdinalIgnoreCase));
   if(!list.Any(r=>r.Equals(rule,StringComparison.OrdinalIgnoreCase)))list.Add(rule);
   handles.Text=string.Join("\n",list);
   RefreshRuleChips();
@@ -601,11 +743,12 @@ public sealed class ProfileWindow : WorkspaceEditorWindow {
  }
 
  void RefreshRuleChips() {
+  UpdateScope();
   ruleChips.Children.Clear();
   var list=handles.Text.Replace("\r","").Split('\n',StringSplitOptions.RemoveEmptyEntries|StringSplitOptions.TrimEntries);
   if(list.Length==0) {
-   var empty=new TextBlock{Text="Правила не заданы — добавьте приложение или запасной профиль.",FontSize=12};
-   empty.SetResourceReference(TextBlock.ForegroundProperty,"OrbitError");
+   var empty=new TextBlock{Text="Выберите окно или введите имя программы, например firefox.exe.",TextWrapping=TextWrapping.Wrap,FontSize=12};
+   empty.SetResourceReference(TextBlock.ForegroundProperty,"OrbitMuted");
    ruleChips.Children.Add(empty);
    return;
   }
@@ -652,6 +795,31 @@ public sealed class ProfileWindow : WorkspaceEditorWindow {
   return keyName==null?null:prefix+keyName;
  }
 
+ void SaveProfileTriggerToSelected() {
+  if(selected==null)return;
+  var meta=Metadata(selected);
+  if(profileTriggerToggle.IsChecked==true&&!string.IsNullOrWhiteSpace(currentProfileTriggerKey)) {
+   meta["profileTriggerKey"]=currentProfileTriggerKey;
+   meta["profileTriggerMode"]=profileTriggerModeBox.SelectedIndex switch{1=>"toggle",2=>"hold",_=>"oneshot"};
+  } else {
+   meta.Remove("profileTriggerKey");
+   meta.Remove("profileTriggerMode");
+  }
+  updateRow?.Invoke();
+ }
+
+ void RefreshProfileTriggerUi() {
+  bool on=profileTriggerToggle.IsChecked==true;
+  profileTriggerDetails.Visibility=on?Visibility.Visible:Visibility.Collapsed;
+  string disp=string.IsNullOrWhiteSpace(currentProfileTriggerKey)?"Не назначена":HotkeyText.Display(currentProfileTriggerKey);
+  profileTriggerCaptureBtn.Content=capturingProfileTrigger?"Нажмите клавишу или сочетание… (Esc — отмена)":$"⌨  Клавиша вызова: {disp}";
+  profileTriggerExample.Text=profileTriggerModeBox.SelectedIndex switch {
+   1=>$"1-е нажатие {disp} включает профиль и открывает меню, 2-е нажатие выключает.",
+   2=>$"Удерживайте {disp} для работы с меню. При отпускании меню Runtime сразу скрывается.",
+   _=>$"Одноразовое нажатие {disp} открывает меню этого профиля поверх любого окна."
+  };
+ }
+
  void SaveEnableKeyToSelected() {
   if(selected==null)return;
   var ek=selected["pieEnableKey"] as JsonObject??new JsonObject();
@@ -667,6 +835,7 @@ public sealed class ProfileWindow : WorkspaceEditorWindow {
   enableKeyDetails.Visibility=on?Visibility.Visible:Visibility.Collapsed;
   string disp=string.IsNullOrWhiteSpace(currentEnableKey)?"Не назначена":HotkeyText.Display(currentEnableKey);
   enableKeyCaptureBtn.Content=capturingEnableKey?"Нажмите клавишу или сочетание… (Esc — отмена)":$"⌨  Клавиша: {disp}  (нажмите, чтобы изменить)";
+  gateExample.Text=enableKeyMode.SelectedIndex==1?$"Удерживайте {disp} и нажмите сочетание меню.":$"Нажмите {disp} для включения меню. Повторное нажатие их выключит.";
   if(on&&selected!=null&&!string.IsNullOrWhiteSpace(currentEnableKey)) {
    var conflictKey=SettingsDocument.Array(selected,"pieKeys").FirstOrDefault(k=>ProfileRules.HotkeysOverlap(k["hotkey"]?.ToString()??"",currentEnableKey));
    if(conflictKey!=null) {
@@ -682,10 +851,7 @@ public sealed class ProfileWindow : WorkspaceEditorWindow {
  }
  void RefreshProfileMenuSummary() {
   profileMenusV31.Children.Clear();if(selected==null)return;
-  string rule=Rules(selected);bool fallback=rule.Contains("Для всех приложений");
-  profileType.Text=fallback?"Общий":"По приложению";
-  summaryHint.Text=fallback?"Этот профиль используется, когда другие правила не совпали.":"Этот профиль включается, когда вы переходите в выбранное приложение.";
-  ruleValue.Text=rule;
+  UpdateScope();
   int index=0;
   foreach(var key in ProfileRules.EffectiveKeys(Items,Items.IndexOf(selected)).Where(ProfileRules.Enabled)) {
    int position=0;
@@ -717,16 +883,21 @@ public sealed class ProfileWindow : WorkspaceEditorWindow {
    currentEnableKey=ek?["enableKey"]?.ToString()??"capslock";
    enableKeyMode.SelectedIndex=(ek?["toggle"]?.GetValue<bool>()??true)?0:1;
    enableKeyPassThrough.IsChecked=ek?["sendOriginalFunc"]?.GetValue<bool>()==true;
+   capturingProfileTrigger=false;
+   currentProfileTriggerKey=selected["studioProfile"]?["profileTriggerKey"]?.ToString()??"";
+   profileTriggerToggle.IsChecked=!string.IsNullOrWhiteSpace(currentProfileTriggerKey);
+   profileTriggerModeBox.SelectedIndex=(selected["studioProfile"]?["profileTriggerMode"]?.ToString()) switch{"toggle"=>1,"hold"=>2,_=>0};
    parent.ItemsSource=new[]{new Choice(-1,"","Без наследования")}.Concat(Items.Select((p,i)=>new Choice(i,ProfileRules.Id(p,i),p["name"]?.ToString())).Where(p=>p.Index!=choice.Index)).ToList();
    parent.SelectedItem=parent.Items.Cast<Choice>().FirstOrDefault(p=>p.Id==(selected["studioProfile"]?["parentId"]?.ToString()??""));
   } finally {loading=false;}
   RefreshRuleChips();
+  RefreshProfileTriggerUi();
   RefreshEnableKeyUi();
   RefreshConditionSummary();
   RefreshProfileMenuSummary();
+  if(testPage.Visibility==Visibility.Visible)RunProfileSimulation();
  }
- static TextBlock HeadingForConditions()=>new(){Text="Условия профиля",FontWeight=FontWeights.SemiBold,Margin=new Thickness(0,10,0,0)};
- void RefreshConditionSummary()=>conditionSummary.Text=ConditionWindow.DescribeProfileCondition(selected?["studioProfile"]?["when"]);
+ static TextBlock HeadingForConditions()=>new(){Text="Дополнительные условия",FontWeight=FontWeights.SemiBold,Margin=new Thickness(0,10,0,0)};
  void ReadDiagnostics(){var text=runtime.Diagnostics();if(!text.StartsWith('{')){report.Text=text;return;}var data=JsonNode.Parse(text);report.Text=$"Профиль: {data["name"] ?? "не выбран"}\nПричина: {Describe(data["reason"]?.ToString())}\nОкно: {data["exe"]} / {data["class"]}\nСобытий: {data["events"]}; обработчик: {data["hookActive"]}\nОшибка: {data["error"]}\n"+string.Join("\n",(data["candidates"] as JsonArray??new()).Select(c=>$"{c["index"]}. {c["name"]}: {Describe(c["rule"]?.ToString())} [{Describe(c["result"]?.ToString())}], приоритет {c["priority"]}, родитель {c["parent"]}"));}
  static string Describe(string value)=>value switch {
   "manual until Auto"=>"Ручной выбор до возврата в Авто",

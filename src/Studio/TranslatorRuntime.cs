@@ -489,7 +489,7 @@ internal sealed partial class TranslatorRuntime : IDisposable {
     activeLayout=options.Layout;
     EditSource(entry.Source);
    });
-  overlay.SetBackgroundImage(options.OverlayBackgroundImage,options.OverlayBackgroundOpacity);
+  overlay.SetBackgroundImage(options.UseOverlayImage?options.OverlayBackgroundImage:"",options.OverlayBackgroundOpacity);
   return overlay;
  }
  void OpenManualInput() {

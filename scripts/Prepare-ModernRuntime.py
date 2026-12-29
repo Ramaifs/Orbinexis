@@ -10,7 +10,7 @@ out=root/'build/modern-runtime'
 out.mkdir(parents=True,exist_ok=True)
 shutil.copytree(source/'lib',out/'lib',dirs_exist_ok=True)
 entry=(source/'PieMenu.ahk').read_text(encoding='utf-8-sig')
-entry=';@Ahk2Exe-SetName Orbinexis Runtime\n;@Ahk2Exe-SetDescription Orbinexis Runtime\n;@Ahk2Exe-SetProductName Orbinexis\n;@Ahk2Exe-SetCompanyName Orbinexis\n;@Ahk2Exe-SetVersion 3.3.9.0\n'+entry
+entry=';@Ahk2Exe-SetName Orbinexis Runtime\n;@Ahk2Exe-SetDescription Orbinexis Runtime\n;@Ahk2Exe-SetProductName Orbinexis\n;@Ahk2Exe-SetCompanyName Orbinexis\n;@Ahk2Exe-SetVersion 3.4.0.0\n'+entry
 entry=entry.replace('AutoHotPie Settings, openSettings','Настройки AutoHotPie, openSettings')
 entry=entry.replace('Default , AutoHotPie Settings','Default , Настройки AutoHotPie')
 entry=entry.replace('Restart, Rel','Перезапустить меню, Rel')
@@ -79,7 +79,7 @@ bg=bg[:begin]+segment+bg[finish:]
 # Bound canvas for 280px cards and up to 16 sectors at 150%+ DPI.
 bg=bg.replace('safetyPadding := [280,50]','safetyPadding := [340,340]')
 if phase4:
-    bg=bg.replace('activePieKey := p_activeProfile.pieKeys[index]', 'p_activeProfile := P6Snapshot(p_activeProfile)\n\tactivePieKey := p_activeProfile.pieKeys[index]')
+    bg=bg.replace('activePieKey := p_activeProfile.pieKeys[index]', 'activePieKey := p_activeProfile.pieKeys[index]\n\tif (IsObject(activePieKey.activationMode) && (activePieKey.activationMode.triggerMode != "" || activePieKey.activationMode.selectionMode != ""))\n\t\treturn ModernRunPieMenu(p_activeProfile, index, activePieNum)\n\tp_activeProfile := P6Snapshot(p_activeProfile)\n\tactivePieKey := p_activeProfile.pieKeys[index]',1)
     bg=bg.replace('p_activeProfile := P6Snapshot(p_activeProfile)', 'openedAt := A_TickCount\n\tp_activeProfile := P6Snapshot(p_activeProfile)',1)
     bg=bg.replace('mouse := getMouseTransformProperties(true, activePieKey.activationMode.decoupleMouse)', 'P4.openMs := A_TickCount-openedAt\n\tPhase4WriteDiagnostics()\n\tmouse := getMouseTransformProperties(true, activePieKey.activationMode.decoupleMouse)',1)
     bg=bg.replace('activePie.functions[pieRegion+1]', 'P6Selected(activePie,pieRegion,mouse.distance,Mon.pieDPIScale)')
@@ -161,7 +161,7 @@ manifest['scripts/Prepare-ModernRuntime.py']=hashlib.sha256(Path(__file__).read_
 manifest['src/Runtime/OrbinexisTray.ico']=hashlib.sha256((root/'src/Runtime/OrbinexisTray.ico').read_bytes()).hexdigest()
 marker=out/'profile-engine.version'
 if phase4:
-    marker.write_text('10',encoding='utf-8')
+    marker.write_text('11',encoding='utf-8')
     manifest['src/Runtime/Chains.ahk']=hashlib.sha256((root/'src/Runtime/Chains.ahk').read_bytes()).hexdigest()
     manifest['src/Runtime/Phase6.ahk']=hashlib.sha256((root/'src/Runtime/Phase6.ahk').read_bytes()).hexdigest()
     manifest['src/Runtime/Profiles.ahk']=hashlib.sha256((root/'src/Runtime/Profiles.ahk').read_bytes()).hexdigest()

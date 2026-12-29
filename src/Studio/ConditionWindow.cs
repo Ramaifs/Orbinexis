@@ -66,12 +66,12 @@ internal static class RunningWindowPicker {
   var cancel=new Button{Content="Отмена",IsCancel=true,Margin=new Thickness(0,0,8,0),Padding=new Thickness(14,6,14,6)};
   var ok=new Button{Content="Выбрать",IsDefault=true,Padding=new Thickness(16,6,16,6)};
   ok.SetResourceReference(FrameworkElement.StyleProperty,"OrbitPrimaryButton");
-  ok.Click+=(_,_)=>{chosen=list.SelectedItem as RunningWindowInfo;if(chosen!=null)dlg.DialogResult=true;};
-  list.MouseDoubleClick+=(_,_)=>{chosen=list.SelectedItem as RunningWindowInfo;if(chosen!=null)dlg.DialogResult=true;};
+  ok.Click+=(_,_)=>{chosen=list.SelectedItem as RunningWindowInfo;if(chosen!=null)StudioModalHost.Close(dlg,true);};
+  list.MouseDoubleClick+=(_,_)=>{chosen=list.SelectedItem as RunningWindowInfo;if(chosen!=null)StudioModalHost.Close(dlg,true);};
   footer.Children.Add(cancel);footer.Children.Add(ok);
   DockPanel.SetDock(footer,Dock.Bottom);root.Children.Add(footer);
   root.Children.Add(list);
-  return dlg.ShowDialog()==true?chosen:null;
+  return StudioModalHost.Show(owner,dlg)==true?chosen:null;
  }
 }
 
@@ -83,6 +83,7 @@ public sealed class ConditionWindow : Window {
  readonly TextBlock message=new(){TextWrapping=TextWrapping.Wrap};
  readonly TextBlock previewFormula=new(){TextWrapping=TextWrapping.Wrap,FontSize=13,FontWeight=FontWeights.Medium};
  readonly bool profileMode;
+ readonly ComboBox constantChoice=new(){ItemsSource=new[]{"Всегда","Никогда"}};
  readonly TextBlock profileOperator=new(){VerticalAlignment=VerticalAlignment.Center,FontSize=12.5,FontWeight=FontWeights.SemiBold};
  readonly Border operatorBadge=new(){CornerRadius=new CornerRadius(7),Padding=new Thickness(10,4,10,4),HorizontalAlignment=HorizontalAlignment.Left,Margin=new Thickness(0,6,0,6)};
  readonly Button pickWindowBtn=new(){Content="Выбрать из открытых окон…",Padding=new Thickness(10,5,10,5),Margin=new Thickness(0,8,0,0),HorizontalAlignment=HorizontalAlignment.Left};
@@ -115,7 +116,7 @@ public sealed class ConditionWindow : Window {
   header.Children.Add(new TextBlock{Text=profileMode?"Условия профиля":"Конструктор условий",FontSize=21,FontWeight=FontWeights.SemiBold});
   var sub=new TextBlock {
    Text=profileMode
-    ?"Объединяйте проверки через AND (все), OR (любое) и NOT (кроме).\nВыберите строку слева, чтобы изменить её параметры справа."
+    ?"Выберите правило слева. Объедините его с другими или сделайте исключением."
     :"Собирайте логические группы AND, OR и NOT.\nВыберите элемент в дереве слева для редактирования.",
    FontSize=12.5,TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,4,0,10)
   };
@@ -137,9 +138,9 @@ public sealed class ConditionWindow : Window {
   message.VerticalAlignment=VerticalAlignment.Center;
   message.SetResourceReference(TextBlock.ForegroundProperty,"OrbitError");
   bottom.Children.Add(message);
-  var cancelBtn=Button(commands,"Отмена",()=>DialogResult=false);
+  var cancelBtn=Button(commands,"Отмена",()=>StudioModalHost.Close(this,false));
   cancelBtn.IsCancel=true;cancelBtn.Padding=new Thickness(14,6,14,6);
-  var applyBtn=Button(commands,"Применить",()=>{SaveLeaf();ConditionRules.Validate(Result);DialogResult=true;});
+  var applyBtn=Button(commands,"Применить",()=>{SaveLeaf();ConditionRules.Validate(Result);StudioModalHost.Close(this,true);});
   applyBtn.SetResourceReference(StyleProperty,"OrbitPrimaryButton");applyBtn.Padding=new Thickness(16,6,16,6);
   var footerBorder=new Border{Child=bottom,BorderThickness=new Thickness(0,1,0,0),Margin=new Thickness(0,12,0,0)};
   footerBorder.SetResourceReference(Border.BorderBrushProperty,"OrbitStroke");
@@ -149,15 +150,16 @@ public sealed class ConditionWindow : Window {
   var toolsRow=new WrapPanel{Margin=new Thickness(0,0,0,10)};
   DockPanel.SetDock(toolsRow,Dock.Top);root.Children.Add(toolsRow);
   foreach(var (op,caption,tip) in new[]{("all","AND","Все условия в группе должны выполняться"),("any","OR","Достаточно выполнения любого условия в группе"),("not","NOT","Инвертировать выбранное условие")}) {
-   var b=Button(toolsRow,caption,()=>Wrap(op));
+   var b=Button(toolsRow,profileMode?op switch{"all"=>"Все вместе","any"=>"Любое из","not"=>"Исключить",_=>caption}:caption,()=>Wrap(op));
    b.ToolTip=tip;b.Padding=new Thickness(12,5,12,5);b.FontWeight=FontWeights.SemiBold;
   }
   var addBtn=Button(toolsRow,"Добавить условие",()=>{
    SaveLeaf();
+   if(profileMode&&selected?["children"]==null){Wrap("all");return;}
    if(selected?["children"] is not JsonArray children)throw new InvalidOperationException("Сначала выберите группу AND или OR (или оберните текущее условие кнопкой AND / OR).");
-   if(selected["op"].ToString()=="not")throw new InvalidOperationException("В группе NOT допустимо только одно условие.");
+   if(selected["op"].ToString()=="not")throw new InvalidOperationException("Исключение может содержать одно условие или одну группу.");
    if(children.Count>=16)throw new InvalidOperationException("В одной группе допустимо до 16 условий.");
-   selected=ConditionRules.Always();children.Add(selected);Refresh();
+   selected=NewLeaf();children.Add(selected);Refresh();
   });
   addBtn.Padding=new Thickness(12,5,12,5);
   var delBtn=Button(toolsRow,"Удалить",()=>{
@@ -195,6 +197,8 @@ public sealed class ConditionWindow : Window {
    Field(panel,"Если",kind);
    panel.Children.Add(operatorBadge);
    Field(panel,"Значение",value);
+   panel.Children.Add(constantChoice);
+   constantChoice.SelectionChanged+=(_,_)=>{if(!loading&&kind.SelectedValue as string=="always")value.Text=constantChoice.SelectedIndex==0?"true":"false";};
    AutomationProperties.SetName(kind,"Тип условия профиля");
    AutomationProperties.SetName(value,"Значение условия профиля");
    pickWindowBtn.SetResourceReference(StyleProperty,"OrbitGhostButton");
@@ -210,7 +214,10 @@ public sealed class ConditionWindow : Window {
     }
    };
    panel.Children.Add(pickWindowBtn);
-   kind.SelectionChanged+=(_,_)=>UpdateOperatorUi();
+   kind.SelectionChanged+=(_,_)=>{
+    if(!loading)value.Text=kind.SelectedValue as string=="always"?"true":"";
+    UpdateOperatorUi();
+   };
   } else {
    Field(panel,"Тип проверки",kind);Field(panel,"Имя переменной",name);Field(panel,"Сравнение переменной",comparison);Field(panel,"Значение",value);
   }
@@ -240,7 +247,11 @@ public sealed class ConditionWindow : Window {
 
  void UpdateOperatorUi() {
   string code=kind.SelectedValue as string;
-  profileOperator.Text=ProfileOperator(code);
+  bool constant=code=="always"&&selected?["op"]==null;
+  value.Visibility=constant?Visibility.Collapsed:Visibility.Visible;
+  constantChoice.Visibility=constant?Visibility.Visible:Visibility.Collapsed;
+  if(constant)constantChoice.SelectedIndex=value.Text is "false" or "False" or "0"?1:0;
+  profileOperator.Text=constant?"":ProfileOperator(code);
   operatorBadge.Visibility=string.IsNullOrEmpty(profileOperator.Text)?Visibility.Collapsed:Visibility.Visible;
   pickWindowBtn.Visibility=code is "exe" or "class" or "title" or "appRunning" or "always"?Visibility.Visible:Visibility.Collapsed;
  }
@@ -266,12 +277,13 @@ public sealed class ConditionWindow : Window {
   else if(!profileMode){selected.Remove("name");selected.Remove("operator");}
  }
 
+ JsonObject NewLeaf()=>profileMode?new JsonObject{["kind"]="title",["value"]=""}:ConditionRules.Always();
  void Wrap(string op) {
   SaveLeaf();
   var old=selected??Result;
   var parent=old.Parent as JsonArray;
   int index=parent?.IndexOf(old)??-1;
-  var group=new JsonObject{["op"]=op,["children"]=op=="not"?new JsonArray(old.DeepClone()):new JsonArray(old.DeepClone(),ConditionRules.Always())};
+  var group=new JsonObject{["op"]=op,["children"]=op=="not"?new JsonArray(old.DeepClone()):new JsonArray(old.DeepClone(),NewLeaf())};
   if(parent==null)Result=group;else parent[index]=group;
   selected=group;
   Refresh();
@@ -287,6 +299,7 @@ public sealed class ConditionWindow : Window {
     UIElement headerEl;
     if(op is "all" or "any" or "not") {
      string label=op switch{"all"=>"AND · все условия","any"=>"OR · любое условие",_=>"NOT · кроме"};
+     if(profileMode)label=op switch{"all"=>"Все условия","any"=>"Любое условие",_=>"Кроме"};
      var badge=new Border{CornerRadius=new CornerRadius(6),Padding=new Thickness(8,3,8,3),Margin=new Thickness(0,2,0,2)};
      badge.SetResourceReference(Border.BackgroundProperty,"OrbitSelection");
      var txt=new TextBlock{Text=label,FontSize=12,FontWeight=FontWeights.SemiBold};

@@ -128,7 +128,7 @@ public sealed partial class StudioWindow {
  void PreviewMenu()=>ShowMenuPreview(false);
  void ShowMenuPreview(bool simulate) {
   if(document==null||menus.Current is not MenuChoice selected)throw new InvalidOperationException("Выберите меню для проверки.");
-  new MenuTestWindow(document.Settings,selected.Key,selected.Menu,System.IO.Path.GetDirectoryName(document.FilePath),simulate){Owner=this}.ShowDialog();
+  StudioModalHost.Show(this,new MenuTestWindow(document.Settings,selected.Key,selected.Menu,System.IO.Path.GetDirectoryName(document.FilePath),simulate){Owner=this});
  }
  static UIElement SvgGlyph(string pathData,double size=15,string brushResource="OrbitText") {
   var path=new System.Windows.Shapes.Path{
@@ -628,7 +628,7 @@ public sealed partial class StudioWindow {
    err.SetResourceReference(TextBlock.ForegroundProperty,"OrbitError");
    panel.Children.Add(err);
    var btns=new WrapPanel{HorizontalAlignment=HorizontalAlignment.Right,Margin=new Thickness(0,14,0,0)};
-   Command(btns,"Отмена",()=>dialog.DialogResult=false).IsCancel=true;
+   Command(btns,"Отмена",()=>StudioModalHost.Close(dialog,false)).IsCancel=true;
    var saveBtn=Command(btns,"Сохранить",()=>{
     string name=nameBox.Text.Trim();
     if(string.IsNullOrWhiteSpace(name)){err.Text="Введите название пресета.";err.Visibility=Visibility.Visible;return;}
@@ -641,13 +641,13 @@ public sealed partial class StudioWindow {
     refreshLayoutPicker?.Invoke();
     PersistLayoutNow();
     status.Text=$"Профиль компоновки «{name}» сохранён.";
-    dialog.DialogResult=true;
+    StudioModalHost.Close(dialog,true);
    });
    saveBtn.IsDefault=true;
    saveBtn.SetResourceReference(StyleProperty,"OrbitPrimaryButton");
    panel.Children.Add(btns);
    nameBox.Loaded+=(_,_)=>nameBox.Focus();
-   dialog.ShowDialog();
+   StudioModalHost.Show(this,dialog);
   }
 
   void UpdateCurrentUserPreset() {
@@ -891,7 +891,15 @@ public sealed partial class StudioWindow {
   var allConflictsBtn=Command(menuConflictPanel,"Все конфликты…",ShowHotkeyConflictsDialog);
   allConflictsBtn.SetResourceReference(StyleProperty,"OrbitGhostButton");
   menuFields.Children.Add(menuConflictPanel);
-  mode.ItemsSource=modes;Field(menuFields,"Способ выбора",mode);
+  triggerModeBox.ItemsSource=triggerModes;
+  System.Windows.Automation.AutomationProperties.SetName(triggerModeBox,"Режим клавиши меню");
+  Field(menuFields,"Режим клавиши",triggerModeBox);
+  selectionModeBox.ItemsSource=selectionModes;
+  System.Windows.Automation.AutomationProperties.SetName(selectionModeBox,"Выбор опций меню");
+  Field(menuFields,"Выбор опций",selectionModeBox);
+  selectionModeHint.SetResourceReference(TextBlock.ForegroundProperty,"OrbitMuted");
+  menuFields.Children.Add(selectionModeHint);
+  mode.ItemsSource=modes;
   var menuFeatures=new WrapPanel{Margin=new Thickness(0,12,0,0)};menuFields.Children.Add(menuFeatures);
   Command(menuFeatures,"Кольца",()=>OpenPhase6(0));Command(menuFeatures,"Динамика",()=>OpenPhase6(1));Command(menuFeatures,"Жесты",()=>OpenPhase6(2));
   var appearance=new StackPanel{Margin=new Thickness(6,2,14,10)};
@@ -1422,7 +1430,7 @@ public sealed partial class StudioWindow {
    var picker=new Microsoft.Win32.OpenFileDialog{Filter="Иконки PNG|*.png"};
    string projIcons=System.IO.Path.Combine(System.IO.Path.GetDirectoryName(document.FilePath),"resources","icons");
    if(System.IO.Directory.Exists(projIcons))picker.InitialDirectory=projIcons;
-   if(picker.ShowDialog(dialog)==true) {
+   if(picker.ShowDialog(this)==true) {
     iconPathBox.Text=IconImport.Copy(picker.FileName,projIcons);
    }
   });
@@ -1459,7 +1467,7 @@ public sealed partial class StudioWindow {
   var fieldsCard=Card(fieldsPanel,"OrbitSurface");fieldsCard.Padding=new Thickness(14);
   body.Children.Add(fieldsCard);
 
-  Command(btns,"Отмена",()=>dialog.DialogResult=false).IsCancel=true;
+  Command(btns,"Отмена",()=>StudioModalHost.Close(dialog,false)).IsCancel=true;
   var applyBtn=Command(btns,"Применить",()=>{
    var selectedIndices=checks.Where(c=>c.Box.IsChecked==true).Select(c=>c.Index).ToList();
    if(selectedIndices.Count==0){errorText.Text="Выберите хотя бы один сектор.";return;}
@@ -1493,11 +1501,11 @@ public sealed partial class StudioWindow {
    Edit(menu=>updated=MenuEditing.ApplyBatch(menu,selectedIndices,iconPath,clearIcon,iconSz,resetSz,colorHex,resetColor));
    if(sectors.Items.Count>0)sectors.SelectedIndex=Math.Clamp(keepSector,0,sectors.Items.Count-1);
    status.Text=$"Групповая правка применена к {updated} секторам (Ctrl+Z отменяет целиком).";
-   dialog.DialogResult=true;
+   StudioModalHost.Close(dialog,true);
   });
   applyBtn.SetResourceReference(StyleProperty,"OrbitPrimaryButton");
   applyBtn.IsDefault=true;
-  dialog.ShowDialog();
+  StudioModalHost.Show(this,dialog);
  }
  void ShowHotkeyConflictsDialog() {
   if(document==null)return;
@@ -1516,14 +1524,14 @@ public sealed partial class StudioWindow {
   note.SetResourceReference(TextBlock.ForegroundProperty,"OrbitMuted");
   var closeWrap=new WrapPanel{HorizontalAlignment=HorizontalAlignment.Right};
   DockPanel.SetDock(closeWrap,Dock.Right);foot.Children.Add(closeWrap);foot.Children.Add(note);
-  Command(closeWrap,"Закрыть",()=>dialog.Close()).IsCancel=true;
+  Command(closeWrap,"Закрыть",()=>StudioModalHost.Close(dialog,false)).IsCancel=true;
   DockPanel.SetDock(foot,Dock.Bottom);root.Children.Add(foot);
 
   var listPanel=new StackPanel();
   root.Children.Add(InspectorScroll(listPanel));
 
   void JumpToBinding(HotkeyBinding binding) {
-   dialog.Close();
+   StudioModalHost.Close(dialog,true);
    if(binding.Kind==HotkeySourceKind.Menu&&binding.ProfileIndex>=0&&binding.KeyIndex>=0) {
     var profiles=SettingsDocument.Array(document.Settings,"appProfiles");
     if(binding.ProfileIndex<profiles.Count) {
@@ -1597,7 +1605,7 @@ public sealed partial class StudioWindow {
    }
   }
   Rebuild();
-  dialog.ShowDialog();
+  StudioModalHost.Show(this,dialog,closeOnBackdropClick:true);
  }
  Button Command(Panel panel,string title,Action handler){var button=new Button{Content=title,Margin=new Thickness(0,0,6,6),HorizontalContentAlignment=HorizontalAlignment.Left};button.Click+=(_,_)=>Guard(handler);panel.Children.Add(button);return button;}
  static Border Card(UIElement content,string token) {

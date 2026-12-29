@@ -33,6 +33,7 @@ public sealed partial class StudioWindow {
  bool compactRail;
  Grid shellBody;
  Border studioBgLayer;
+ public StudioModalHost ModalHost {get;private set;}
  Action refreshEditorRail;
  StudioPage currentPage;
  WorkspaceEditorWindow workspaceEditor;
@@ -70,9 +71,14 @@ public sealed partial class StudioWindow {
   UseLayoutRounding=true;
   var root=new DockPanel{Background=Brushes.Transparent};
   studioBgLayer=new Border{IsHitTestVisible=false,Visibility=Visibility.Collapsed};
+  var shellContentHost=new Grid();
+  shellContentHost.Children.Add(studioBgLayer);
+  shellContentHost.Children.Add(root);
+  var modalLayer=new Grid{Name="StudioModalHostLayer",Visibility=Visibility.Collapsed};
   var shellFrame=new Grid();
-  shellFrame.Children.Add(studioBgLayer);
-  shellFrame.Children.Add(root);
+  shellFrame.Children.Add(shellContentHost);
+  shellFrame.Children.Add(modalLayer);
+  ModalHost=new StudioModalHost(this,shellContentHost,modalLayer);
   Content=new System.Windows.Documents.AdornerDecorator{Child=shellFrame};
 
   var top=new DockPanel{MinHeight=56,Margin=new Thickness(22,0,22,0)};

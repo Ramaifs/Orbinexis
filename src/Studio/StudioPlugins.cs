@@ -71,15 +71,15 @@ public sealed partial class StudioWindow {
    if(list.SelectedItem is not PluginEntry item)return;
    var plugin=ReadPlugin(item.Value["path"].ToString(),document.Settings);
    string body=string.Join("\n",SettingsDocument.Array(plugin.Manifest,"commands").Select(c=>c["label"]+" ("+c["function"]+")"));
-   if(MessageBox.Show(dialog,body,"Команды плагина · включить?",MessageBoxButton.YesNo)!=MessageBoxResult.Yes)return;
+   if(StudioModalHost.Confirm(this,"Команды плагина · включить?",body,"Включить","Отмена")!=MessageBoxResult.Yes)return;
    item.Value["enabled"]=true;item.Value["hash"]=plugin.Hash;Refresh(list.SelectedIndex);
   }));
   Command(controls,"Выключить",()=>{if(list.SelectedItem is PluginEntry item){item.Value["enabled"]=false;Refresh(list.SelectedIndex);}});
   Command(controls,"Удалить из списка",()=>{if(list.SelectedItem is PluginEntry item){plugins.Remove(item.Value);Refresh(0);}});
   Command(controls,"Сохранить",()=>{
-   EndTextEdit();document.Settings["global"]["studioPlugins"]=plugins.DeepClone();MarkDirty();dialog.DialogResult=true;
+   EndTextEdit();document.Settings["global"]["studioPlugins"]=plugins.DeepClone();MarkDirty();StudioModalHost.Close(dialog,true);
   });
-  Refresh(0);dialog.ShowDialog();
+  Refresh(0);StudioModalHost.Show(this,dialog);
  }
  sealed record PluginEntry(JsonNode Value,string Display);
 }

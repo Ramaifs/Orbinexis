@@ -23,7 +23,12 @@ public sealed partial class StudioWindow {
   exportReportBtn.SetResourceReference(StyleProperty,"OrbitGhostButton");
   var title=new StackPanel{VerticalAlignment=VerticalAlignment.Center};heading.Children.Add(title);
   title.Children.Add(new TextBlock{Text="Диагностика",FontSize=27,FontWeight=FontWeights.SemiBold});
-  var subtitle=new TextBlock{Text="Процессы Orbinexis · последние 60 секунд",FontSize=12,Margin=new Thickness(0,6,0,0)};subtitle.SetResourceReference(TextBlock.ForegroundProperty,"OrbitMuted");title.Children.Add(subtitle);
+  var subtitle=new TextBlock{Text="Процессы Orbinexis · последние 60 секунд",FontSize=12,Margin=new Thickness(0,6,0,0),TextTrimming=TextTrimming.CharacterEllipsis};subtitle.SetResourceReference(TextBlock.ForegroundProperty,"OrbitMuted");title.Children.Add(subtitle);
+  heading.SizeChanged+=(_,e)=>{
+   bool narrow=e.NewSize.Width>0&&e.NewSize.Width<520;
+   DockPanel.SetDock(headingActions,narrow?Dock.Bottom:Dock.Right);
+   headingActions.Margin=narrow?new Thickness(0,8,0,8):new Thickness(0);
+  };
   var body=new Grid();body.ColumnDefinitions.Add(new(){Width=new GridLength(1.52,GridUnitType.Star)});body.ColumnDefinitions.Add(new(){Width=new GridLength(17)});body.ColumnDefinitions.Add(new());
   for(int i=0;i<5;i++)body.RowDefinitions.Add(new(){Height=i is 1 or 3?new GridLength(17):GridLength.Auto});
   var viewport=new ScrollViewer{Content=body,VerticalScrollBarVisibility=ScrollBarVisibility.Auto,HorizontalScrollBarVisibility=ScrollBarVisibility.Disabled,HorizontalContentAlignment=HorizontalAlignment.Stretch};root.Children.Add(viewport);
@@ -217,6 +222,6 @@ public sealed partial class StudioWindow {
   redraw=RefreshDisplay;samplingChanged=RefreshSampling;
   EventHandler stateChanged=(_,_)=>RefreshSampling();host.StateChanged+=stateChanged;
   root.Loaded+=(_,_)=>RefreshSampling();root.IsVisibleChanged+=(_,_)=>RefreshSampling();root.Unloaded+=(_,_)=>{timer.Stop();host.StateChanged-=stateChanged;};dialog.Closed+=(_,_)=>{timer.Stop();host.StateChanged-=stateChanged;};
-  redraw?.Invoke();if(embedded)PresentWorkspace(dialog);else dialog.ShowDialog();
+  redraw?.Invoke();if(embedded)PresentWorkspace(dialog);else StudioModalHost.Show(this,dialog,closeOnBackdropClick:true);
  }
 }

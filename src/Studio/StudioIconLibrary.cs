@@ -197,8 +197,8 @@ public sealed partial class StudioWindow {
    DockPanel.SetDock(dlgRoot.Children[0],Dock.Top);
    var foot=new WrapPanel{HorizontalAlignment=HorizontalAlignment.Right,Margin=new Thickness(0,10,0,0)};
    DockPanel.SetDock(foot,Dock.Bottom);dlgRoot.Children.Add(foot);
-   Command(foot,"Восстановить из папки…",()=>{dlg.Close();RecoverMissingIconsFromFolder();}).SetResourceReference(StyleProperty,"OrbitPrimaryButton");
-   Command(foot,"Закрыть",dlg.Close).IsCancel=true;
+   Command(foot,"Восстановить из папки…",()=>{StudioModalHost.Close(dlg,true);RecoverMissingIconsFromFolder();}).SetResourceReference(StyleProperty,"OrbitPrimaryButton");
+   Command(foot,"Закрыть",()=>StudioModalHost.Close(dlg,false)).IsCancel=true;
    var body=new StackPanel();dlgRoot.Children.Add(InspectorScroll(body));
    if(missing.Count==0) {
     body.Children.Add(new TextBlock{Text="✓ Все назначенные иконки найдены на диске."});
@@ -210,8 +210,8 @@ public sealed partial class StudioWindow {
      itemBox.Children.Add(pText);
      foreach(var u in group) {
       var jump=Command(itemBox,$"{u.ProfileName} / {u.MenuName} / {u.SectorLabel}",()=>{
-       dlg.Close();
-       if(embedded)ReleaseWorkspace(true);else dialog.Close();
+       StudioModalHost.Close(dlg,true);
+       if(embedded)ReleaseWorkspace(true);else StudioModalHost.Close(dialog,false);
        var profs=SettingsDocument.Array(document.Settings,"appProfiles");
        var keyObj=SettingsDocument.Array(profs[u.ProfileIndex],"pieKeys")[u.KeyIndex].AsObject();
        Navigate(StudioPage.Menus);menus.Open(keyObj,u.MenuIndex);sectors.SelectedIndex=u.SectorIndex;
@@ -223,13 +223,13 @@ public sealed partial class StudioWindow {
      body.Children.Add(card);
     }
    }
-   dlg.ShowDialog();
+   StudioModalHost.Show(this,dlg,closeOnBackdropClick:true);
   }
   void RecoverMissingIconsFromFolder() {
    var missing=IconRecovery.FindMissing(document.Settings,projectDirectory,MenuVisuals.AssetsRoot);
    if(missing.Count==0){message.Text="Потерянных иконок не найдено.";return;}
    var folderPicker=new OpenFolderDialog{Title="Выберите папку для поиска потерянных иконок"};
-   if(folderPicker.ShowDialog(embedded?this:dialog)!=true)return;
+   if(folderPicker.ShowDialog(this)!=true)return;
    var candidates=IconRecovery.MatchInFolder(missing,folderPicker.FolderName);
    var dlg=CatalogWindow("Восстановление иконок из папки",700,560);
    StudioTheme.Apply(dlg);
@@ -281,20 +281,20 @@ public sealed partial class StudioWindow {
     var card=Card(row,"OrbitSurface");card.Padding=new Thickness(12);card.Margin=new Thickness(0,0,0,8);
     body.Children.Add(card);
    }
-   Command(foot,"Отмена",()=>dlg.DialogResult=false).IsCancel=true;
+   Command(foot,"Отмена",()=>StudioModalHost.Close(dlg,false)).IsCancel=true;
    var apply=Command(foot,"Применить восстановление",()=>{
     var chosen=pickers.Where(p=>p.Enable.IsChecked==true&&p.SourceBox.SelectedItem is string s&&File.Exists(s))
      .Select(p=>(p.MissingPath,(string)p.SourceBox.SelectedItem)).ToList();
-    if(chosen.Count==0){dlg.DialogResult=false;return;}
+    if(chosen.Count==0){StudioModalHost.Close(dlg,false);return;}
     int fixedCount=0;
     Edit(_=>fixedCount=IconRecovery.ApplyMatches(document.Settings,projectIcons,chosen));
     Scan();Refresh();
     message.Text=$"Восстановлено иконок в {fixedCount} секторах.";
-    dlg.DialogResult=true;
+    StudioModalHost.Close(dlg,true);
    });
    apply.IsEnabled=foundCount>0;
    apply.SetResourceReference(StyleProperty,"OrbitPrimaryButton");
-   dlg.ShowDialog();
+   StudioModalHost.Show(this,dlg);
   }
   var showMissingBtn=Command(missingBannerTools,"Показать потерянные",ShowMissingIconsDialog);
   showMissingBtn.SetResourceReference(StyleProperty,"OrbitGhostButton");
@@ -448,7 +448,7 @@ public sealed partial class StudioWindow {
    };
   }
   Scan();var initial=sector.Node["icon"]?["filePath"]?.ToString();Refresh(initial!=null&&Pack(initial)?initial:"Orbinexis/Файлы и текст/Папка.png");
-  if(embedded)PresentWorkspace(dialog);else dialog.ShowDialog();
+  if(embedded)PresentWorkspace(dialog);else StudioModalHost.Show(this,dialog);
  }
 }
 

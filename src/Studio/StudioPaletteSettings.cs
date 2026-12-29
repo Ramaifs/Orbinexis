@@ -25,7 +25,7 @@ public sealed partial class StudioWindow {
  void PaletteActions(Window dialog,Panel fields,TextBlock error,Action apply,Action restoreDefault=null) {
   var commands=new WrapPanel{Margin=new Thickness(0,6,0,0)};fields.Children.Add(commands);
   var button=Command(commands,"Применить",()=>{
-   try {apply();dialog.DialogResult=true;}
+   try {apply();StudioModalHost.Close(dialog,true);}
    catch(Exception failure) when(failure is IOException or UnauthorizedAccessException or InvalidDataException or InvalidOperationException) {
     error.Text=failure.Message;
    }
@@ -109,7 +109,7 @@ public sealed partial class StudioWindow {
    string selected=StudioColor.Hex(color);
    if(restore||!selected.Equals(current,StringComparison.OrdinalIgnoreCase))apply(restore?null:selected);
   },()=>{SetColor(StudioColor.FromHex(defaultColor));restore=true;});
-  dialog.ShowDialog();
+  StudioModalHost.Show(this,dialog);
  }
  void EditStudioPalette() {
   var palette=StudioPreferences.Current.CustomPalette??StudioTheme.Palette;
@@ -138,7 +138,7 @@ public sealed partial class StudioWindow {
    }
    ApplyStudioPalette(StudioPalette.Parse(new JsonObject{["schemaVersion"]=1,["colors"]=colors}));
   });
-  dialog.ShowDialog();
+  StudioModalHost.Show(this,dialog);
  }
  void ApplyStudioPalette(StudioPalette palette) {
   StudioPreferences.Current.ApplyCustomPalette(palette);

@@ -45,8 +45,9 @@ internal sealed class HelpExampleWindow : Window {
   var navBtns=new WrapPanel{HorizontalAlignment=HorizontalAlignment.Right};
   prevBtn.Click+=(_,_)=>{if(stepIndex>0){stepIndex--;Render();}};
   nextBtn.SetResourceReference(StyleProperty,"OrbitPrimaryButton");
-  nextBtn.Click+=(_,_)=>{if(stepIndex<steps.Length-1){stepIndex++;Render();}else Close();};
+  nextBtn.Click+=(_,_)=>{if(stepIndex<steps.Length-1){stepIndex++;Render();}else StudioModalHost.Close(this,true);};
   var closeBtn=new Button{Content="Закрыть",IsCancel=true,Padding=new Thickness(12,6,12,6),Margin=new Thickness(8,0,0,0)};
+  closeBtn.Click+=(_,_)=>StudioModalHost.Close(this,false);
   navBtns.Children.Add(prevBtn);navBtns.Children.Add(nextBtn);navBtns.Children.Add(closeBtn);
   DockPanel.SetDock(navBtns,Dock.Right);footer.Children.Add(navBtns);
   footer.Children.Add(dotsRow);

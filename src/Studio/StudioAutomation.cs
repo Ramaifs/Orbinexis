@@ -12,13 +12,13 @@ public sealed partial class StudioWindow {
   if(document==null)throw new InvalidOperationException("Откройте проект.");
   if(AutomationModel.Chains(document.Settings).Count>=128)throw new InvalidOperationException("Достигнут лимит в 128 цепочек.");
   var dialog=new MacroWindow{Owner=this};
-  if(dialog.ShowDialog()!=true)return;
+  if(StudioModalHost.Show(this,dialog)!=true)return;
   EndTextEdit();document.Settings["global"]["studioAutomation"]??=new JsonObject{["version"]=1,["chains"]=new JsonArray()};
   AutomationModel.Chains(document.Settings).Add(dialog.Result);MarkDirty();
   status.Text="Макрос сохранён как цепочка. Его можно назначить сектору или найти через поиск команд.";
   Navigate(StudioPage.Macros);
  }
- void EditChains(){if(document==null)throw new InvalidOperationException("Откройте проект.");var dialog=new ChainWindow(document.Settings,scriptApprovals,runtime){Owner=this};if(dialog.ShowDialog()!=true)return;EndTextEdit();document.Settings["global"]["studioAutomation"]=dialog.Result["global"]["studioAutomation"]?.DeepClone();scriptApprovals.Clear();foreach(var pair in dialog.Approvals)scriptApprovals[pair.Key]=pair.Value;Load(document,false);MarkDirty();status.Text="Цепочки применены. Сохраните проект и перезапустите меню.";}
+ void EditChains(){if(document==null)throw new InvalidOperationException("Откройте проект.");var dialog=new ChainWindow(document.Settings,scriptApprovals,runtime){Owner=this};if(StudioModalHost.Show(this,dialog)!=true)return;EndTextEdit();document.Settings["global"]["studioAutomation"]=dialog.Result["global"]["studioAutomation"]?.DeepClone();scriptApprovals.Clear();foreach(var pair in dialog.Approvals)scriptApprovals[pair.Key]=pair.Value;Load(document,false);MarkDirty();status.Text="Цепочки применены. Сохраните проект и перезапустите меню.";}
  void OpenChainsWorkspace(string requestedChainId) {
   var editor=new ChainWindow(document.Settings,scriptApprovals,runtime){Owner=this};
   editor.MacroNavigationRequested=tab=>{macroTabIndex=tab=="gestures"?1:0;Navigate(StudioPage.Macros);};
@@ -56,6 +56,6 @@ public sealed partial class StudioWindow {
    RememberRecent(StudioPage.Profiles,SettingsDocument.Array(document.Settings,"appProfiles").ElementAtOrDefault(editor.SelectedProfileIndex));
   });
  }
- void EditAutomationAction(){if(document==null||sectors.SelectedItem is not Sector selected)return;var dialog=new AutomationActionWindow(document.Settings,scriptApprovals,selected.Node){Owner=this};if(dialog.ShowDialog()!=true)return;Edit(_=>{selected.Node["function"]=dialog.Result["function"]?.DeepClone();selected.Node["params"]=dialog.Result["params"]?.DeepClone();});}
+ void EditAutomationAction(){if(document==null||sectors.SelectedItem is not Sector selected)return;var dialog=new AutomationActionWindow(document.Settings,scriptApprovals,selected.Node){Owner=this};if(StudioModalHost.Show(this,dialog)!=true)return;Edit(_=>{selected.Node["function"]=dialog.Result["function"]?.DeepClone();selected.Node["params"]=dialog.Result["params"]?.DeepClone();});}
  void ConfigureAutomationEditor(string code,JsonObject parameters){bool advanced=UsesActionDialog(code);automationActionButton.Visibility=advanced?Visibility.Visible:Visibility.Collapsed;automationSummary.Visibility=advanced?Visibility.Visible:Visibility.Collapsed;if(!advanced)return;argument.Visibility=Visibility.Collapsed;automationSummary.Text=code switch{"chain"=>"Цепочка: "+(AutomationModel.Chains(document.Settings).FirstOrDefault(c=>c["id"]?.ToString()==parameters["chainId"]?.ToString())?["name"]?.ToString()??"не выбрана"),"conditional"=>ConditionRules.Describe(parameters["when"]),"runScript"=>"Скрипт: "+parameters["filePath"],_=>""};}
 }

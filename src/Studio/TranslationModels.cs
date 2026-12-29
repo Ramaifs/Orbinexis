@@ -10,6 +10,32 @@ namespace Studio;
 
 internal static class TranslationModels {
  internal static string Root=>Path.Combine(StudioPreferences.DefaultRoot,"Translation");
+ internal static bool OpusInstalled=>File.Exists(Path.Combine(Root,"opus-env","ready"));
+ internal static string[] OpusFiles(string root){
+  var manifest=JsonNode.Parse(Resource("TranslationModels.json")).AsObject();
+  return manifest.SelectMany(pair=>pair.Value.AsObject().Select(file=>Path.Combine(root,pair.Key,file.Key)))
+   .Prepend(Path.Combine(root,"opus-env","ready")).Where(File.Exists).ToArray();
+ }
+ internal static void RemoveOpus(string root){
+  if(!mutex.Wait(0))throw new IOException("Дождитесь окончания перевода.");
+  try {
+   var files=OpusFiles(root);
+   foreach(string file in files){
+    var parent=Directory.GetParent(file);
+    if(parent.Attributes.HasFlag(FileAttributes.ReparsePoint)||parent.Parent.Attributes.HasFlag(FileAttributes.ReparsePoint))
+     throw new IOException("Удаление через ссылку на другую папку отключено.");
+   }
+   Stop();
+   foreach(string file in files)File.Delete(file);
+  }finally{mutex.Release();}
+ }
+ internal static async Task<bool?> GemmaInstalled(){
+  try{
+   using var timeout=new CancellationTokenSource(2000);
+   var data=await ollama.GetFromJsonAsync<JsonObject>("tags",timeout.Token);
+   return data?["models"]?.AsArray().Any(item=>item?["name"]?.ToString()==Model);
+  }catch(Exception e) when(e is HttpRequestException or OperationCanceledException or JsonException or InvalidOperationException){return null;}
+ }
  static readonly HttpClient ollama=new(new SocketsHttpHandler{AllowAutoRedirect=false,UseProxy=false}){BaseAddress=new("http://127.0.0.1:11434/api/"),Timeout=Timeout.InfiniteTimeSpan};
  const string Model="translategemma:4b";
  static readonly SemaphoreSlim mutex=new(1);

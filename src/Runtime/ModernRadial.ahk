@@ -1,5 +1,6 @@
 ﻿global ModernImages := {}
 global ModernCards := [], ModernCardMenu := ""
+global ModernHoverProgress := 0.0, ModernHoverOuterRadius := 0
 ; GDI+ renderer only. Region numbering remains compatible with v1.0.28.
 ModernRegion(count, radius, dist, theta, offset, indicator) {
     if (count < 1)
@@ -78,7 +79,7 @@ ModernConnector(cx, cy, ringRadius, card) {
 }
 
 ModernDrawPie(appProfile, menu, cx, cy, dist, theta, offset, clicked:=false, drawLabel:=true, indicator:=true) {
-    global ModernProbe, ModernHighlight, originX, originY, Width, Height
+    global ModernProbe, ModernHighlight, ModernHoverProgress, ModernHoverOuterRadius, originX, originY, Width, Height
     count := menu.functions.Length()-1
     scale := Mon.pieDPIScale
     radius := menu.radius*scale
@@ -249,6 +250,29 @@ ModernDrawPie(appProfile, menu, cx, cy, dist, theta, offset, clicked:=false, dra
                 DllCall("gdiplus\GdipSetPenEndCap","Ptr",arc,"Int",2)
                 Gdip_DrawArc(G,arc,cx-hubOuter,cy-hubOuter,2*hubOuter,2*hubOuter,direction-22.5,45)
                 Gdip_DeletePen(arc)
+                if (!ModernProbe && ModernHoverProgress > 0.01) {
+                    prog := Max(0.0, Min(1.0, ModernHoverProgress))
+                    if (ModernHoverOuterRadius > hubOuter+10*scale) {
+                        outerPen := Gdip_CreatePen((cardAccent&0xffffff)|0x38000000, 1.2*scale)
+                        DllCall("gdiplus\GdipSetPenDashStyle","Ptr",outerPen,"Int",1)
+                        Gdip_DrawEllipse(G,outerPen,cx-ModernHoverOuterRadius,cy-ModernHoverOuterRadius,2*ModernHoverOuterRadius,2*ModernHoverOuterRadius)
+                        Gdip_DeletePen(outerPen)
+                    }
+                    tRad := hubOuter + 6*scale
+                    sweep := Max(14, 360*prog)
+                    if (!lightweight) {
+                        tGlow := Gdip_CreatePen((cardAccent&0xffffff)|0x38000000, 7*scale)
+                        DllCall("gdiplus\GdipSetPenStartCap","Ptr",tGlow,"Int",2)
+                        DllCall("gdiplus\GdipSetPenEndCap","Ptr",tGlow,"Int",2)
+                        Gdip_DrawArc(G,tGlow,cx-tRad,cy-tRad,2*tRad,2*tRad,direction-sweep/2,sweep)
+                        Gdip_DeletePen(tGlow)
+                    }
+                    tPen := Gdip_CreatePen(cardAccent, 3.2*scale)
+                    DllCall("gdiplus\GdipSetPenStartCap","Ptr",tPen,"Int",2)
+                    DllCall("gdiplus\GdipSetPenEndCap","Ptr",tPen,"Int",2)
+                    Gdip_DrawArc(G,tPen,cx-tRad,cy-tRad,2*tRad,2*tRad,direction-sweep/2,sweep)
+                    Gdip_DeletePen(tPen)
+                }
             }
             cardTextColor := ModernDrawCardSurface(G, card, cfg.radius*scale, cardStyle, cfg.fill, selFillArgb, cardAccent, cfg.text, hasOwnColor, isModern, cardTint, emphasized, borderWidth, scale)
             ink := disabled ? ((cardTextColor&0xffffff)|0x66000000) : (cardStyle = "tinted" ? cardTextColor : (emphasized ? cardAccent : cardTextColor))
@@ -773,4 +797,213 @@ ModernLabelSize(graphics,text,font,fontSize,scale,maxWidth,maxHeight,minHeight,i
     size := {w:width,h:Min(maxHeight,Max(minHeight*scale,Ceil(wrapped[4]+16*scale))),characters:wrapped[5]}
     ModernLabelSizes[key] := size
     return size
+}
+
+ModernRunPieMenu(p_activeProfile, index, activePieNum:=1, forcedTriggerKey:="", forcedTriggerMode:="") {
+    global
+    openedAt := A_TickCount
+    p_activeProfile := P6Snapshot(p_activeProfile)
+    activePieKey := p_activeProfile.pieKeys[index]
+    act := activePieKey.activationMode
+    tMode := forcedTriggerMode != "" ? forcedTriggerMode : (IsObject(act) && act.triggerMode != "" ? act.triggerMode : (act.submenuMode <= 2 ? "hold" : "oneshot"))
+    sMode := IsObject(act) && act.selectionMode != "" ? act.selectionMode : (act.submenuMode = 4 ? "click" : "hover")
+    if (act.openMenuInCenter) {
+        p3_dimensions := mouseToCenterScreen(!act.decoupleMouse)
+        PieOpenLocX := p3_dimensions[1], PieOpenLocY := p3_dimensions[2]
+        SubPieLocX := p3_dimensions[1], SubPieLocY := p3_dimensions[2]
+    } else {
+        MouseGetPos, PieOpenLocX, PieOpenLocY
+        SubPieLocX := PieOpenLocX, SubPieLocY := PieOpenLocY
+    }
+    rawTrigger := forcedTriggerKey != "" ? forcedTriggerKey : activePieKey.hotkey
+    pieHotkey := removeCharacters(rawTrigger, "!^+#~$*")
+    ActivePieNumber := activePieNum
+    menuParents := []
+    activePie := activePieKey.pieMenus[ActivePieNumber]
+    activePie.studioCenterBack := false
+    P6ObserveMenu(ActivePieNumber, activePie, false)
+    getActiveMonitorDPI()
+    getBitmapPadding(activePie)
+    SetUpGDIP(PieOpenLocX-BitmapPadding[1], PieOpenLocY-BitmapPadding[2], 2*BitmapPadding[1], 2*BitmapPadding[2])
+    StartDrawGDIP()
+    LButtonPressed := false, LButtonPressed_LastState := false
+    pieKeyReleased := !GetKeyState(pieHotkey, "P")
+    pieKeyAction := act.pieKeyAction != "" ? act.pieKeyAction : "Exit Menu"
+    sliceHotkeyPressed := false, PieMenuRanWithMod := true
+    pieRegion := 0, fPieRegion := 0
+    ModernHoverProgress := 0.0, ModernHoverOuterRadius := 0
+    P4.dismissRequested := false
+    pieLabelShown := false
+    if (activePieKey.labelDelay = 0)
+        showLabel := true
+    else {
+        showLabel := false
+        pieOpenTime := A_TickCount
+    }
+    stageOpenTick := A_TickCount
+    drawPie(activePieKey, activePie, BitmapPadding[1], BitmapPadding[2], 0, 0, activePie.pieAngle, false, showLabel, sMode="hover")
+    P4.openMs := A_TickCount-openedAt
+    Phase4WriteDiagnostics()
+    mouse := getMouseTransformProperties(true, act.decoupleMouse && !activePie.studioRings.enabled)
+    loadSliceHotkeys(activePie, true)
+    dismissedBySecondPress := false
+    loop {
+        Sleep, 5
+        sliceHotkeyPressed := false
+        updatePie := false
+        if (P4.dismissRequested) {
+            P4.dismissRequested := false
+            exitPieMenu(activePie)
+            ModernHoverProgress := 0.0, ModernHoverOuterRadius := 0
+            return false
+        }
+        keyDown := pieHotkey != "" ? GetKeyState(pieHotkey, "P") : false
+        if (!keyDown)
+            pieKeyReleased := true
+        if (tMode = "hold" && !keyDown) {
+            exitPieMenu(activePie)
+            ModernHoverProgress := 0.0, ModernHoverOuterRadius := 0
+            return false
+        }
+        if ((tMode = "toggle" || (tMode = "oneshot" && pieKeyAction = "Exit Menu")) && pieKeyReleased && keyDown) {
+            dismissedBySecondPress := true
+            exitPieMenu(activePie)
+            ModernHoverProgress := 0.0, ModernHoverOuterRadius := 0
+            loop {
+                Sleep, 5
+                if (!GetKeyState(pieHotkey, "P"))
+                    break
+            }
+            if (tMode = "toggle" && forcedTriggerKey != "")
+                Phase4Manual(0)
+            return false
+        }
+        if (!showLabel && (A_TickCount - pieOpenTime) > activePieKey.labelDelay*1000) {
+            showLabel := true
+            pieLabelShown := true
+        }
+        if (!LButtonPressed)
+            mouse := getMouseTransformProperties(false, act.decoupleMouse && !activePie.studioRings.enabled)
+        if ((act.escapeRadius.enable && mouse.distance > act.escapeRadius.radius) || (Settings.global.enableEscapeKeyMenuCancel && GetKeyState("Esc", "P"))) {
+            exitPieMenu(activePie)
+            ModernHoverProgress := 0.0, ModernHoverOuterRadius := 0
+            loop {
+                Sleep, 5
+                if (!GetKeyState(pieHotkey, "P"))
+                    break
+            }
+            return false
+        }
+        scale := Mon.pieDPIScale
+        selectionRadius := activePie.radius * scale
+        ringRadius := selectionRadius + activePie.thickness * scale
+        sliceCount := activePie.functions.Length() - 1
+        baseDist := ringRadius + Max(64, activePie.labelRadius) * scale
+        if (sliceCount > 6)
+            baseDist := Max(baseDist, sliceCount * 32 * scale)
+        outerTriggerRadius := Max(ringRadius + 56 * scale, baseDist * 0.92)
+        if (mouse.distance < selectionRadius)
+            pieRegion := 0
+        else
+            pieRegion := ModernHit(activePie, mouse.x, mouse.y, P6Region(activePie, mouse.distance, mouse.theta, activePie.pieAngle, scale))
+        if (hasValue(PressedSliceHotkeyName, ActivePieSliceHotkeyArray)) {
+            for k3, func in activePie.functions {
+                if (PressedSliceHotkeyName == func.hotkey) {
+                    PressedSliceHotkeyName := ""
+                    pieRegion := k3 - 1
+                    if (func.function == "submenu")
+                        updatePie := true
+                    else
+                        sliceHotkeyPressed := true
+                    break
+                }
+            }
+        }
+        PressedSliceHotkeyName := ""
+        if (GetKeyState("LButton","P") || (tMode = "oneshot" && pieKeyAction = "Select" && keyDown && pieKeyReleased))
+            LButtonPressed := true
+        else
+            LButtonPressed := false
+        centerBack := menuParents.Length() && !sliceHotkeyPressed && !updatePie && P6TakeCenterBack()
+        if (centerBack) {
+            updatePie := true
+            LButtonPressed_LastState := false
+            pieRegion := 0
+            mouse.distance := 0
+        }
+        clickReleased := (LButtonPressed_LastState && !LButtonPressed && !centerBack)
+        hoverTrigger := false
+        newProgress := 0.0
+        guardPassed := (A_TickCount - stageOpenTick) >= 65
+        if (sMode = "hover" && pieRegion > 0 && mouse.distance > selectionRadius && guardPassed && !centerBack) {
+            hoverTrigger := true
+        } else if (sMode = "hoverFurther" && pieRegion > 0 && mouse.distance > selectionRadius && !centerBack) {
+            span := Max(18 * scale, outerTriggerRadius - selectionRadius)
+            newProgress := Max(0.0, Min(1.0, (mouse.distance - selectionRadius) / span))
+            ModernHoverOuterRadius := outerTriggerRadius
+            if (newProgress >= 1.0 && guardPassed)
+                hoverTrigger := true
+        } else {
+            ModernHoverOuterRadius := 0
+        }
+        chosen := P6Selected(activePie, pieRegion, mouse.distance, scale)
+        chosenDisabled := chosen.HasKey("enabled") && !chosen.enabled
+        chosenHidden := chosen.HasKey("visible") && !chosen.visible
+        if ((hoverTrigger || clickReleased || sliceHotkeyPressed) && pieRegion > 0 && !chosenDisabled && !chosenHidden) {
+            if (chosen.function == "submenu") {
+                updatePie := true
+            } else {
+                StartDrawGDIP()
+                ClearDrawGDIP()
+                EndDrawGDIP()
+                loadSliceHotkeys(activePie, false)
+                ModernHoverProgress := 0.0, ModernHoverOuterRadius := 0
+                return chosen
+            }
+        }
+        if (clickReleased && pieRegion = 0 && !menuParents.Length()) {
+            exitPieMenu(activePie)
+            ModernHoverProgress := 0.0, ModernHoverOuterRadius := 0
+            return false
+        }
+        progressChanged := Abs(newProgress - ModernHoverProgress) >= 0.04 || (newProgress = 0.0 && ModernHoverProgress != 0.0)
+        if (pieRegion != fPieRegion || LButtonPressed_LastState != LButtonPressed || pieLabelShown || updatePie || progressChanged) {
+            pieLabelShown := false
+            ModernHoverProgress := newProgress
+            if (updatePie && (centerBack || chosen.function == "submenu")) {
+                loadSliceHotkeys(activePie, false)
+                ActivePieNumber := P6MenuDestination(ActivePieNumber, chosen, menuParents, centerBack)
+                activePie := activePieKey.pieMenus[ActivePieNumber]
+                activePie.studioCenterBack := menuParents.Length() > 0
+                P6ObserveMenu(ActivePieNumber, activePie, centerBack)
+                getBitmapPadding(activePie)
+                loadSliceHotkeys(activePie, true)
+                if (!centerBack) {
+                    if (hoverTrigger) {
+                        extendedPos := extendAlongAngle([mouse.x, mouse.y], mouse.theta, (activePie.radius * 0.9) * scale)
+                        SubPieLocX := extendedPos[1], SubPieLocY := extendedPos[2]
+                    } else {
+                        SubPieLocX := mouse.x, SubPieLocY := mouse.y
+                    }
+                }
+                mouse.distance := 0
+                pieRegion := 0, fPieRegion := -1
+                ModernHoverProgress := 0.0, ModernHoverOuterRadius := 0
+                stageOpenTick := A_TickCount
+                StartDrawGDIP()
+                ClearDrawGDIP()
+                EndDrawGDIP()
+                SetUpGDIP(SubPieLocX-BitmapPadding[1], SubPieLocY-BitmapPadding[2], 2*BitmapPadding[1], 2*BitmapPadding[2])
+            }
+            StartDrawGDIP()
+            fPieRegion := drawPie(activePieKey, activePie, BitmapPadding[1], BitmapPadding[2], mouse.distance, mouse.theta, activePie.pieAngle, LButtonPressed, showLabel, sMode="hover")
+        }
+        LButtonPressed_LastState := LButtonPressed
+    }
+    StartDrawGDIP()
+    ClearDrawGDIP()
+    EndDrawGDIP()
+    loadSliceHotkeys(activePie, false)
+    ModernHoverProgress := 0.0, ModernHoverOuterRadius := 0
+    return false
 }

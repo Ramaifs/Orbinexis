@@ -86,7 +86,7 @@
     <ControlTemplate TargetType="TabControl">
      <DockPanel>
       <Border DockPanel.Dock="Top" BorderBrush="{DynamicResource OrbitStroke}" BorderThickness="0,0,0,1" Padding="16,0">
-       <UniformGrid Rows="1" IsItemsHost="True"/>
+       <WrapPanel IsItemsHost="True"/>
       </Border>
       <ContentPresenter x:Name="PART_SelectedContentHost" ContentSource="SelectedContent"/>
      </DockPanel>
@@ -97,7 +97,7 @@
    <Setter.Value>
     <Style TargetType="TabItem">
      <Setter Property="Foreground" Value="{DynamicResource OrbitMuted}"/>
-     <Setter Property="Padding" Value="5,0"/>
+     <Setter Property="Padding" Value="10,0"/>
      <Setter Property="Template">
       <Setter.Value>
        <ControlTemplate TargetType="TabItem">

@@ -320,18 +320,18 @@ public sealed partial class StudioWindow {
   SelectHk("!q");
   body.Children.Add(hkRow);
 
-  Command(foot,"Отмена",()=>dialog.DialogResult=false).IsCancel=true;
+  Command(foot,"Отмена",()=>StudioModalHost.Close(dialog,false)).IsCancel=true;
   var createBtn=Command(foot,"Создать проект",()=>Guard(()=>{
    var created=useStarter
     ?StarterProfiles.CreateStandardStarterProject(primaryHotkey:chosenHotkey)
     :StarterProfiles.CreateCleanProject(hotkey:chosenHotkey);
    Load(created);
    StudioPreferences.Current.RememberLastProject(created.FilePath);
-   dialog.DialogResult=true;
+   StudioModalHost.Close(dialog,true);
    Navigate(StudioPage.Menus);
   }));
   createBtn.SetResourceReference(StyleProperty,"OrbitPrimaryButton");
-  dialog.ShowDialog();
+  StudioModalHost.Show(this,dialog);
  }
 
  static StackPanel BuildOptionLabel(string title,string description) {
@@ -553,7 +553,7 @@ public sealed partial class StudioWindow {
    AutomationProperties.SetName(pickFileBtn,"Выбрать JSON-файл для импорта");
    pickFileBtn.Click+=(_,_)=>{
     var picker=new OpenFileDialog{Title="Выберите файл настроек",Filter="Настройки JSON|*.json"};
-    if(picker.ShowDialog(dialog)==true) {
+    if(picker.ShowDialog(this)==true) {
      importedJsonPath=picker.FileName;
      importRadio.IsChecked=true;
      profileChoice="import";
@@ -726,7 +726,7 @@ public sealed partial class StudioWindow {
      :StarterProfiles.CreateStandardStarterProject(primaryHotkey:selectedHotkey);
     var firstKey=SettingsDocument.Array(SettingsDocument.Array(previewDoc.Settings,"appProfiles")[0],"pieKeys")[0].AsObject();
     var firstMenu=SettingsDocument.Array(firstKey,"pieMenus")[0].AsObject();
-    new MenuTestWindow(previewDoc.Settings,firstKey,firstMenu,System.IO.Path.GetDirectoryName(previewDoc.FilePath),true){Owner=dialog}.ShowDialog();
+    StudioModalHost.Show(this,new MenuTestWindow(previewDoc.Settings,firstKey,firstMenu,System.IO.Path.GetDirectoryName(previewDoc.FilePath),true){Owner=this});
     tryFeedback.Text=$"✓ Тестовое меню проверено! В работе открывайте его сочетанием {HotkeyText.Display(selectedHotkey)}.";
     tryFeedback.SetResourceReference(TextBlock.ForegroundProperty,"OrbitHomeStatusOk");
    });
@@ -851,7 +851,7 @@ public sealed partial class StudioWindow {
     return;
    }
    FinishSetup();
-   dialog.DialogResult=true;
+   StudioModalHost.Close(dialog,true);
   });
   skipBtn.Click+=(_,_)=>{
    if(isFirstRun) {
@@ -859,10 +859,10 @@ public sealed partial class StudioWindow {
     if(fallbackProj!=null&&document==null)Guard(()=>Load(WorkspaceDocument.Open(fallbackProj)));
     StudioPreferences.Current.CompleteOnboarding(document?.FilePath);
    }
-   dialog.DialogResult=false;
+   StudioModalHost.Close(dialog,false);
   };
 
   RenderStep();
-  return dialog.ShowDialog()==true;
+  return StudioModalHost.Show(this,dialog)==true;
  }
 }

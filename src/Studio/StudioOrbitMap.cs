@@ -300,7 +300,7 @@ public sealed partial class StudioWindow {
 
    if(node.Navigate!=null) {
     var goBtn=new Button{Content="Перейти к объекту",Style=(Style)FindResource("OrbitPrimaryButton"),Padding=new Thickness(14,6,14,6),HorizontalAlignment=HorizontalAlignment.Left,Margin=new Thickness(0,0,0,12)};
-    goBtn.Click+=(_,_)=>{dialog.Close();Guard(node.Navigate);};
+    goBtn.Click+=(_,_)=>{StudioModalHost.Close(dialog,true);Guard(node.Navigate);};
     rightPanel.Children.Add(goBtn);
    }
 
@@ -335,5 +335,5 @@ public sealed partial class StudioWindow {
   return dialog;
  }
 
- void OpenOrbitMapDialog()=>CreateOrbitMapDialog().ShowDialog();
+ void OpenOrbitMapDialog()=>StudioModalHost.Show(this,CreateOrbitMapDialog(),closeOnBackdropClick:true);
 }

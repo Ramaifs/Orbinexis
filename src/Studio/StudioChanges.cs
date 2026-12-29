@@ -163,7 +163,7 @@ public sealed partial class StudioWindow {
     foreach(var d in diffs) {
      var row=new DockPanel{Margin=new Thickness(0,0,0,6)};
      if(d.Open!=null) {
-      var openBtn=Command(row,"Открыть",()=>{dialog.Close();d.Open();});
+      var openBtn=Command(row,"Открыть",()=>{StudioModalHost.Close(dialog,true);d.Open();});
       DockPanel.SetDock(openBtn,Dock.Right);
      }
      var txt=new StackPanel{VerticalAlignment=VerticalAlignment.Center};
@@ -193,7 +193,7 @@ public sealed partial class StudioWindow {
    rtMsg.SetResourceReference(TextBlock.ForegroundProperty,runtimeSynced?"OrbitHomeStatusOk":"OrbitMuted");
    rtBody.Children.Add(rtMsg);
    var rtRow=new WrapPanel();
-   Command(rtRow,sameProject?"Перезапустить Runtime":"Запустить этот проект",()=>{dialog.Close();Run();});
+   Command(rtRow,sameProject?"Перезапустить Runtime":"Запустить этот проект",()=>{StudioModalHost.Close(dialog,true);Run();});
    rtBody.Children.Add(rtRow);
    var rtCard=Card(rtBody,"OrbitSurface");rtCard.Margin=new Thickness(0,0,0,12);
    rootPanel.Children.Add(rtCard);
@@ -235,6 +235,6 @@ public sealed partial class StudioWindow {
   }
 
   PopulateChanges();
-  dialog.ShowDialog();
+  StudioModalHost.Show(this,dialog,closeOnBackdropClick:true);
  }
 }

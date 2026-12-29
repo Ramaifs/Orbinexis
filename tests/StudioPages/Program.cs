@@ -63,19 +63,20 @@ partial class Program {
   ComboBox TranslatorChoice(string name)=>All<ComboBox>(module).Single(box=>AutomationProperties.GetName(box)==name);
   ListBox TranslatorSegments(string name)=>All<ListBox>(module).Single(box=>AutomationProperties.GetName(box)==name);
   Button TranslatorButton(string name)=>All<Button>(module).Single(button=>AutomationProperties.GetName(button)==name);
-  void InConnection(Action<Window> inspect,bool accept=true) {
+  void InConnection(Action<FrameworkElement> inspect,bool accept=true) {
    Exception failure=null;
    Dispatcher.CurrentDispatcher.BeginInvoke(DispatcherPriority.ApplicationIdle,new Action(()=>{
-    var dialog=app.Windows.OfType<Window>().Single(item=>item.Title is "Подключение сервиса" or "Способ перевода");
+    var dialog=window.ModalHost.FindCard(t=>t is "Подключение сервиса" or "Способ перевода");
+    Check(dialog!=null&&app.Windows.OfType<Window>().Count(w=>w.IsVisible)==1&&window.ModalHost.IsBlurred,"connection dialog renders as blurred in-app modal without extra OS window");
     try{inspect(dialog);}
     catch(Exception error){failure=error;}
-    finally{dialog.DialogResult=accept&&failure==null;}
+    finally{window.ModalHost.CloseCard(dialog,accept&&failure==null);}
    }));
    TranslatorButton("Подключение сервиса").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
    if(failure!=null)throw failure;
    Pump();
   }
-  Selector GoogleMethod(Window dialog)=>All<Selector>(dialog).Single(box=>AutomationProperties.GetName(box)=="Способ перевода");
+  Selector GoogleMethod(DependencyObject dialog)=>All<Selector>(dialog).Single(box=>AutomationProperties.GetName(box)=="Способ перевода");
   TranslatorTab("Клавиши");
   var speakKey=TranslatorButton("Озвучить выделенное");
   var imageKeyBtn=TranslatorButton("Перевести картинку");
@@ -119,7 +120,7 @@ partial class Program {
   InConnection(dialog=>{
    var speedBox=All<Selector>(dialog).Single(box=>AutomationProperties.GetName(box)=="Режим скорости перевода");
    var idleBox=All<Slider>(dialog).Single(slider=>AutomationProperties.GetName(slider)=="Время простоя браузера в минутах");
-   Screenshot(dialog,Path.Combine(root,"translator-connection-dialog.png"));
+   Screenshot(window,Path.Combine(root,"translator-connection-dialog.png"));
    Check(GoogleMethod(dialog).SelectedValue?.ToString()=="google-http","Google HTTP default for new profiles");
    GoogleMethod(dialog).SelectedValue="google-firefox";Pump();
    Check(GoogleMethod(dialog).Items.Count==4&&GoogleMethod(dialog).SelectedValue?.ToString()=="google-firefox"&&
@@ -128,7 +129,7 @@ partial class Program {
     !All<Button>(dialog).Any(button=>button.Content?.ToString()=="Подключить браузер"&&button.IsVisible),
     "Google exposes four methods and background mode defaults to Normal speed (1.5 min)");
    speedBox.SelectedValue="release";Pump();
-   Screenshot(dialog,Path.Combine(root,"translator-connection-release.png"));
+   Screenshot(window,Path.Combine(root,"translator-connection-release.png"));
    Check(!idleBox.IsVisible&&All<TextBlock>(dialog).Any(t=>t.IsVisible&&t.Text.Contains("Не рекомендуется")),
     "Release speed mode hides idle timer and warns that it is not recommended");
    speedBox.SelectedValue="fast";Pump();
@@ -143,7 +144,7 @@ partial class Program {
    var ffItem=browserBox.Items.Cast<object>().FirstOrDefault(item=>item.ToString().Contains("Firefox"));
    if(ffItem!=null) {
     browserBox.SelectedItem=ffItem;Pump();
-    Screenshot(dialog,Path.Combine(root,"translator-extension-firefox.png"));
+    Screenshot(window,Path.Combine(root,"translator-extension-firefox.png"));
     Check(All<TextBlock>(dialog).Any(t=>t.IsVisible&&t.Text.Contains("about:debugging#/runtime/this-firefox"))&&
      All<TextBlock>(dialog).Any(t=>t.IsVisible&&t.Text.Contains("manifest.json")),
      "selecting Firefox updates the step-by-step extension guide for Firefox");
@@ -151,7 +152,7 @@ partial class Program {
    var edgeItem=browserBox.Items.Cast<object>().FirstOrDefault(item=>item.ToString().Contains("Edge"));
    if(edgeItem!=null) {
     browserBox.SelectedItem=edgeItem;Pump();
-    Screenshot(dialog,Path.Combine(root,"translator-extension-edge.png"));
+    Screenshot(window,Path.Combine(root,"translator-extension-edge.png"));
     Check(All<TextBlock>(dialog).Any(t=>t.IsVisible&&t.Text.Contains("edge://extensions"))&&
      All<TextBlock>(dialog).Any(t=>t.IsVisible&&t.Text.Contains("Режим разработчика")),
      "selecting Edge updates the step-by-step extension guide for Microsoft Edge");
@@ -267,6 +268,19 @@ partial class Program {
   Check(TranslatorButton("Исключить notepad.exe").IsVisible&&
    All<Button>(module).Any(item=>item.Content?.ToString()=="Пауза 750 мс"&&item.IsVisible),
    "launch tab supports both blacklist and whitelist modes and shows pause in the preview");
+  TranslatorTab("Пакеты");
+  Check(All<Button>(module).Count(b=>AutomationProperties.GetName(b).StartsWith("Скачать · ")||AutomationProperties.GetName(b).StartsWith("Удалить · "))==13,"package tab lists the OCR catalog");
+  var packageQuery=All<TextBox>(module).Single(b=>AutomationProperties.GetName(b)=="Поиск языковых пакетов");
+  packageQuery.Text="zh";Pump();
+  Check(All<Button>(module).Count(b=>AutomationProperties.GetName(b).StartsWith("Скачать · "))==1,"filter languages by code");
+  Screenshot(window,Path.Combine(root,"packages-zh.png"));
+  packageQuery.Text="zzzz";Pump();
+  Check(All<Button>(module).Any(b=>b.Content?.ToString()=="Сбросить фильтры"&&b.IsVisible),"package search empty state");
+  packageQuery.Clear();
+  var packageMode=TranslatorSegments("Назначение пакетов");
+  packageMode.SelectedIndex=1;Pump();
+  Check(All<Button>(module).Any(b=>b.IsVisible&&b.Content?.ToString()=="Скачать OPUS-MT"),"offline packages visible without changing service");
+  Screenshot(window,Path.Combine(root,"packages-models.png"));
   TranslatorTab("Окно");
   var translatorLayout=TranslatorSegments("Вид окна");
   Check(translatorLayout.SelectedItem.ToString()=="Обычный"&&translatorLayout.Items.Cast<object>().Any(item=>item.ToString()=="Расширенный"),
@@ -274,15 +288,17 @@ partial class Program {
   translatorLayout.SelectedValue="expanded";
   Check(!All<Button>(module).Any(button=>AutomationProperties.GetName(button)=="Сменить тему"),
    "standalone module theme toggle is removed so the module follows Studio theme");
-  var overlayThemeSegments=TranslatorSegments("Тема всплывающего окна переводчика");
-  overlayThemeSegments.SelectedValue="light";
+  var cardTiles=All<Button>(module).Where(b=>AutomationProperties.GetName(b).StartsWith("Плашка · ")).ToList();
+  Check(cardTiles.Count==6,"six overlay palettes");
+  var orbitTile=cardTiles.Single(b=>AutomationProperties.GetName(b)=="Плашка · Орбиты");
+  orbitTile.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
   All<Slider>(module).Single(slider=>AutomationProperties.GetName(slider)=="Размер текста перевода").Value=24;
   Pump();Screenshot(window,Path.Combine(root,"translator-settings-window.png"));
   var windowWidth=window.Width;
   window.Width=900;Pump();
   var windowLayout=TranslatorSegments("Вид окна");
-  Check(windowLayout.IsVisible&&windowLayout.ActualWidth>160&&overlayThemeSegments.IsVisible,
-   "window settings and the popup theme switch fit the narrow Studio window");
+  Check(windowLayout.IsVisible&&windowLayout.ActualWidth>160&&orbitTile.IsVisible,
+   "window settings and the translation card picker fit the narrow Studio window");
   Screenshot(window,Path.Combine(root,"translator-settings-narrow.png"));
   window.Width=windowWidth;Pump();
   var moduleSave=All<Button>(module).Single(button=>button.Content?.ToString()=="Сохранить");
@@ -297,7 +313,7 @@ partial class Program {
    preferences["TargetLanguage"].ToString()=="ja"&&preferences["FavoritePairs"].AsArray().Any(pair=>pair.ToString()=="en:ja")&&
    preferences["DefaultTone"].GetValue<int>()==2&&preferences["CustomInstruction"].ToString()=="Сохраняй технические термины."&&
    preferences["BackgroundSpeedMode"].ToString()=="normal"&&Math.Abs(preferences["BackgroundIdleMinutes"].GetValue<double>()-3.5)<0.01&&
-   preferences["TextSize"].GetValue<int>()==24&&preferences["OverlayTheme"].ToString()=="light",
+   preferences["TextSize"].GetValue<int>()==24&&preferences["OverlayTheme"].ToString()=="orbit",
    "versioned language pair, favorite, default style, custom instruction, background speed mode, text size and theme persist");
   CheckTranslatorIconsAndPopover(root);
   CheckTranslatorLayouts(root);
@@ -554,7 +570,7 @@ partial class Program {
   string expectedProfile=doc.Settings["appProfiles"][0]["name"].ToString();
   OpenRecent(expectedProfile+" · Профиль");
   Check(Field<WorkspaceEditorWindow>("workspaceEditor") is ProfileWindow&&
-   All<TextBlock>(Field<ContentControl>("secondaryWorkspace")).Any(box=>AutomationProperties.GetName(box)=="Выбранный профиль"&&box.Text==expectedProfile),"a recent profile opens the selected profile in its editor");
+   All<TextBox>(Field<ContentControl>("secondaryWorkspace")).Any(box=>AutomationProperties.GetName(box)=="Название профиля"&&box.Text==expectedProfile),"a recent profile opens the selected profile in its editor");
   Navigate("Chains");Navigate("Home");
   OpenRecent("Обычная цепочка · Цепочка");
   Check(Field<WorkspaceEditorWindow>("workspaceEditor") is ChainWindow&&
@@ -609,7 +625,7 @@ partial class Program {
    .SequenceEqual(new[]{"РАБОЧАЯ ОБЛАСТЬ","РЕСУРСЫ","МОДУЛИ","СИСТЕМА"})&&
    navigationItems.OfType<Border>().All(divider=>!divider.IsVisible),"wide navigation uses headings for all four categories");
 
-  window.Width=680;window.Height=460;Pump();
+  window.WindowState=WindowState.Normal;window.Width=680;window.Height=460;window.UpdateLayout();Pump();Pump();
   Check(system!=null&&Grid.GetColumn(system)==0&&Grid.GetRow(system)==1&&counts?.Columns==2,
    "narrow home stacks the system card and wraps the four counters into two columns");
   var visibleNavigation=navigationItems.Where(item=>item.IsVisible).ToArray();
@@ -620,19 +636,21 @@ partial class Program {
    "compact navigation puts decorative bars at all four category boundaries");
   var routes=All<Button>(navigation).Where(b=>b.IsVisible).ToArray();
   var keyboardRoutes=new List<string>();
-  window.Activate();Pump();
+  window.Topmost=true;window.Activate();Pump();window.Topmost=false;
   routes[0].Focus();
   foreach(var route in routes) {
    if(route.IsKeyboardFocused)keyboardRoutes.Add(AutomationProperties.GetName(route));
    route.RaiseEvent(new KeyEventArgs(Keyboard.PrimaryDevice,PresentationSource.FromVisual(window),Environment.TickCount,Key.Down){RoutedEvent=Keyboard.PreviewKeyDownEvent});
    Pump();
   }
+  Console.WriteLine($"Compact navigation · window active {window.IsActive}, focus {keyboardRoutes.Count}/{routes.Length}, scroll {navigation.VerticalOffset}, runtime visible {Field<Button>("runtimeStatus").IsVisible}");
   Check(routes.Length==10&&keyboardRoutes.SequenceEqual(routes.Select(AutomationProperties.GetName))&&navigation.VerticalOffset>0&&
    Field<Button>("runtimeStatus").IsVisible,"keyboard reaches ten named compact routes while Runtime stays visible");
   Screenshot(window,Path.Combine(root,"compact-navigation.png"));
   int beforeCreate=menuNavigator.MenuCount;
   Dispatcher.CurrentDispatcher.BeginInvoke(DispatcherPriority.ApplicationIdle,new Action(()=>{
-   var actions=app.Windows.OfType<Window>().Single(w=>w.IsVisible&&w.Title=="Все команды");
+   var actions=window.ModalHost.FindCard(t=>t=="Все команды");
+   Check(actions!=null&&app.Windows.OfType<Window>().Count(w=>w.IsVisible)==1&&window.ModalHost.IsBlurred,"Все команды opens as blurred in-app modal");
    All<Button>(actions).Single(b=>AutomationProperties.GetName(b)=="Создать меню"||b.Content?.ToString()=="Создать меню").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
   }));Click("Все команды");
   Check(menuNavigator.MenuCount==beforeCreate+1&&Field<bool>("dirty")&&Field<DockPanel>("menuWorkspace").IsVisible,
@@ -668,6 +686,22 @@ partial class Program {
    "ConditionWindow clamps to WorkArea with scrolling and fixed footer");
   condDlg.Close();
   Navigate("Profiles");
+  Screenshot(window,Path.Combine(root,"profiles-rules.png"));
+  Click("В выбранных приложениях");
+  var profileArea=Field<ContentControl>("secondaryWorkspace");
+  All<TextBox>(profileArea).Single(b=>AutomationProperties.GetName(b)=="Имя процесса для добавления в профиль").Text="firefox";
+  Click("+ Добавить .exe");
+  Click("+ Добавить условие");
+  All<TextBox>(profileArea).Single(b=>AutomationProperties.GetName(b)=="Значение условия профиля").Text="Новости";
+  Pump();
+  Check(All<TextBlock>(profileArea).Any(b=>b.Text.Contains("firefox.exe")&&b.IsVisible),"app binding replaces fallback and normalizes executable");
+  Screenshot(window,Path.Combine(root,"profiles-filter.png"));
+  Click("Меню и клавиши");
+  Screenshot(window,Path.Combine(root,"profiles-keys.png"));
+  Click("Проверка");
+  All<TextBox>(profileArea).Single(b=>AutomationProperties.GetName(b)=="Симуляция процесса EXE").Text="firefox.exe";
+  All<Expander>(profileArea).Single(b=>b.Header?.ToString()=="Дополнительный контекст").IsExpanded=true;Pump();
+  All<TextBox>(profileArea).Single(b=>AutomationProperties.GetName(b)=="Симуляция заголовка окна").Text="Новости дня";
   Click("Проверить выбор");
   Check(All<TextBlock>(Field<ContentControl>("secondaryWorkspace")).Any(t=>t.IsVisible&&t.Text.Contains("Результат:")),
    "ProfileWindow simulation explains winner without mutating Runtime");
@@ -732,13 +766,14 @@ partial class Program {
   Check(systemHeading.TranslatePoint(new Point(),diagnostics).Y>appHeading.TranslatePoint(new Point(),diagnostics).Y+400&&diagnosticScroll.ScrollableWidth==0,"Narrow Diagnostics stacks application and computer cards without horizontal clipping");
   window.Width=diagnosticsWidth;window.MinWidth=diagnosticsMinWidth;Pump();
   Dispatcher.CurrentDispatcher.BeginInvoke(DispatcherPriority.ApplicationIdle,new Action(()=>{
-   var monitor=app.Windows.OfType<Window>().Single(w=>w.IsVisible&&w.Title.StartsWith("Мониторинг и диагностика"));
+   var monitor=window.ModalHost.FindCard(t=>t.StartsWith("Мониторинг и диагностика"));
+   Check(monitor!=null&&app.Windows.OfType<Window>().Count(w=>w.IsVisible)==1&&window.ModalHost.IsBlurred,"Monitoring opens as blurred in-app modal");
    try {
-    monitor.Width=220;monitor.Height=690;monitor.UpdateLayout();
+    window.ModalHost.ResizeTop(220,690);Pump();
     var metrics=All<TextBlock>(monitor).Where(t=>t.Text is "Нагрузка Orbinexis" or "Вся система" or "Память модулей").ToArray();
-    Check(monitor.ActualWidth>=360&&metrics.Length==3&&metrics.All(t=>t.IsVisible),"Monitoring window preserves the three resource sections at its minimum width");
-    Screenshot(monitor,Path.Combine(root,"diagnostics-monitor-minimum.png"));
-   }finally{monitor.Close();}
+    Check(monitor.ActualWidth>=360&&metrics.Length==3&&metrics.All(t=>t.IsVisible),"Monitoring modal preserves the three resource sections at its minimum width");
+    Screenshot(window,Path.Combine(root,"diagnostics-monitor-minimum.png"));
+   }finally{window.ModalHost.CloseCard(monitor,false);}
   }));
   Call("ShowPerformance");Pump();
   Navigate("Menus");
@@ -756,9 +791,9 @@ partial class Program {
   string prevLbl=lblField.Text;
   lblField.Text="Правка R8.9";Call("EndTextEdit");
   Dispatcher.CurrentDispatcher.BeginInvoke(DispatcherPriority.ApplicationIdle,new Action(()=>{
-   var chDlg=app.Windows.OfType<Window>().Single(w=>w.Title.Contains("Изменения"));
-   Check(All<TextBlock>(chDlg).Any(t=>t.Text.Contains("Правка R8.9")),"Changes dialog displays Draft vs Project diff");
-   Screenshot(chDlg,Path.Combine(root,"changes-r89.png"));
+   var chDlg=window.ModalHost.FindCard(t=>t.Contains("Изменения"));
+   Check(chDlg!=null&&app.Windows.OfType<Window>().Count(w=>w.IsVisible)==1&&window.ModalHost.IsBlurred&&All<TextBlock>(chDlg).Any(t=>t.Text.Contains("Правка R8.9")),"Changes modal displays Draft vs Project diff inside blurred overlay");
+   Screenshot(window,Path.Combine(root,"changes-r89.png"));
    var labelRow=All<DockPanel>(chDlg).Single(row=>row.Children.OfType<Button>().Any(button=>button.Content?.ToString()=="Открыть")&&
     All<TextBlock>(row).Any(text=>text.Text.EndsWith("→  Правка R8.9",StringComparison.Ordinal)));
    var openDiff=labelRow.Children.OfType<Button>().Single(button=>button.Content?.ToString()=="Открыть");
@@ -769,13 +804,13 @@ partial class Program {
   Call("Save");
   var savedChangesBytes=File.ReadAllBytes(Field<WorkspaceDocument>("document").FilePath);
   Dispatcher.CurrentDispatcher.BeginInvoke(DispatcherPriority.ApplicationIdle,new Action(()=>{
-   var chDlg=app.Windows.OfType<Window>().Single(w=>w.Title.Contains("Изменения"));
-   Check(All<TextBlock>(chDlg).Any(t=>t.Text.Contains("Версия 1")),"Changes dialog lists saved session version after Save");
+   var chDlg=window.ModalHost.FindCard(t=>t.Contains("Изменения"));
+   Check(chDlg!=null&&All<TextBlock>(chDlg).Any(t=>t.Text.Contains("Версия 1")),"Changes modal lists saved session version after Save");
    var restore=All<Button>(chDlg).First(button=>button.Content?.ToString()=="Восстановить в черновик");
    restore.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));Pump();
    Check(Field<bool>("dirty")&&File.ReadAllBytes(Field<WorkspaceDocument>("document").FilePath).SequenceEqual(savedChangesBytes),
     "Restoring session history changes the draft and preserves the saved project byte for byte");
-   chDlg.Close();
+   window.ModalHost.CloseCard(chDlg,false);
   }));
   Call("OpenChangesDialog");Pump();
   Call("RestoreHistory",false);Pump();
@@ -793,17 +828,17 @@ partial class Program {
   var brokenReport=window.BuildOrbitMapReport(brokenClone,"");
   Check(brokenReport.Issues.Any(i=>i.Kind=="Цикл"),"Orbit Map detects profile inheritance cycles");
   Dispatcher.CurrentDispatcher.BeginInvoke(DispatcherPriority.ApplicationIdle,new Action(()=>{
-   var mapDlg=app.Windows.OfType<Window>().Single(w=>w.Title.Contains("Карта проекта"));
-   Check(mapDlg.ResizeMode==ResizeMode.CanResize,"Orbit Map dialog is resizable and clamped to WorkArea");
-   Screenshot(mapDlg,Path.Combine(root,"orbit-map-r89.png"));
-   mapDlg.Close();
+   var mapDlg=window.ModalHost.FindCard(t=>t.Contains("Карта проекта"));
+   Check(mapDlg!=null&&app.Windows.OfType<Window>().Count(w=>w.IsVisible)==1&&window.ModalHost.IsBlurred,"Orbit Map opens as blurred in-app modal clamped to window");
+   Screenshot(window,Path.Combine(root,"orbit-map-r89.png"));
+   window.ModalHost.CloseCard(mapDlg,false);
   }));
   Call("OpenOrbitMapDialog");Pump();
   int keysBeforePreset=SettingsDocument.Array(Field<WorkspaceDocument>("document").Settings["appProfiles"][0],"pieKeys").Count;
   Dispatcher.CurrentDispatcher.BeginInvoke(DispatcherPriority.ApplicationIdle,new Action(()=>{
-   var presetDlg=app.Windows.OfType<Window>().Single(w=>w.Title.Contains("Библиотека пресетов"));
-   Check(presetDlg.ResizeMode==ResizeMode.CanResize,"Preset Library dialog is resizable");
-   Screenshot(presetDlg,Path.Combine(root,"preset-library-r89.png"));
+   var presetDlg=window.ModalHost.FindCard(t=>t.Contains("Библиотека пресетов"));
+   Check(presetDlg!=null&&app.Windows.OfType<Window>().Count(w=>w.IsVisible)==1&&window.ModalHost.IsBlurred,"Preset Library opens as blurred in-app modal");
+   Screenshot(window,Path.Combine(root,"preset-library-r89.png"));
    var installBtn=All<Button>(presetDlg).Single(b=>b.Content?.ToString()=="Установить в черновик");
    installBtn.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
   }));
@@ -935,13 +970,31 @@ partial class Program {
   try {
    const string input="Да, я буду свободен после шести.";
    const string result="Yes, I’ll be free after six.";
-   void Present(string layout,bool styles=true,bool canReplace=true,bool hasResult=true) {
+   void Present(string layout,bool styles=true,bool canReplace=true,bool hasResult=true,string theme="light") {
     tones.Clear();tones[Style("Neutral")]=result;
     if(styles)tones[Style("Conversational")]="Yeah, I’m free after six.";
     type.GetMethod("Present",members).Invoke(popup,[new Rect(100,300,100,20),"RU → EN","Локальная LLM",input,result,layout,hasResult,canReplace,
-     styles?allTones:singleTone,Style("Neutral"),tones,false,!hasResult,!hasResult,styles,true,24,"light",true,"Google","Ctrl + Shift + E"]);
+     styles?allTones:singleTone,Style("Neutral"),tones,false,!hasResult,!hasResult,styles,true,24,theme,true,"Google","Ctrl + Shift + E"]);
     Pump();
    }
+   foreach(string skin in new[]{"orbit","aurora","sunset","stars","dark","light"}){
+    Present("standard",theme:skin);
+    var layer=(Border)type.GetField("overlayBgLayer",members).GetValue(popup);
+    Check(layer.IsVisible==(skin is not ("dark" or "light")),"live popup artwork · "+skin);
+    Screenshot(popup,Path.Combine(root,"overlay-"+skin+".png"));
+   }
+   var setBg=type.GetMethod("SetBackgroundImage",members);
+   var samplePath=Path.Combine(root,"sample-photo.png");
+   var sampleFrame=BitmapFrame.Create(new Uri("pack://application:,,,/Studio;component/Assets/TranslatorPreview.png"));
+   var sampleEncoder=new PngBitmapEncoder();sampleEncoder.Frames.Add(sampleFrame);
+   using(var stream=File.Create(samplePath))sampleEncoder.Save(stream);
+   setBg.Invoke(popup,[samplePath,.67]);Present("standard",theme:"orbit");
+   var photoLayer=(Border)type.GetField("overlayBgLayer",members).GetValue(popup);
+   Check(photoLayer.Background is ImageBrush&&Math.Abs(photoLayer.Opacity-.67)<.01,"photo background replaces theme artwork at selected opacity");
+   Screenshot(popup,Path.Combine(root,"overlay-photo.png"));
+   setBg.Invoke(popup,["",.67]);Present("standard",theme:"orbit");
+   Check(photoLayer.Background is DrawingBrush,"returning to orbit restores artwork");
+   Present("standard");
    bool Visible(string caption)=>All<TextBlock>(popup).Any(text=>text.Text==caption&&text.IsVisible);
    Button Tool(string name)=>All<Button>(popup).Single(button=>AutomationProperties.GetName(button)==name);
    bool ToolbarAvailable()=>new[]{"Копировать перевод","Настройки переводчика","Закрыть окно"}.All(caption=>Tool(caption).IsVisible&&Tool(caption).IsEnabled);

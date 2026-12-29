@@ -115,7 +115,7 @@ public sealed partial class StudioWindow {
    if(list.SelectedItem is not CatalogEntry item)return;
    chosen=execute?item.Run:item.Open;
    if(chosen==null)return;
-   dialog.DialogResult=true;
+   StudioModalHost.Close(dialog,true);
   }
   var open=Command(footer,"Перейти",()=>Select(false));open.ToolTip="Enter";
   var runAction=Command(footer,"Выполнить",()=>Select(true));runAction.ToolTip="Ctrl + Enter";
@@ -133,18 +133,18 @@ public sealed partial class StudioWindow {
    RefreshActions();
   }
   filter.TextChanged+=(_,_)=>Filter();Filter();
-  dialog.PreviewKeyDown+=(_,e)=>{
+  layout.PreviewKeyDown+=(_,e)=>{
    bool choosing=filter.IsKeyboardFocused||list.IsKeyboardFocusWithin;
    if(e.Key==Key.Enter&&choosing){e.Handled=true;Select(Keyboard.Modifiers.HasFlag(ModifierKeys.Control));}
-   else if(e.Key==Key.Escape){dialog.DialogResult=false;e.Handled=true;}
+   else if(e.Key==Key.Escape){StudioModalHost.Close(dialog,false);e.Handled=true;}
    else if(choosing&&list.Items.Count>0&&e.Key is Key.Up or Key.Down) {
     list.SelectedIndex=Math.Clamp(list.SelectedIndex+(e.Key==Key.Down?1:-1),0,list.Items.Count-1);
     list.ScrollIntoView(list.SelectedItem);e.Handled=true;
    }
   };
   list.MouseDoubleClick+=(_,_)=>Select(false);
-  dialog.Loaded+=(_,_)=>filter.Focus();
-  if(dialog.ShowDialog()==true)chosen?.Invoke();
+  layout.Loaded+=(_,_)=>filter.Focus();
+  if(StudioModalHost.Show(this,dialog,closeOnBackdropClick:true)==true)chosen?.Invoke();
  }
 
  void EditTemplates()=>BuildTemplates(false);
@@ -261,7 +261,7 @@ public sealed partial class StudioWindow {
       string lbl=$"{menu.ProfileName} / {menu.Name} · {sec["label"]}";
       int sectorIndex=si;var targetKey=menu.Key;
       var jumpBtn=Command(usesHost,lbl,()=>{
-       if(embedded)ReleaseWorkspace(true);else dialog.Close();
+       if(embedded)ReleaseWorkspace(true);else StudioModalHost.Close(dialog,false);
        Navigate(StudioPage.Menus);menus.Open(targetKey,menuIndex);sectors.SelectedIndex=sectorIndex;
       });
       jumpBtn.HorizontalContentAlignment=HorizontalAlignment.Left;
@@ -295,10 +295,10 @@ public sealed partial class StudioWindow {
    DockPanel.SetDock(h,Dock.Top);p.Children.Add(h);
    var foot=new WrapPanel{HorizontalAlignment=HorizontalAlignment.Right,Margin=new Thickness(0,12,0,0)};
    DockPanel.SetDock(foot,Dock.Bottom);p.Children.Add(foot);
-   Command(foot,"Копировать результат",()=>{try{Clipboard.SetText(rendered);message.Text="Готовый текст скопирован в буфер.";}catch{}dlg.Close();}).SetResourceReference(StyleProperty,"OrbitPrimaryButton");
-   Command(foot,"Закрыть",dlg.Close).IsCancel=true;
+   Command(foot,"Копировать результат",()=>{try{Clipboard.SetText(rendered);message.Text="Готовый текст скопирован в буфер.";}catch{}StudioModalHost.Close(dlg,true);}).SetResourceReference(StyleProperty,"OrbitPrimaryButton");
+   Command(foot,"Закрыть",()=>StudioModalHost.Close(dlg,false)).IsCancel=true;
    p.Children.Add(new TextBox{Text=rendered,IsReadOnly=true,TextWrapping=TextWrapping.Wrap,VerticalScrollBarVisibility=ScrollBarVisibility.Auto});
-   dlg.ShowDialog();
+   StudioModalHost.Show(this,dlg,closeOnBackdropClick:true);
   };
   void UpdateMode() {
    bool hasSelection=selected!=null;
@@ -404,7 +404,7 @@ public sealed partial class StudioWindow {
   closeButton=Command(footer,"Закрыть",()=>dialog.Finish(true));
   Refresh(values.ElementAtOrDefault(index));
   if(embedded)PresentWorkspace(dialog,()=>RememberRecent(StudioPage.Templates,Templates(document.Settings).ElementAtOrDefault(values.IndexOf(selected))));
-  else dialog.ShowDialog();
+  else StudioModalHost.Show(this,dialog);
  }
  sealed record TemplateEntry(JsonNode Value,string Name,string Category);
  sealed record TemplateCategory(string Name,string Label);

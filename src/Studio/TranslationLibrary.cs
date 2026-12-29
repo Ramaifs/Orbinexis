@@ -205,7 +205,7 @@ internal static class TranslationLibrary {
    state.Text=$"Экспортировано карточек · {cards.Count}";
   }
  }
- internal static void AddComponentInstallControls(Panel section){
+ internal static void AddComponentInstallControls(Panel section,bool includeStorage=true){
   var state=TranslatorSurface.Text("Дополнительные модули устанавливаются в отдельное Python-окружение только по вашему запросу. Для Tesseract нужен установленный tesseract.exe.",12,false,"OrbitMuted");
   state.Margin=new(0,6,0,0);
   var list=new StackPanel{Margin=new(0,8,0,0)};
@@ -247,7 +247,7 @@ internal static class TranslationLibrary {
    list.Children.Add(card);
   }
   AddComponentRow("Захват WGC и DXGI","Быстрый захват игровых окон и мониторов",()=>HasCaptureTools,()=>Setup(false,true));
-  OcrPackages.Controls(list,state);
+  if(includeStorage)OcrPackages.Controls(list,state);
   AddComponentRow("PaddleOCR","Распознавание игровых и нестандартных шрифтов",()=>HasPaddleOcr,()=>Setup(true,false));
   AddComponentRow("MDX, морфология и Anki","Импорт словарей .mdx, лемматизация и экспорт .apkg",()=>HasMdxAnkiTools,()=>Setup(false,false));
  }
@@ -280,7 +280,7 @@ internal static class TranslationLibrary {
      int idx=fresh.FindIndex(c=>c.Id==item.Id);
      if(idx<0)return Task.CompletedTask;
      if(action=="Удалить"){
-      if(MessageBox.Show(window,item.Word,"Удалить карточку?",MessageBoxButton.YesNo)!=MessageBoxResult.Yes)return Task.CompletedTask;
+      if(StudioModalHost.Confirm(null,"Удалить карточку?",item.Word,"Удалить","Отмена")!=MessageBoxResult.Yes)return Task.CompletedTask;
       fresh.RemoveAt(idx);
       if(Guid.TryParseExact(item.Id,"N",out _))File.Delete(Path.Combine(Root,item.Id+".png"));
      }else{
@@ -291,7 +291,7 @@ internal static class TranslationLibrary {
     });
    }
   }
-  Refresh();window.Show();
+  Refresh();StudioModalHost.Show(null,window,closeOnBackdropClick:true);
  }
  internal static Window Card(ScreenCaptureResult shot,string word,string context,TranslatorPair pair,Func<string,CancellationToken,Task<string>> translate,Func<string,Task<string>> speak,TranslatorPreferences settings){
   var panel=new StackPanel{Margin=new Thickness(18)};

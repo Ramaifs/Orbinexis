@@ -37,6 +37,21 @@ Phase4LoadMenus() {
             Hotkey, % key, % up, UseErrorLevel
         }
     }
+    ; Direct profile trigger hotkeys work over any window.
+    globalTriggerPredicate := Func("Phase4ProfileTriggerContext")
+    P4.callbacks.Push(globalTriggerPredicate)
+    Hotkey, If, % globalTriggerPredicate
+    for index, profile in Settings.appProfiles {
+        if (!profile.enable || !IsObject(profile.studioProfile) || profile.studioProfile.profileTriggerKey = "")
+            continue
+        tKey := profile.studioProfile.profileTriggerKey
+        trigger := tKey = "^space" ? "$" tKey : tKey
+        cb := Func("Phase4RunProfileTrigger").Bind(index)
+        P4.callbacks.Push(cb)
+        Hotkey, % trigger, % cb, UseErrorLevel
+        if (ErrorLevel)
+            P4.error := "Cannot register profile trigger key: " tKey
+    }
     Hotkey, If
     OnMessage(0x8001,"Phase4Manual")
     OnMessage(0x8002,"Phase4RefreshMessage")
@@ -170,6 +185,63 @@ Phase4TrayNames() {
 }
 Phase4AutoTray() {
     Phase4Manual(0)
+}
+Phase4ProfileTriggerContext() {
+    global P4, P6Capturing
+    return !P4.trayPaused && !P4.capturePaused && !P6Capturing
+}
+Phase4RunProfileTrigger(index) {
+    global
+    if (index < 1 || index > Settings.appProfiles.Length())
+        return
+    profile := Settings.appProfiles[index]
+    if (!profile.enable || !IsObject(profile.studioProfile))
+        return
+    tKey := profile.studioProfile.profileTriggerKey
+    tMode := profile.studioProfile.profileTriggerMode != "" ? profile.studioProfile.profileTriggerMode : "oneshot"
+    if (TrayPopup.window)
+        TrayPopupClose()
+    menuIdx := 0
+    for kIdx, pieKey in profile.pieKeys {
+        if (pieKey.enable) {
+            menuIdx := kIdx
+            break
+        }
+    }
+    if (tMode = "toggle") {
+        if (P4.manual = index) {
+            if (PieLaunchedState)
+                P4.dismissRequested := true
+            Phase4Manual(0)
+            return
+        }
+        Phase4Manual(index)
+        if (!menuIdx || PieLaunchedState)
+            return
+        Phase4LaunchProfileMenu(index, menuIdx, tKey, "toggle")
+        return
+    }
+    if (!menuIdx || PieLaunchedState)
+        return
+    savedManual := P4.manual
+    P4.selected := index
+    ActiveProfile := profile
+    Phase4WriteDiagnostics()
+    Phase4LaunchProfileMenu(index, menuIdx, tKey, tMode)
+    P4.manual := savedManual
+    Phase4Refresh()
+}
+Phase4LaunchProfileMenu(profileIndex, menuIdx, tKey, tMode) {
+    global
+    PieLaunchedState := true
+    ActiveProfile := Settings.appProfiles[profileIndex]
+    ActivePieHotkey := tKey
+    result := ModernRunPieMenu(ActiveProfile, menuIdx, 1, tKey, tMode)
+    PieLaunchedState := false
+    if (IsObject(result) && result.function != "" && result.function != "none")
+        runPieFunction(result)
+    if (P4.pending)
+        Phase4Refresh()
 }
 Phase4EnableContext(index) {
     global P4

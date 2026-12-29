@@ -138,7 +138,7 @@ internal sealed class TranslatorLanguagePopover : Window {
    favoritesRow.Children.Add(chip);
   }
 
-  Width=ImageMode?448:386;
+  Width=ImageMode?500:386;
   packages.Children.Clear();
   packages.Visibility=ImageMode?Visibility.Visible:Visibility.Collapsed;
   var missing=TranslatorLanguages.Catalog.Where(l=>!OcrPackages.Ready(l.Code)).Select(l=>l.Code).ToArray();

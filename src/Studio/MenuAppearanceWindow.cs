@@ -798,7 +798,7 @@ internal sealed class MenuAppearanceWindow : Window {
     }
    }
   }
-  DialogResult=true;
+  StudioModalHost.Close(this,true);
  }
 
  internal static bool CopyValue(JsonObject target,JsonObject from,string property) {

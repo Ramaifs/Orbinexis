@@ -54,16 +54,20 @@ static class Program {
   object Call(string method,params object[] values)=>typeof(StudioWindow).GetMethod(method,BindingFlags.Instance|BindingFlags.NonPublic).Invoke(window,values);
   void Choose(string caption) {
    window.Dispatcher.BeginInvoke(DispatcherPriority.ApplicationIdle,new Action(()=>{
-    var dialog=window.OwnedWindows.Cast<Window>().Single();
-    Check(dialog.Background is SolidColorBrush&&dialog.Foreground is SolidColorBrush&&dialog.TryFindResource("OrbitPrimaryButton")!=null,"recovery dialog uses Studio theme");
-    var shot=new System.Windows.Media.Imaging.RenderTargetBitmap((int)dialog.ActualWidth,(int)dialog.ActualHeight,96,96,PixelFormats.Pbgra32);
-    shot.Render(dialog);
+    var dialog=window.ModalHost.TopCard;
+    Check(dialog!=null&&app.Windows.OfType<Window>().Count(w=>w.IsVisible)==1&&window.ModalHost.IsBlurred&&dialog.TryFindResource("OrbitPrimaryButton")!=null,"recovery modal uses blurred StudioModalHost and Studio theme");
+    var shot=new System.Windows.Media.Imaging.RenderTargetBitmap((int)Math.Max(1,window.ActualWidth),(int)Math.Max(1,window.ActualHeight),96,96,PixelFormats.Pbgra32);
+    shot.Render((Visual)window.Content);
     var png=new System.Windows.Media.Imaging.PngBitmapEncoder();
     png.Frames.Add(System.Windows.Media.Imaging.BitmapFrame.Create(shot));
     using(var file=File.Create(Path.Combine(root,caption+".png")))png.Save(file);
-    var body=(StackPanel)((ScrollViewer)dialog.Content).Content;
-    var buttons=body.Children.OfType<WrapPanel>().Single().Children.OfType<Button>();
-    buttons.Single(b=>b.Content.ToString()==caption).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+    var buttons=new List<Button>();
+    void Walk(DependencyObject node) {
+     if(node is Button b)buttons.Add(b);
+     for(int i=0;i<VisualTreeHelper.GetChildrenCount(node);i++)Walk(VisualTreeHelper.GetChild(node,i));
+    }
+    Walk(dialog);
+    buttons.Single(b=>b.Content?.ToString()==caption).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
    }));
   }
   var fresh=WorkspaceDocument.Open(d.FilePath);

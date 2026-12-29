@@ -150,6 +150,12 @@ internal sealed class TranslatorStudioPreview : Border {
   pause.Tick+=(_,_)=>{pause.Stop();hidden=false;Render();};
  }
 
+ TranslationCardTheme theme=TranslationCardTheme.Find("dark");
+ Brush artwork;
+ double artOpacity;
+ internal void SetCard(string id,Brush background,double opacity){
+  theme=TranslationCardTheme.Find(id);artwork=background;artOpacity=opacity;
+ }
  internal void Present(TranslatorPreviewSettings next) {
   if(settings!=null&&(settings.From!=next.From||settings.To!=next.To||settings.Tone!=next.Tone||
      settings.Provider!=next.Provider||settings.Direction!=next.Direction||settings.CustomInstruction!=next.CustomInstruction)) {
@@ -286,10 +292,21 @@ internal sealed class TranslatorStudioPreview : Border {
   editorCard.Background=TranslatorSurface.Color("#D0151525");editorCard.BorderBrush=TranslatorSurface.Color("#647D769B");
   scene.Children.Add(editorCard);
   var body=new StackPanel();
-  var popup=TranslatorSurface.Card(body,new(15,10,15,14),14);
+  var face=new Grid();
+  var artLayer=new Border{Background=artwork,Opacity=artOpacity,CornerRadius=new(13),IsHitTestVisible=false};
+  face.Children.Add(artLayer);face.Children.Add(body);
+  body.Margin=new(15,10,15,14);
+  var popup=TranslatorSurface.Card(face,new(0),14);
+  TranslatorSurface.Apply(popup,theme.Id=="light");
+  popup.Background=theme.Surface;
+  if(artwork!=null){
+   popup.Resources["TranslatorResultBg"]=TranslatorSurface.Color(theme.Id=="light"?"#E8F5F1FF":"#B7161427");
+   popup.Resources["TranslatorWell"]=TranslatorSurface.Color(theme.Id=="light"?"#E8F1F1F8":"#AF171723");
+   popup.Resources["TranslatorResultBorder"]=TranslatorSurface.Color(theme.Accent);
+  }
   popup.Margin=new(compact?20:expanded?0:10,10,compact?20:expanded?0:10,0);
   popup.MaxWidth=compact?380:expanded?560:465;
-  popup.SetResourceReference(Border.BorderBrushProperty,"OrbitAccent");
+  popup.BorderBrush=TranslatorSurface.Color(theme.Accent);
   var speechBubble=new Grid();
   speechBubble.Children.Add(popup);
   if(!compact&&settings.Enabled&&!blocked&&!replaced&&!hidden&&!pause.IsEnabled) {
@@ -297,8 +314,7 @@ internal sealed class TranslatorStudioPreview : Border {
     Data=Geometry.Parse("M 0 8 L 8 0 L 16 8"),StrokeThickness=1,Margin=new(37,3,0,0),
     HorizontalAlignment=HorizontalAlignment.Left,VerticalAlignment=VerticalAlignment.Top,IsHitTestVisible=false
    };
-   pointer.SetResourceReference(Shape.FillProperty,"OrbitSurface");
-   pointer.SetResourceReference(Shape.StrokeProperty,"OrbitAccent");
+   pointer.Fill=theme.Surface;pointer.Stroke=popup.BorderBrush;
    speechBubble.Children.Add(pointer);
   }
   scene.Children.Add(speechBubble);

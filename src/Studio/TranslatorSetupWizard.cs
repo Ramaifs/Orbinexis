@@ -79,7 +79,7 @@ internal sealed class TranslatorSetupWizard : Window {
 
   var footerButtons=new DockPanel{LastChildFill=false};
   var rightBtns=new WrapPanel{HorizontalAlignment=HorizontalAlignment.Right};
-  var cancelBtn=TranslatorSurface.Button("Отмена",()=>{DialogResult=false;Close();});
+  var cancelBtn=TranslatorSurface.Button("Отмена",()=>StudioModalHost.Close(this,false));
   cancelBtn.IsCancel=true;cancelBtn.Margin=new(0);cancelBtn.HorizontalAlignment=HorizontalAlignment.Left;
   backBtn=TranslatorSurface.Button("Назад",()=>{if(step>0){step--;RenderStep();}});
   backBtn.Margin=new(0,0,8,0);
@@ -87,8 +87,7 @@ internal sealed class TranslatorSetupWizard : Window {
    if(step<3){step++;RenderStep();return;}
    Result=BuildPreferences();
    Applied=true;
-   DialogResult=true;
-   Close();
+   StudioModalHost.Close(this,true);
   },true);
   nextBtn.Padding=new(16,7,16,7);
   rightBtns.Children.Add(backBtn);

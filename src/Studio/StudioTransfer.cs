@@ -38,10 +38,10 @@ public sealed partial class StudioWindow {
     int next=0;
     Edit(_=>next=MenuEditing.Transfer(source.Key,source.Menu,index,target.Key,target.Menu,((TransferSector)choices.SelectedItem).Index,AutomationModel.Chains(document.Settings)));
     menus.Open(target.Key,SettingsDocument.Array(target.Key,"pieMenus").IndexOf(target.Menu));
-    sectors.SelectedIndex=next;dialog.DialogResult=true;
+    sectors.SelectedIndex=next;StudioModalHost.Close(dialog,true);
    }catch(Exception error){message.Text=error.Message;}
   };
-  dialog.ShowDialog();
+  StudioModalHost.Show(this,dialog);
  }
  void ShareProfiles() {
   if(document==null)throw new InvalidOperationException("Откройте проект.");
@@ -54,17 +54,17 @@ public sealed partial class StudioWindow {
   string directory=Path.GetDirectoryName(document.FilePath);
   Command(buttons,"Экспортировать профиль…",()=>{
    var picker=new SaveFileDialog{Filter="Профиль AutoHotPie|*.ahpprofile.json",FileName="profile.ahpprofile.json"};
-   if(picker.ShowDialog(dialog)!=true)return;
+   if(picker.ShowDialog(this)!=true)return;
    WorkspaceDocument.WriteAtomic(picker.FileName,MenuPackage.ExportProfile(document.Settings,profiles.SelectedIndex,directory,MenuVisuals.AssetsRoot));
-   status.Text="Профиль экспортирован: "+picker.FileName;dialog.Close();
+   status.Text="Профиль экспортирован: "+picker.FileName;StudioModalHost.Close(dialog,true);
   });
   Command(buttons,"Импортировать профиль…",()=>{
    var picker=new OpenFileDialog{Filter="Профиль AutoHotPie|*.ahpprofile.json"};
-   if(picker.ShowDialog(dialog)!=true)return;
+   if(picker.ShowDialog(this)!=true)return;
    EndTextEdit();MenuPackage.ImportProfile(document.Settings,picker.FileName,directory);
-   Load(document,false);MarkDirty();status.Text="Профиль, его цепочки и иконки импортированы.";dialog.Close();
+   Load(document,false);MarkDirty();status.Text="Профиль, его цепочки и иконки импортированы.";StudioModalHost.Close(dialog,true);
   });
-  dialog.ShowDialog();
+  StudioModalHost.Show(this,dialog,closeOnBackdropClick:true);
  }
  sealed record TransferDestination(MenuChoice Choice,string Name);
  sealed record TransferSector(int? Index,string Name);

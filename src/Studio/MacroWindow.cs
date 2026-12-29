@@ -50,8 +50,8 @@ public sealed class MacroWindow : Window {
   var stop=Add("Остановить",()=>EndRecording());
   var remove=Add("Удалить шаг",()=>{if(keyboard==IntPtr.Zero&&grid.SelectedItem is MacroEvent step)events.Remove(step);});
   var clear=Add("Очистить",()=>{if(keyboard==IntPtr.Zero&&!countdown.IsEnabled)events.Clear();});
-  var save=Add("Сохранить как цепочку",()=>{if(keyboard!=IntPtr.Zero||countdown.IsEnabled)return;grid.CommitEdit(DataGridEditingUnit.Row,true);Result=CreateChain(name.Text,events);DialogResult=true;});save.SetResourceReference(StyleProperty,"OrbitPrimaryButton");
-  Add("Отмена",()=>DialogResult=false);
+  var save=Add("Сохранить как цепочку",()=>{if(keyboard!=IntPtr.Zero||countdown.IsEnabled)return;grid.CommitEdit(DataGridEditingUnit.Row,true);Result=CreateChain(name.Text,events);StudioModalHost.Close(this,true);});save.SetResourceReference(StyleProperty,"OrbitPrimaryButton");
+  Add("Отмена",()=>StudioModalHost.Close(this,false));
   var eventHead=new DockPanel{Margin=new Thickness(14,12,14,10)};
   var eventCount=new TextBlock{FontSize=12,VerticalAlignment=VerticalAlignment.Center};eventCount.SetResourceReference(TextBlock.ForegroundProperty,"OrbitMuted");DockPanel.SetDock(eventCount,Dock.Right);eventHead.Children.Add(eventCount);
   eventHead.Children.Add(new TextBlock{Text="Шаги записи",FontWeight=FontWeights.SemiBold,FontSize=16});
@@ -87,6 +87,7 @@ public sealed class MacroWindow : Window {
    countdown.Stop();
    try{BeginRecording();}catch(Exception error){EndRecording();message.Text=error.Message;}
   };
+  root.Unloaded+=(_,_)=>EndRecording(false);
   Closed+=(_,_)=>EndRecording(false);
  }
  void BeginRecording() {
