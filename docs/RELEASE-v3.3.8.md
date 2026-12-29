@@ -15,21 +15,27 @@
   - **DeepL** — 1) **Через API** (`~200–400 мс`, быстрее всего, бесплатный ключ `:fx` до 500 000 симв./мес.), 2) **В фоне** (без ключа, но медленнее при старте браузера — прямого бесплатного HTTP у DeepL нет).
   - **OPUS-MT / LLM** — `OPUS-MT` быстро офлайн (`~100–400 мс`, `RU ↔ EN`), `LLM через API` / `Ollama` / `Локальная LLM` медленнее классических сервисов, но лучше для 7 режимов, стилей и сложного контекста.
 
+### 🐍 Автоматическая настройка Python 3.12 и Ollama для локальных моделей
+- Исправлена ошибка запуска `python.exe` при загрузке **OPUS-MT**, **локального OCR** и инструментов словаря, когда Python 3.12 установлен без добавления в `PATH`.
+- Добавлен автоматический поиск Python 3.12 (x64) в реестре Windows (PEP 514), стандартных папках установки, `pyvenv.cfg` существующих окружений, `py.exe -3.12` и `PATH`.
+- Если Python 3.12 (x64) отсутствует на компьютере, Orbinexis автоматически скачивает официальный установщик Python `3.12.10` (`~26 МБ`) и устанавливает его для текущего пользователя без прав администратора; при сбое тихой установки предлагается полуавтоматический запуск интерактивного установщика или открытие страницы загрузки.
+- Для **TranslateGemma 4B** добавлен автоматический поиск и запуск фоновой службы `ollama serve` (если Ollama установлена, но не запущена) и предложение открыть официальную страницу загрузки, если Ollama отсутствует.
+
 ### 📦 Файлы и контрольные суммы (SHA-256)
 
 | Файл | Размер | SHA-256 |
 | --- | --- | --- |
-| [`OrbinexisStudio-v3.3.8-Setup.exe`](https://github.com/Ramaifs/Orbinexis/releases/download/v3.3.8/OrbinexisStudio-v3.3.8-Setup.exe) | 192,6 МиБ | `FB64AFA1EA8832B1B85D3F150FEB343755AA605AA82E1DECEA046DB6B0F42FAD` |
-| [`OrbinexisStudio-v3.3.8-Portable.zip`](https://github.com/Ramaifs/Orbinexis/releases/download/v3.3.8/OrbinexisStudio-v3.3.8-Portable.zip) | 59,2 МиБ | `A14318CFC29381435B49E420B96C8B930DE854A674A89066C99C02452E41394D` |
-| [`OrbinexisStudio-v3.3.8-Clean-Portable.zip`](https://github.com/Ramaifs/Orbinexis/releases/download/v3.3.8/OrbinexisStudio-v3.3.8-Clean-Portable.zip) | 59,2 МиБ | `21B70CA0CAACA520A49CBE35FC26F8799D2311934250558A53659C935F9CBF67` |
+| [`OrbinexisStudio-v3.3.8-Setup.exe`](https://github.com/Ramaifs/Orbinexis/releases/download/v3.3.8/OrbinexisStudio-v3.3.8-Setup.exe) | 192,6 МиБ | `82D15B9E571D5649F5C0A04361B2BCBF024824C9439F5CB0A71AA2818BC7581A` |
+| [`OrbinexisStudio-v3.3.8-Portable.zip`](https://github.com/Ramaifs/Orbinexis/releases/download/v3.3.8/OrbinexisStudio-v3.3.8-Portable.zip) | 59,2 МиБ | `0FD3F550D7308E2391C8EE35B22FDE09AE643D06E311F3825C56C5994B906ABB` |
+| [`OrbinexisStudio-v3.3.8-Clean-Portable.zip`](https://github.com/Ramaifs/Orbinexis/releases/download/v3.3.8/OrbinexisStudio-v3.3.8-Clean-Portable.zip) | 59,2 МиБ | `C5CB8732F7C31F8CB22239D7E40BF52F536CA5DA54FEFA8313BABCC50F2289AE` |
 
 ### 🧪 Проверки
 
 - `StudioPages`: **274 / 274** (`0` ошибок)
 - `StudioSettings`: **123 / 123**
-- `TranslationEngine`: **34 / 34** + живой HTTP-прогон (`microsoft-http` `115–166 мс`, `yandex-http` `99–138 мс`, кэш `0 мс`)
+- `TranslationEngine`: **38 / 38** (включая сквозную установку и офлайн-перевод `OPUS-MT` без `python.exe` в `PATH` за `131–190 мс`) + живой HTTP-прогон (`microsoft-http` `115–166 мс`, `yandex-http` `99–138 мс`, кэш `0 мс`)
 - `StudioSafety`: **30 / 30**
-- `StudioV337`: **23 / 23**
+- `StudioV337`: **24 / 24**
 - Проверены `SHA-256`, CRC обеих ZIP-сборок и версии исполняемых файлов (`Studio.exe`, `PieMenu.exe`, `Setup.exe` — `3.3.8.0`).
 
 **Требования** — Windows 10 или 11 (x64).

@@ -351,6 +351,14 @@ Check("v3.3.8 Microsoft/Yandex HTTP providers, fallback mapping, and speed guida
  Assert(yaCap.Methods.Contains("HTTP + резерв")&&!yaCap.NeedsApiKey,"yandex-http must be keyless HTTP + reserve");
 });
 
+Check("v3.3.8 Python 3.12 x64 auto-discovery works without PATH",()=>{
+ PythonRuntime.ClearCache();
+ string py=PythonRuntime.FindPython312(bypassCache:true);
+ Assert(!string.IsNullOrWhiteSpace(py)&&File.Exists(py),"FindPython312 should locate installed Python 3.12 x64 via Registry/LocalAppData");
+ Assert(PythonRuntime.IsValidPython312X64(py),"Located Python must pass 3.12 x64 + venv validation");
+ Assert(!PythonRuntime.IsValidPython312X64(@"C:\nonexistent-python-312.exe"),"Invalid path must fail validation");
+});
+
 Check("Stage7.Item37 Multi-monitor negative coords, top/left taskbar, and mixed DPI clamping",()=>{
  // Left secondary monitor with negative X coordinates and left taskbar (48px), 150% DPI
  var leftWork=new PixelRect(-1872,40,0,1080);

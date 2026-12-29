@@ -68,13 +68,7 @@ internal static class OcrPackages {
   return $"трафик ~{(modelBytes+EngineDownloadBytes)/1048576d:F0} МиБ · на диске ~{(modelBytes+EngineDiskBytes)/1048576d:F0} МиБ";
  }
 
- static bool CheckPython312X64() {
-  try {
-   using var p=TranslationModels.Start("py.exe","-3.12","-c","import struct,sys; sys.exit(0 if struct.calcsize('P')==8 else 2)");
-   if(!p.WaitForExit(4000)){try{p.Kill(true);}catch{}return false;}
-   return p.ExitCode==0;
-  } catch {return false;}
- }
+ static bool CheckPython312X64()=>PythonRuntime.FindPython312()!=null;
 
  static long AvailableDiskSpace(string path) {
   try {
@@ -96,7 +90,7 @@ internal static class OcrPackages {
   long free=freeSpaceReader?.Invoke(targetRoot)??AvailableDiskSpace(targetRoot);
   bool diskOk=free>=diskNeed;
   var errors=new List<string>();
-  if(!pyOk)errors.Add("Не найден Python 3.12 (64-бит, py.exe -3.12). Установите Python 3.12 x64 и повторите.");
+  if(!pyOk)errors.Add("Python 3.12 (x64) не найден — при установке будет загружен автоматически (~26 МиБ) или установите вручную.");
   if(!diskOk)errors.Add($"Недостаточно места на диске: доступно {free/1048576d:F0} МиБ, требуется около {diskNeed/1048576d:F0} МиБ.");
   string summary=errors.Count==0
    ?$"Готово к загрузке: трафик ~{traffic/1048576d:F1} МиБ, место на диске ~{(diskNeed-SafetyMarginBytes)/1048576d:F1} МиБ (свободно {free/1048576d:F0} МиБ)."
@@ -170,8 +164,8 @@ internal static class OcrPackages {
   await gate.WaitAsync(ct);
   string temp=FileOf(m)+"."+Guid.NewGuid()+".part";
   try{
-   var preflight=CheckPreflight([code]);
-   if(!preflight.Ok)throw new IOException(preflight.Summary);
+   var diskCheck=CheckPreflight([code],pythonCheck:()=>true);
+   if(!diskCheck.DiskSpaceOk)throw new IOException(diskCheck.Summary);
    async Task Run(string exe,params string[] args){
     using var p=TranslationModels.Start(exe,args);
     var errors=p.StandardError.ReadToEndAsync();
@@ -182,8 +176,9 @@ internal static class OcrPackages {
     if(p.ExitCode!=0)throw new IOException((await errors).Trim().Split('\n').LastOrDefault());
    }
    if(!Engine){
+    string python312=File.Exists(Python)?Python:await PythonRuntime.EnsurePython312Async(progress,ct);
     progress.Report("Устанавливаем локальный OCR и библиотеки · трафик ~125 МиБ, на диске ~341 МиБ…");
-    if(!File.Exists(Python))await Run("py.exe","-3.12","-m","venv",Root);
+    if(!File.Exists(Python))await Run(python312,"-I","-m","venv",Root);
     await Run(Python,"-I","-m","pip","install","--disable-pip-version-check","--only-binary=:all:","rapidocr-onnxruntime==1.4.4","tesserocr==2.13.0");
     await Run(Python,"-I","-c","import tesserocr,rapidocr_onnxruntime");
     File.WriteAllText(Path.Combine(Root,"ready"),"1");

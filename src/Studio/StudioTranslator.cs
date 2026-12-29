@@ -564,11 +564,33 @@ public sealed partial class StudioWindow {
    provider.IsEnabled=false;
    try {
     modelInfo.Text="Подготовка…";
-    await TranslationModels.Install(id,new Progress<string>(message=>{if(downloading==work)modelInfo.Text=message;}),work.Token);
+    Func<string,bool> askManual=installerPath=>Dispatcher.Invoke(()=>
+     MessageBox.Show(this,
+      "Автоматическая установка Python 3.12 не завершилась.\nЗапустить официальный установщик Python 3.12 в интерактивном режиме?",
+      "Установка Python 3.12",MessageBoxButton.YesNo,MessageBoxImage.Question,MessageBoxResult.Yes)==MessageBoxResult.Yes);
+    await TranslationModels.Install(id,new Progress<string>(message=>{if(downloading==work)modelInfo.Text=message;}),work.Token,askManual);
     modelInfo.Text="Модель готова. Сохраните настройки переводчика.";
    }catch(OperationCanceledException){modelInfo.Text="Загрузка отменена.";}
-   catch(Exception e){modelInfo.Text=id=="gemma"?"Проверьте, что Ollama запущена. "+e.Message:"Проверьте Python 3.12 и подключение. "+e.Message;}
-   finally{downloading=null;provider.IsEnabled=true;download.Content="Проверить и обновить";}
+   catch(PythonSetupRequiredException e) {
+    modelInfo.Text=e.Message;
+    if(MessageBox.Show(this,e.Message+"\n\nОткрыть страницу загрузки Python 3.12 (x64) в браузере?",
+     "Требуется Python 3.12",MessageBoxButton.YesNo,MessageBoxImage.Information,MessageBoxResult.Yes)==MessageBoxResult.Yes) {
+     try{using var _=System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(e.DownloadUrl){UseShellExecute=true});}catch{}
+    }
+   }
+   catch(Exception e){
+    modelInfo.Text=id=="gemma"?"Проверьте Ollama: "+e.Message:"Ошибка установки: "+e.Message;
+    if(id=="gemma"&&PythonRuntime.FindOllama()==null&&
+       MessageBox.Show(this,"Ollama не найдена на компьютере.\nОткрыть официальную страницу загрузки Ollama для Windows?",
+        "Требуется Ollama",MessageBoxButton.YesNo,MessageBoxImage.Information,MessageBoxResult.Yes)==MessageBoxResult.Yes) {
+     try{using var _=System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(PythonRuntime.OllamaDownloadPageUrl){UseShellExecute=true});}catch{}
+    }
+   }
+   finally{
+    downloading=null;provider.IsEnabled=true;
+    bool ready=id=="opus"&&File.Exists(Path.Combine(TranslationModels.Root,"opus-env","ready"));
+    download.Content=ready?"Проверить и обновить":"Загрузить модель";
+   }
   };
   provider.SetResourceReference(BackgroundProperty,"TranslatorWell");
   var activeConnection=TranslatorSurface.Text("",13,false,"OrbitMuted");

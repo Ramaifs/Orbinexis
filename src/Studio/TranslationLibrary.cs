@@ -45,7 +45,8 @@ internal static class TranslationLibrary {
   return true;
  }
  internal static async Task<JsonElement> Run(string action,object data,CancellationToken cancel) {
-  using var p=TranslationModels.Start(File.Exists(ToolsPython)?ToolsPython:"python.exe","-I","-X","utf8","-c",TranslationModels.Resource("TranslationTools.py"),action);
+  string py=File.Exists(ToolsPython)?ToolsPython:(PythonRuntime.FindPython312()??"python.exe");
+  using var p=TranslationModels.Start(py,"-I","-X","utf8","-c",TranslationModels.Resource("TranslationTools.py"),action);
   using var reg=cancel.Register(()=>{try{p.Kill(true);}catch{}});
   var errors=p.StandardError.ReadToEndAsync();
   var output=p.StandardOutput.ReadToEndAsync();
@@ -87,7 +88,7 @@ internal static class TranslationLibrary {
  static async Task<JsonElement> RunWarmOcrAsync(string engine,byte[] bytes,string lang,CancellationToken cancel) {
   bool local=engine=="Local";
   if(local&&!OcrPackages.Ready(lang))throw new IOException("Установите нужный языковой пакет OCR в компонентах переводчика.");
-  string python=local?OcrPackages.Python:File.Exists(ToolsPython)?ToolsPython:"python.exe";
+  string python=local?OcrPackages.Python:File.Exists(ToolsPython)?ToolsPython:(PythonRuntime.FindPython312()??"python.exe");
   var models=local?OcrHeuristics.OrderModelsByRecent(OcrPackages.Models(lang),OcrRecentLanguages.Load()):null;
   string payload=JsonSerializer.Serialize(new{engine,bytes,lang,models,cacheLimit=OcrHeuristics.DefaultModelCacheLimit});
   await ocrDaemonGate.WaitAsync(cancel).ConfigureAwait(false);
@@ -167,7 +168,10 @@ internal static class TranslationLibrary {
    if(proc.ExitCode!=0)throw new IOException((await error).Trim().Split('\n').Last());
    await output;
   }
-  if(!File.Exists(ToolsPython))await Install("python.exe","-I","-m","venv",Path.Combine(Root,"tools"));
+  if(!File.Exists(ToolsPython)) {
+   string py=await PythonRuntime.EnsurePython312Async(null,CancellationToken.None);
+   await Install(py,"-I","-m","venv",Path.Combine(Root,"tools"));
+  }
   string[] packages=capture?["dxcam[cv2,winrt]==0.3.0","winrt-Windows.Graphics.Imaging","winrt-Windows.Storage.Streams"]:paddle?["paddleocr>=3,<4","paddlepaddle>=3,<4"]:["pymorphy3","genanki","mdict-utils==1.3.14"];
   await Install(ToolsPython,["-I","-m","pip","install","--disable-pip-version-check",..packages]);
  }

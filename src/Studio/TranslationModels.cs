@@ -36,8 +36,12 @@ internal static class TranslationModels {
   foreach(var arg in args)start.ArgumentList.Add(arg);
   return Process.Start(start);
  }
- internal static async Task Install(string id,IProgress<string> progress,CancellationToken cancel) {
+ internal static Task Install(string id,IProgress<string> progress,CancellationToken cancel)=>
+  Install(id,progress,cancel,null);
+
+ internal static async Task Install(string id,IProgress<string> progress,CancellationToken cancel,Func<string,bool> confirmManualFallback) {
   if(id=="gemma") {
+   await PythonRuntime.EnsureOllamaRunningAsync(ollama,progress,cancel);
    using var request=new HttpRequestMessage(HttpMethod.Post,"pull"){Content=JsonContent.Create(new{model=Model,stream=true})};
    using var response=await ollama.SendAsync(request,HttpCompletionOption.ResponseHeadersRead,cancel);
    response.EnsureSuccessStatusCode();
@@ -51,10 +55,12 @@ internal static class TranslationModels {
    }
    throw new IOException("Ollama прервала загрузку.");
   }
-  using var p=Start("python.exe","-I","-X","utf8","-c",Resource("TranslationWorker.py"),"setup",Resource("TranslationModels.json"));
+  string python=await PythonRuntime.EnsurePython312Async(progress,cancel,confirmManualFallback);
+  progress?.Report("Запуск подготовки OPUS-MT…");
+  using var p=Start(python,"-I","-X","utf8","-c",Resource("TranslationWorker.py"),"setup",Resource("TranslationModels.json"));
   using var registration=cancel.Register(()=>{try{p.Kill(true);}catch{}});
   var errors=p.StandardError.ReadToEndAsync();
-  while(await p.StandardOutput.ReadLineAsync(cancel) is string line)progress.Report(line);
+  while(await p.StandardOutput.ReadLineAsync(cancel) is string line)progress?.Report(line);
   await p.WaitForExitAsync(cancel);
   if(p.ExitCode!=0)throw new IOException((await errors).Trim().Split('\n').LastOrDefault()??"Ошибка установки Python.");
  }
