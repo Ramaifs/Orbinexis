@@ -4,11 +4,14 @@ using System.Windows.Controls;
 namespace Studio;
 
 public sealed record MenuChoice(JsonObject Key,JsonObject Menu,string Name,string ProfileName,string KeyName);
+public sealed record SubmenuReturnState(JsonObject Menu,int SelectedSector,double Zoom,double InspectorScroll);
 
 public sealed class MenuNavigator : TreeView {
  readonly List<MenuChoice> choices=new();
  readonly List<TreeViewItem> leaves=new();
+ readonly Stack<SubmenuReturnState> trail=new();
  int index=-1;bool rebuilding;
+ SubmenuReturnState pendingRestore;
  public event EventHandler SelectionChanged;
  public MenuChoice Current=>index>=0&&index<choices.Count?choices[index]:null;
  public IReadOnlyList<MenuChoice> Choices=>choices;
@@ -17,26 +20,94 @@ public sealed class MenuNavigator : TreeView {
   get=>index;
   set {if(value<0||value>=choices.Count){index=-1;return;}index=value;leaves[value].IsSelected=true;leaves[value].BringIntoView();}
  }
- public MenuNavigator(){SetResourceReference(StyleProperty,typeof(TreeView));BorderThickness=new Thickness(0);ScrollViewer.SetHorizontalScrollBarVisibility(this,ScrollBarVisibility.Disabled);SelectedItemChanged+=(_,e)=>{if(rebuilding||e.NewValue is not TreeViewItem leaf||leaf.Tag is not int next)return;if(choices[next].Key!=Current?.Key||SettingsDocument.Array(choices[next].Key,"pieMenus").IndexOf(choices[next].Menu)==0)trail.Clear();index=next;SelectionChanged?.Invoke(this,EventArgs.Empty);};}
- readonly Stack<JsonObject> trail=new();
+ public SubmenuReturnState ConsumeRestoredState() {
+  var value=pendingRestore;pendingRestore=null;return value;
+ }
+ public MenuNavigator(){
+  SetResourceReference(StyleProperty,typeof(TreeView));
+  BorderThickness=new Thickness(0);
+  ScrollViewer.SetHorizontalScrollBarVisibility(this,ScrollBarVisibility.Disabled);
+  SelectedItemChanged+=(_,e)=>{
+   if(rebuilding||e.NewValue is not TreeViewItem leaf||leaf.Tag is not int next)return;
+   if(choices[next].Key!=Current?.Key||SettingsDocument.Array(choices[next].Key,"pieMenus").IndexOf(choices[next].Menu)==0)trail.Clear();
+   index=next;SelectionChanged?.Invoke(this,EventArgs.Empty);
+  };
+ }
  public bool CanReturn=>Current!=null&&SettingsDocument.Array(Current.Key,"pieMenus").IndexOf(Current.Menu)>0;
  public void ReturnToParent() {
   if(!CanReturn)return;
   var menu=Current;var all=SettingsDocument.Array(menu.Key,"pieMenus");int current=all.IndexOf(menu.Menu);
   while(trail.TryPop(out var from)) {
-   int previous=all.IndexOf(from);
-   if(previous>=0&&previous!=current){Open(menu.Key,previous);return;}
+   int previous=all.IndexOf(from.Menu);
+   if(previous>=0&&previous!=current){pendingRestore=from;Open(menu.Key,previous);return;}
   }
-  for(int i=0;i<all.Count;i++)
-   if(i!=current&&SettingsDocument.Array(all[i],"functions").Any(n=>n["function"]?.ToString()=="submenu"&&n["params"]?["isBack"]?.ToString()!="true"&&n["params"]?["pieMenuNumber"]?.ToString()==current.ToString())){Open(menu.Key,i);return;}
+  for(int i=0;i<all.Count;i++) {
+   if(i==current)continue;
+   var funcs=SettingsDocument.Array(all[i],"functions");
+   for(int s=0;s<funcs.Count;s++) {
+    if(funcs[s]["function"]?.ToString()=="submenu"&&funcs[s]["params"]?["isBack"]?.ToString()!="true"&&funcs[s]["params"]?["pieMenuNumber"]?.ToString()==current.ToString()) {
+     pendingRestore=new(all[i].AsObject(),s,1.0,0.0);
+     Open(menu.Key,i);return;
+    }
+   }
+  }
+  pendingRestore=null;
   Open(menu.Key,0);
  }
- public void Follow(int target) {
+ public void Follow(int target,int selectedSector=0,double zoom=1.0,double inspectorScroll=0.0) {
   if(Current==null)return;
   var all=SettingsDocument.Array(Current.Key,"pieMenus");
   if(target<0||target>=all.Count||all[target]==Current.Menu)return;
-  if(target>0)trail.Push(Current.Menu);
+  pendingRestore=null;
+  if(target>0)trail.Push(new(Current.Menu,Math.Max(0,selectedSector),zoom,Math.Max(0,inspectorScroll)));
   Open(Current.Key,target);
+ }
+ public void JumpToBreadcrumb(int menuIndex) {
+  if(Current==null)return;
+  var all=SettingsDocument.Array(Current.Key,"pieMenus");
+  if(menuIndex<0||menuIndex>=all.Count||ReferenceEquals(all[menuIndex],Current.Menu))return;
+  var targetNode=all[menuIndex].AsObject();
+  SubmenuReturnState matched=null;
+  while(trail.TryPop(out var frame)) {
+   if(ReferenceEquals(frame.Menu,targetNode)){matched=frame;break;}
+  }
+  pendingRestore=matched;
+  Open(Current.Key,menuIndex);
+ }
+ public IReadOnlyList<(int MenuIndex,string Name)> BreadcrumbPath() {
+  var result=new List<(int,string)>();
+  if(Current==null)return result;
+  var all=SettingsDocument.Array(Current.Key,"pieMenus");
+  int currentIdx=all.IndexOf(Current.Menu);
+  if(currentIdx<0)return result;
+  var names=ForKey(Current.Key,Current.ProfileName).Select((c,idx)=>(idx,idx==0?(Current.Key["name"]?.ToString()??c.Name):c.Name)).ToDictionary(x=>x.idx,x=>x.Item2);
+  var seen=new HashSet<int>();
+  foreach(var frame in trail.Reverse()) {
+   int idx=all.IndexOf(frame.Menu);
+   if(idx>=0&&idx!=currentIdx&&seen.Add(idx))result.Add((idx,names.GetValueOrDefault(idx,$"Подменю {idx}")));
+  }
+  if(result.Count==0&&currentIdx>0) {
+   // Reconstruct parent chain when submenu was selected directly from the left tree.
+   var chain=new List<int>();
+   int cursor=currentIdx;
+   var guard=new HashSet<int>{cursor};
+   while(cursor>0) {
+    int parentIdx=-1;
+    for(int i=0;i<all.Count;i++) {
+     if(i==cursor)continue;
+     if(SettingsDocument.Array(all[i],"functions").Any(n=>n["function"]?.ToString()=="submenu"&&n["params"]?["isBack"]?.ToString()!="true"&&n["params"]?["pieMenuNumber"]?.ToString()==cursor.ToString())) {
+      parentIdx=i;break;
+     }
+    }
+    if(parentIdx<0||!guard.Add(parentIdx)) {if(guard.Add(0))chain.Add(0);break;}
+    chain.Add(parentIdx);
+    cursor=parentIdx;
+   }
+   chain.Reverse();
+   foreach(int idx in chain)if(seen.Add(idx))result.Add((idx,names.GetValueOrDefault(idx,$"Подменю {idx}")));
+  }
+  result.Add((currentIdx,names.GetValueOrDefault(currentIdx,$"Подменю {currentIdx}")));
+  return result;
  }
  public void Open(JsonObject key,int menuIndex) {
   var menus=SettingsDocument.Array(key,"pieMenus");
@@ -75,7 +146,7 @@ public sealed class MenuNavigator : TreeView {
  }
  public void SetMenus(IEnumerable<MenuChoice> next) {
   rebuilding=true;try {
-   trail.Clear();choices.Clear();choices.AddRange(next);Items.Clear();leaves.Clear();index=-1;
+   trail.Clear();pendingRestore=null;choices.Clear();choices.AddRange(next);Items.Clear();leaves.Clear();index=-1;
    var profiles=new Dictionary<JsonObject,TreeViewItem>();var keys=new Dictionary<JsonObject,TreeViewItem>();
    for(int i=0;i<choices.Count;i++) {
     var c=choices[i];

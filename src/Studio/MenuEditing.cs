@@ -29,6 +29,25 @@ public static class MenuEditing {
  public static void EnsureBackLinks(JsonObject key){var menus=SettingsDocument.Array(key,"pieMenus");var parents=new Dictionary<int,int>();var queue=new Queue<int>();queue.Enqueue(0);var seen=new HashSet<int>{0};while(queue.Count>0){int parent=queue.Dequeue();foreach(var s in SettingsDocument.Array(menus[parent],"functions"))if(s["function"]?.ToString()=="submenu"&&s["params"]?["isBack"]?.GetValue<bool>()!=true){int child=s["params"]["pieMenuNumber"].GetValue<int>();if(child>0&&child<menus.Count&&seen.Add(child)){parents[child]=parent;queue.Enqueue(child);}}}for(int i=1;i<menus.Count;i++){int parent=parents.GetValueOrDefault(i,0);var sectors=SettingsDocument.Array(menus[i],"functions");if(sectors.Any(s=>s["function"]?.ToString()=="submenu"&&s["params"]?["isBack"]?.GetValue<bool>()==true))continue;var back=NewSector("Назад");back["function"]="submenu";back["params"]=new JsonObject{["pieMenuNumber"]=parent,["isBack"]=true};back["hotkey"]="Backspace";back["icon"]=new JsonObject{["filePath"]="SubmenuBack.png",["WBOnly"]=true};sectors.Add(back);}}
  public static void Duplicate(JsonObject menu,int index){var a=SettingsDocument.Array(menu,"functions");var copy=a[index].DeepClone();copy.AsObject().Remove("studioSectorId");a.Insert(index+1,copy);}
  public static void Remove(JsonObject menu,int index){var a=SettingsDocument.Array(menu,"functions");if(index<=0||index>=a.Count||a.Count<=2)throw new InvalidDataException("Нельзя удалить центр или последний внешний сектор.");a.RemoveAt(index);}
+ public static int ApplyBatch(JsonObject menu,IReadOnlyCollection<int> indices,string iconPath=null,bool clearIcon=false,int? iconSize=null,bool resetIconSize=false,string cardColor=null,bool resetCardColor=false) {
+  if(menu==null||indices==null||indices.Count==0)return 0;
+  var functions=SettingsDocument.Array(menu,"functions");
+  int changed=0;
+  foreach(int idx in indices.Distinct()) {
+   if(idx<=0||idx>=functions.Count)continue;
+   var sector=functions[idx].AsObject();
+   sector["icon"]??=new JsonObject{["filePath"]="",["WBOnly"]=false};
+   var icon=sector["icon"].AsObject();
+   if(clearIcon)icon["filePath"]="";
+   else if(iconPath!=null)icon["filePath"]=iconPath;
+   if(resetIconSize)icon.Remove("size");
+   else if(iconSize is int sz)icon["size"]=Math.Clamp(sz,12,32);
+   if(resetCardColor)sector.Remove("cardColor");
+   else if(!string.IsNullOrWhiteSpace(cardColor)&&MenuAppearance.Color(cardColor.Trim()))sector["cardColor"]=cardColor.Trim().ToUpperInvariant();
+   changed++;
+  }
+  return changed;
+ }
  public static int Transfer(JsonObject sourceKey,JsonObject sourceMenu,int sourceIndex,JsonObject targetKey,JsonObject targetMenu,int? exchangeIndex,JsonArray chains=null) {
   var source=SettingsDocument.Array(sourceMenu,"functions");
   var target=SettingsDocument.Array(targetMenu,"functions");

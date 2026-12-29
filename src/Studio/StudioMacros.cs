@@ -100,7 +100,10 @@ public sealed partial class StudioWindow {
   var elapsedCaption=new TextBlock{Text="От начала записи",FontSize=11};elapsedCaption.SetResourceReference(TextBlock.ForegroundProperty,"OrbitMuted");DockPanel.SetDock(elapsedCaption,Dock.Right);captions.Children.Add(elapsedCaption);
   captions.Children.Add(new TextBlock{Text="Последовательность действий",FontSize=12});
   var details=new TextBlock{FontSize=12,TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,0,0,4)};details.SetResourceReference(TextBlock.ForegroundProperty,"OrbitMuted");details.Visibility=Visibility.Collapsed;macroDetail.Children.Add(details);macroDetail.Children.Add(steps);
-  var macroTools=new WrapPanel{Margin=new Thickness(0,12,0,0)};macroTools.Children.Add(test);macroTools.Children.Add(edit);macroDetail.Children.Add(macroTools);
+  var macroTools=new WrapPanel{Margin=new Thickness(0,12,0,0)};macroTools.Children.Add(test);
+  var runMacroBtn=Command(macroTools,"Выполнить макрос…",()=>RunSelectedMacroWithGuard());
+  runMacroBtn.ToolTip="Показать сводку внешних действий и запустить с защитой от смены активного окна";
+  macroTools.Children.Add(edit);macroDetail.Children.Add(macroTools);
   int playVersion=0;
   steps.Unloaded+=(_,_)=>playVersion++;
   test.Click+=async (_,_)=>{
@@ -116,7 +119,7 @@ public sealed partial class StudioWindow {
   };
   macroDetail.Children.Add(new TextBlock{Text="Тест подсветит шаги без отправки команд. Редактирование открывает общий граф.",FontSize=12,TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,16,0,0),Foreground=StudioTheme.Brush(StudioTheme.Palette.Muted)});
   macroList.SelectionChanged+=(_,_)=>{
-   var selected=macroList.SelectedItem as MacroEntry;playVersion++;deleteRecording.IsEnabled=selected!=null;details.Visibility=selected==null?Visibility.Visible:Visibility.Collapsed;captions.Visibility=selected==null?Visibility.Collapsed:Visibility.Visible;selectedMacroId=selected?.Id;edit.IsEnabled=test.IsEnabled=selected!=null;
+   var selected=macroList.SelectedItem as MacroEntry;playVersion++;deleteRecording.IsEnabled=selected!=null;details.Visibility=selected==null?Visibility.Visible:Visibility.Collapsed;captions.Visibility=selected==null?Visibility.Collapsed:Visibility.Visible;selectedMacroId=selected?.Id;edit.IsEnabled=test.IsEnabled=runMacroBtn.IsEnabled=selected!=null;
    steps.Children.Clear();
    if(selected==null){selectedMacroTitle.Text="Выберите запись";details.Text="Нет сохранённых макросов. Нажмите «Записать макрос…», чтобы создать первый.";return;}
    var nodes=SettingsDocument.Array(selected.Value,"nodes");
@@ -150,7 +153,7 @@ public sealed partial class StudioWindow {
   };
   macroList.MouseDoubleClick+=(_,_)=>{if(macroList.SelectedItem!=null)OpenSelectedMacro(false);};
   macroList.SelectedItem=macros.FirstOrDefault(m=>m.Id==selectedMacroId)??macros.FirstOrDefault();
-  if(macroList.SelectedItem==null){deleteRecording.IsEnabled=false;captions.Visibility=Visibility.Collapsed;details.Visibility=Visibility.Visible;edit.IsEnabled=test.IsEnabled=false;details.Text="Нет сохранённых макросов. Нажмите «Записать макрос…», чтобы создать первый.";}
+  if(macroList.SelectedItem==null){deleteRecording.IsEnabled=false;captions.Visibility=Visibility.Collapsed;details.Visibility=Visibility.Visible;edit.IsEnabled=test.IsEnabled=runMacroBtn.IsEnabled=false;details.Text="Нет сохранённых макросов. Нажмите «Записать макрос…», чтобы создать первый.";}
 
   // Tab 1: Gesture Studio (shared config, assignments list, 8-way compass, drawing trajectory & safe training)
   var gesturesRoot=new StackPanel{Margin=new Thickness(4,0,4,0)};
@@ -353,8 +356,11 @@ public sealed partial class StudioWindow {
   smooth.Checked+=(_,_)=>drawCanvas.Smooth=true;smooth.Unchecked+=(_,_)=>drawCanvas.Smooth=false;
   var routeReadout=new TextBlock{Text="Маршрут: не задан",FontWeight=FontWeights.SemiBold,TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,0,0,4)};
   labPanel.Children.Add(routeReadout);
-  var feedbackText=new TextBlock{TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,0,0,8)};
+  var feedbackText=new TextBlock{TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,0,0,4)};
   labPanel.Children.Add(feedbackText);
+  var trainImpactText=new TextBlock{FontSize=11.5,TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,0,0,8),Visibility=Visibility.Collapsed};
+  trainImpactText.SetResourceReference(TextBlock.ForegroundProperty,"OrbitMuted");
+  labPanel.Children.Add(trainImpactText);
 
   var assignRow=new StackPanel();
   var assignHead=new DockPanel{Margin=new Thickness(0,0,0,12)};
@@ -463,15 +469,31 @@ public sealed partial class StudioWindow {
     modeEditBtn.ClearValue(StyleProperty);
     modeTrainBtn.SetResourceReference(StyleProperty,"OrbitPrimaryButton");
     bool isExactSample=sampleTokens.Length>0&&string.Equals(currentDirections,sample.Dirs,StringComparison.Ordinal);
+    var div=sampleTokens.Length>0&&tokens.Length>0?GestureRouteCanvas.FindFirstDivergence(sample.Dirs,currentDirections):null;
+    drawCanvas.DivergenceVertexIndex=div?.StepIndex??-1;
+    drawCanvas.InvalidateVisual();
     if(countTrainingAttempt&&(tokens.Length>0||points.Count>1)) {
      trainAttempts++;
      if(isExactSample)trainHits++;
     }
     trainStatsText.Text=$"Совпадений {trainHits} из {trainAttempts}";
+    int curDist=int.TryParse(stepBox.Text,CultureInfo.InvariantCulture,out int dVal)?Math.Clamp(dVal,8,200):30;
+    double curTol=double.TryParse(tolBox.Text.Replace(',','.'),CultureInfo.InvariantCulture,out double tVal)?Math.Clamp(tVal,5,22.5):20;
+    string smoothHint=smooth.IsChecked==true?"Сглаживание ВКЛ (убирает мелкое дрожание, может сглаживать короткие углы)":"Сглаживание ВЫКЛ (фиксирует резкие повороты, но чувствительнее к дрожанию)";
+    string altHint="";
+    if(!isExactSample&&drawCanvas.LastAttemptStroke.Count>2&&!string.IsNullOrEmpty(sample.Dirs)) {
+     var raw=drawCanvas.LastAttemptStroke.ToList();
+     var toggled=smooth.IsChecked!=true?raw.Select((p,idx)=>idx>0&&idx<raw.Count-1?((raw[idx-1].X+2*p.X+raw[idx+1].X)/4,(raw[idx-1].Y+2*p.Y+raw[idx+1].Y)/4):p).ToList():raw;
+     if(string.Equals(Phase6Features.Recognize(toggled,curDist,curTol),sample.Dirs,StringComparison.Ordinal))
+      altHint=$" Совет: {(smooth.IsChecked==true?"отключение":"включение")} сглаживания дало бы точное совпадение.";
+     else if(curTol<22&&string.Equals(Phase6Features.Recognize(raw,curDist,22.5),sample.Dirs,StringComparison.Ordinal))
+      altHint=" Совет: увеличение допуска угла помогло бы распознать эту траекторию.";
+    }
+    trainImpactText.Text=$"Порог шага {curDist} DIP · допуск ±{curTol:0.#}° · {smoothHint}.{altHint}";
+    trainImpactText.Visibility=Visibility.Visible;
     if(tokens.Length==0) {
-     if(points.Count>1) {
-      int minDist=int.TryParse(stepBox.Text,CultureInfo.InvariantCulture,out int d)?Math.Clamp(d,8,200):30;
-      feedbackText.Text=$"Движение короче минимального шага ({minDist} DIP) — проведите линию длиннее.";
+     if(points.Count>1||drawCanvas.LastAttemptStroke.Count>1) {
+      feedbackText.Text=$"Движение короче минимального шага ({curDist} DIP) — проведите линию длиннее.";
       feedbackText.SetResourceReference(TextBlock.ForegroundProperty,"OrbitHomeStatusWarning");
      } else {
       feedbackText.Text="Нарисуйте движение мышью или выберите направления на компасе — действие не выполняется.";
@@ -489,6 +511,8 @@ public sealed partial class StudioWindow {
      feedbackText.SetResourceReference(TextBlock.ForegroundProperty,"OrbitMuted");
     }
    } else {
+    drawCanvas.DivergenceVertexIndex=-1;
+    trainImpactText.Visibility=Visibility.Collapsed;
     assignRow.Visibility=Visibility.Visible;
     modeEditBtn.SetResourceReference(StyleProperty,"OrbitPrimaryButton");
     modeTrainBtn.ClearValue(StyleProperty);
@@ -622,6 +646,72 @@ public sealed partial class StudioWindow {
  void OpenSelectedMacro(bool test) {
   if(macroList?.SelectedItem is not MacroEntry selected)throw new InvalidOperationException("Выберите сохранённый макрос.");
   selectedMacroId=pendingMacroId=selected.Id;pendingMacroTest=test;Navigate(StudioPage.Chains);
+ }
+
+ async void RunSelectedMacroWithGuard() {
+  if(document==null||macroList?.SelectedItem is not MacroEntry selected)throw new InvalidOperationException("Выберите сохранённый макрос.");
+  if(actionRunning)return;
+  var fg=MacroSafety.GetForegroundInfo();
+  var summary=MacroSafety.Analyze(selected.Value,fg.Title,fg.ProcessName);
+  string effects=summary.ExternalActions.Count==0?"Только внутренние шаги без внешнего ввода.":"• "+string.Join("\n• ",summary.ExternalActions);
+  string targetDesc=string.IsNullOrWhiteSpace(summary.TargetProcessName)?"Активное окно после сворачивания Studio":$"{summary.TargetProcessName} ({summary.TargetWindowTitle})";
+  if(MessageBox.Show(this,
+     $"Выполнить макрос «{summary.MacroName}» ({summary.TotalSteps} шагов)?\n\nДействия с внешним эффектом:\n{effects}\n\nЦелевое окно: {targetDesc}\nЕсли активное окно сменится во время воспроизведения, выполнение будет автоматически остановлено.",
+     "Подтверждение запуска макроса",MessageBoxButton.YesNo,MessageBoxImage.Warning,MessageBoxResult.No)!=MessageBoxResult.Yes)
+   return;
+  string temporary=null;
+  bool hidWindow=false;
+  actionRunning=true;
+  try {
+   var settings=(JsonObject)document.Settings.DeepClone();
+   foreach(var p in SettingsDocument.Array(settings,"appProfiles"))foreach(var k in SettingsDocument.Array(p,"pieKeys"))k["enable"]=false;
+   int runTimeout=Math.Clamp(selected.Value["timeoutMs"]?.GetValue<int>()??30000,30000,600000);
+   string chainId=selected.Id;
+   var approvals=new Dictionary<string,string>(scriptApprovals);
+   temporary=System.IO.Path.Combine(System.IO.Path.GetTempPath(),"AutoHotPie-macro-"+Guid.NewGuid().ToString("N"));
+   System.IO.Directory.CreateDirectory(temporary);
+   string path=System.IO.Path.Combine(temporary,"macro.json");
+   WorkspaceDocument.WriteAtomic(path,settings);
+   status.Text="Выполняется макрос: "+selected.Name;
+   WindowState oldState=WindowState;
+   if(IsActive){WindowState=WindowState.Minimized;hidWindow=true;}
+   await System.Threading.Tasks.Task.Delay(180);
+   var guard=new ForegroundWindowGuard();
+   guard.CaptureCurrent();
+   bool abortedByFocus=false;
+   try {
+    string result=await System.Threading.Tasks.Task.Run(()=>{
+     var copy=WorkspaceDocument.Import(path,temporary);
+     using var session=new RuntimeSession();
+     try {
+      session.Start(copy,true,null,approvals);
+      session.RunChain(chainId,false);
+      var deadline=DateTime.UtcNow.AddMilliseconds(runTimeout+4000);
+      while(DateTime.UtcNow<deadline) {
+       if(guard.HasWindowChanged()) {
+        abortedByFocus=true;
+        session.CancelChain();
+        return "window_changed";
+       }
+       var logJson=JsonNode.Parse(session.ChainLog());
+       if(logJson?["status"] is JsonValue state&&logJson["running"]?.ToString() is "0" or "false")
+        return state.ToString();
+       Thread.Sleep(45);
+      }
+      session.CancelChain();
+      throw new TimeoutException("Время выполнения макроса истекло.");
+     } finally {session.Stop();}
+    });
+    status.Text=abortedByFocus?"Макрос остановлен: сменилось активное окно.":result=="success"?"Макрос выполнен.":"Результат макроса: "+result;
+   } finally {
+    if(hidWindow&&IsLoaded)WindowState=oldState;
+   }
+  } catch(Exception error) {
+   status.Text="Макрос не выполнен: "+error.GetBaseException().Message;
+  } finally {
+   actionRunning=false;
+   if(temporary!=null)try{System.IO.Directory.Delete(temporary,true);}catch{}
+  }
  }
 
  sealed record MacroEntry(string Id,string Name,JsonObject Value);

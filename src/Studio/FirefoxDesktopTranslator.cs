@@ -40,6 +40,7 @@ internal sealed class FirefoxDesktopTranslator : IDisposable {
  Connection connection;
  bool disposed,inUse;
  long idleSince;
+ long cacheGeneration;
 
  internal FirefoxDesktopTranslator():this(null,Provider,SpeedNormal,DefaultIdleMinutes){}
  internal FirefoxDesktopTranslator(string browserChoice,string provider=Provider,string speedMode=SpeedNormal,double idleMinutes=DefaultIdleMinutes) {
@@ -50,7 +51,27 @@ internal sealed class FirefoxDesktopTranslator : IDisposable {
   idle=new(_=>ReleaseIdle());
  }
 
- internal void ClearCache(){lock(gate)recent.Clear();}
+ internal long CacheGeneration {get{lock(gate)return cacheGeneration;}}
+ internal void ClearCache(){lock(gate){cacheGeneration++;recent.Clear();}}
+ internal bool TryStoreForGeneration(string text,string from,string to,TranslatorTone tone,TranslatorResult answer,long expectedGeneration) {
+  lock(gate) {
+   if(disposed||expectedGeneration!=cacheGeneration)return false;
+   var key=(text,from,to,tone);
+   if(recent.Count>=64)recent.Remove(recent.Keys.First());
+   recent[key]=(Environment.TickCount64,answer);
+   return true;
+  }
+ }
+ internal bool TryGetCached(string text,string from,string to,TranslatorTone tone,out TranslatorResult cached) {
+  lock(gate) {
+   if(!disposed&&recent.TryGetValue((text,from,to,tone),out var hit)&&Environment.TickCount64-hit.At<300000) {
+    cached=hit.Answer with {FromCache=true,ElapsedMs=0,BrowserStartupMs=0,ServiceLatencyMs=0};
+    return true;
+   }
+   cached=null;
+   return false;
+  }
+ }
  internal bool HasActiveConnection {
   get {lock(gate){return connection?.HasExited==false;}}
  }
@@ -125,12 +146,16 @@ internal sealed class FirefoxDesktopTranslator : IDisposable {
    throw new InvalidDataException("Этот сервис требует указать исходный язык.");
   cancel.ThrowIfCancellationRequested();
   var key=(text,from,to,tone);
+  long startGeneration;
   lock(gate){
    ObjectDisposedException.ThrowIf(disposed,this);
+   startGeneration=cacheGeneration;
    if(recent.TryGetValue(key,out var hit)&&Environment.TickCount64-hit.At<300000)
-    return hit.Answer with {FromCache=true,ElapsedMs=0};
+    return hit.Answer with {FromCache=true,ElapsedMs=0,BrowserStartupMs=0,ServiceLatencyMs=0};
   }
-  var clock=Stopwatch.StartNew();
+  var totalClock=Stopwatch.StartNew();
+  long browserStartupMs=0;
+  long serviceLatencyMs=0;
   string source=TranslatorLanguages.ProviderCode(provider,from,false);
   string target=TranslatorLanguages.ProviderCode(provider,to,true);
   await requests.WaitAsync(cancel).ConfigureAwait(false);
@@ -138,13 +163,22 @@ internal sealed class FirefoxDesktopTranslator : IDisposable {
   timeout.CancelAfter(TimeSpan.FromSeconds(45));
   (string Text,string Detected) translated;
   try {
+   bool neededLaunch;
    lock(gate) {
     ObjectDisposedException.ThrowIf(disposed,this);
     inUse=true;
     idle.Change(Timeout.Infinite,Timeout.Infinite);
+    neededLaunch=connection==null||connection.HasExited;
    }
+   var startupClock=Stopwatch.StartNew();
    var browser=await Task.Run(GetConnection,timeout.Token).ConfigureAwait(false);
+   if(neededLaunch) {
+    await browser.EnsureConnected(timeout.Token).ConfigureAwait(false);
+    browserStartupMs=Math.Max(1,startupClock.ElapsedMilliseconds);
+   }
+   var svcClock=Stopwatch.StartNew();
    translated=await browser.Translate(provider,text,source,target,tone,timeout.Token).ConfigureAwait(false);
+   serviceLatencyMs=Math.Max(1,svcClock.ElapsedMilliseconds);
   }catch(OperationCanceledException)when(!cancel.IsCancellationRequested) {
    ReleaseConnection();
    throw new IOException("Истекло время ожидания фонового браузера на отдельном рабочем столе.");
@@ -170,11 +204,12 @@ internal sealed class FirefoxDesktopTranslator : IDisposable {
   string original=from??TranslatorLanguages.NormalizeDetected(translated.Detected);
   if(from==null&&original==to)
    throw new InvalidDataException("Сервис определил тот же язык, что и язык перевода. Выберите другой язык.");
-  var answer=new TranslatorResult(translated.Text,original,ElapsedMs:Math.Max(1,clock.ElapsedMilliseconds));
-  lock(gate){
-   if(recent.Count>=64)recent.Remove(recent.Keys.First());
-   if(!disposed)recent[key]=(Environment.TickCount64,answer);
-  }
+  var answer=new TranslatorResult(translated.Text,original,
+   ElapsedMs:Math.Max(1,totalClock.ElapsedMilliseconds),
+   FromCache:false,
+   BrowserStartupMs:browserStartupMs,
+   ServiceLatencyMs:serviceLatencyMs);
+  TryStoreForGeneration(text,from,to,tone,answer,startGeneration);
   return answer;
  }
  internal async Task<TranslatorImageResult> TranslateGoogleImage(byte[] imageBytes,string mimeType,string from,string to,CancellationToken cancel) {

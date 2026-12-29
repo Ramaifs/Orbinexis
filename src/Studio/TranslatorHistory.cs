@@ -24,5 +24,13 @@ internal sealed class TranslatorHistory {
   if(items.Count>Capacity)items.RemoveRange(Capacity,items.Count-Capacity);
  }
 
+ internal void UpdateLatestTranslation(string source,string pairCaption,string updatedTranslation) {
+  if(string.IsNullOrWhiteSpace(source)||string.IsNullOrWhiteSpace(updatedTranslation))return;
+  string cleanSource=source.Trim();
+  int idx=items.FindIndex(e=>string.Equals(e.Source,cleanSource,StringComparison.OrdinalIgnoreCase)&&
+   (string.IsNullOrEmpty(pairCaption)||string.Equals(e.PairCaption,pairCaption,StringComparison.Ordinal)));
+  if(idx>=0)items[idx]=items[idx] with {Translation=updatedTranslation.Trim()};
+ }
+
  internal void Clear()=>items.Clear();
 }

@@ -216,6 +216,8 @@ public sealed partial class StudioWindow {
   AddOptRow(modRight,settingsOptTrAuto,"Автоматический перевод выделения в разрешённых приложениях.");
   AddOptRow(modRight,settingsOptTrFreeze,"Фиксирует кадр экрана при захвате вместо постоянного слежения.");
 
+  AddStorageCard(optRoot);
+
   // Tab 4: Рабочее пространство
   var workspaceFields=new StackPanel{Margin=new Thickness(2,4,2,2)};
   var workspaceTab=new TabItem{Header="Рабочее пространство",Content=workspaceFields};
@@ -486,13 +488,15 @@ public sealed partial class StudioWindow {
   swatch.SetResourceReference(Border.BorderBrushProperty,"OrbitControlStroke");
   return swatch;
  }
- void RefreshSettingsRuntimeCommand() {
+ void RefreshSettingsRuntimeCommand()=>RenderSettingsRuntimeCommand(ReadRuntimeState());
+ void RenderSettingsRuntimeCommand(RuntimeState state) {
   if(settingsRuntimeCommand==null)return;
-  settingsRuntimeCommand.Content=runtime.IsRunning?"Остановить Runtime":"Запустить Runtime";
-  settingsRuntimeCommand.IsEnabled=runtime.IsRunning||document!=null;
+  settingsRuntimeCommand.Content=state.Running?"Остановить Runtime":"Запустить Runtime";
+  settingsRuntimeCommand.ToolTip=state.Description;
+  settingsRuntimeCommand.IsEnabled=state.Running||document!=null;
   if(settingsOptRuntimeBadgeText!=null) {
-   settingsOptRuntimeBadgeText.Text=runtime.IsRunning?"Активен":"Остановлен";
-   settingsOptRuntimeBadgeText.SetResourceReference(TextBlock.ForegroundProperty,runtime.IsRunning?"OrbitHomeStatusOk":"OrbitMuted");
+   settingsOptRuntimeBadgeText.Text=state.Description;
+   settingsOptRuntimeBadgeText.SetResourceReference(TextBlock.ForegroundProperty,state.ColorKey);
   }
  }
  void UpdateStartupDetails(string error,string details) {

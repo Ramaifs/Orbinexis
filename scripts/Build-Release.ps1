@@ -1,8 +1,8 @@
-param(
+﻿param(
     [string]$SourcePackage = "dist\OrbinexisStudio-V3.1-Translation",
-    [string]$ReleaseOutput = "dist\Release-v3.3.5",
+    [string]$ReleaseOutput = "dist\Release-v3.3.7",
     [string]$PersonalInstallDir = "",
-    [string]$Version = "3.3.5",
+    [string]$Version = "3.3.7",
     [string]$RepoUrl = "https://github.com/Ramaifs/Orbinexis",
     [switch]$SkipInstall
 )
@@ -12,10 +12,10 @@ $root = Resolve-Path (Join-Path $PSScriptRoot "..")
 Set-Location $root
 
 $srcPkg = Resolve-Path $SourcePackage
-$buildRoot = Join-Path $root "build\release-v335"
+$buildRoot = Join-Path $root "build\release-v337"
 $studioPub = Join-Path $buildRoot "studio-publish"
 $baseTree = Join-Path $buildRoot "base-tree"
-$stagingDir = Join-Path $root "build\installer-staging-v335"
+$stagingDir = Join-Path $root "build\installer-staging-v337"
 $releaseDir = Join-Path $root $ReleaseOutput
 
 if (Test-Path $buildRoot) { Remove-Item $buildRoot -Recurse -Force }
@@ -286,7 +286,7 @@ $releaseFeed = ([ordered]@{
     releasesUrl = "$RepoUrl/releases/tag/v$Version"
     installerUrl = "$RepoUrl/releases/download/v$Version/OrbinexisStudio-v$Version-Setup.exe"
     sha256 = $setupHash
-    notes = "Orbinexis Studio v$Version · языковые пакеты OCR, перевод картинок и фраз, очистка кэша и запуск приложений через Проводник."
+    notes = "Orbinexis Studio v$Version · Восстановление черновиков, защита от перезаписи, транзакционное обновление с откатом, очистка старых файлов, компактная Главная, групповая правка секторов, таблица конфликтов клавиш, улучшенный OCR, синхронный кэш переводов и диагностика."
 }) | ConvertTo-Json -Depth 4
 [System.IO.File]::WriteAllText((Join-Path $releaseDir "latest-release.json"), $releaseFeed, $utf8NoBom)
 

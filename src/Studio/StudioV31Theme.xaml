@@ -481,11 +481,11 @@
      <ControlTemplate.Triggers>
       <Trigger Property="IsMouseOver" Value="True">
        <Setter TargetName="Row" Property="Background" Value="{DynamicResource OrbitSelection}" />
-       <Setter TargetName="Row" Property="BorderBrush" Value="{DynamicResource OrbitStroke}" />
+       <Setter TargetName="Row" Property="BorderBrush" Value="{DynamicResource OrbitFocus}" />
       </Trigger>
       <Trigger Property="IsHighlighted" Value="True">
        <Setter TargetName="Row" Property="Background" Value="{DynamicResource OrbitSelection}" />
-       <Setter TargetName="Row" Property="BorderBrush" Value="{DynamicResource OrbitStroke}" />
+       <Setter TargetName="Row" Property="BorderBrush" Value="{DynamicResource OrbitFocus}" />
       </Trigger>
       <Trigger Property="IsEnabled" Value="False">
        <Setter TargetName="Row" Property="Opacity" Value="0.62" />

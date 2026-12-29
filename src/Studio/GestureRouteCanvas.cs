@@ -27,7 +27,26 @@ internal sealed class GestureRouteCanvas : Canvas {
  internal bool Training {get;set;}
  internal bool LastChangeWasStroke {get;private set;}
  internal string TrainingRoute {get;set;}
+ internal int DivergenceVertexIndex {get;set;}=-1;
+ internal IReadOnlyList<(double X,double Y)> LastAttemptStroke {get;private set;}=Array.Empty<(double,double)>();
  internal string Route {get;private set;}="";
+
+ public sealed record GestureDivergence(int StepIndex,string Expected,string Actual,string Explanation);
+ public static GestureDivergence FindFirstDivergence(string expectedRoute,string actualRoute) {
+  var exp=(expectedRoute??"").Split(',',StringSplitOptions.RemoveEmptyEntries);
+  var act=(actualRoute??"").Split(',',StringSplitOptions.RemoveEmptyEntries);
+  if(exp.Length==0||act.Length==0)return null;
+  int min=Math.Min(exp.Length,act.Length);
+  for(int i=0;i<min;i++) {
+   if(!string.Equals(exp[i],act[i],StringComparison.Ordinal))
+    return new(i,exp[i],act[i],$"Расхождение на шаге {i+1}: ожидалось {exp[i]}, получено {act[i]}.");
+  }
+  if(act.Length<exp.Length)
+   return new(act.Length,exp[act.Length],"",$"Не хватает шага {act.Length+1}: ожидалось {exp[act.Length]}.");
+  if(act.Length>exp.Length)
+   return new(exp.Length,"",act[exp.Length],$"Лишний шаг {exp.Length+1}: получено {act[exp.Length]}.");
+  return null;
+ }
  readonly List<(double X,double Y)> stroke=new();
  readonly List<string> history=[""];
  int anchor=-1,historyIndex;
@@ -114,6 +133,7 @@ internal sealed class GestureRouteCanvas : Canvas {
    input=new(stroke);
    for(int i=1;i<stroke.Count-1;i++)input[i]=((stroke[i-1].X+2*stroke[i].X+stroke[i+1].X)/4,(stroke[i-1].Y+2*stroke[i].Y+stroke[i+1].Y)/4);
   }
+  LastAttemptStroke=Training?stroke.ToArray():Array.Empty<(double,double)>();
   string next=Phase6Features.Recognize(input,settings.Distance,settings.Tolerance);
   LastChangeWasStroke=true;
   if(!string.IsNullOrEmpty(next))Commit(string.IsNullOrEmpty(prefix)?next:prefix+","+next);
@@ -139,8 +159,27 @@ internal sealed class GestureRouteCanvas : Canvas {
    for(int i=0;i<120;i++){var unit=new Vector(Math.Cos(i*Math.PI/60),Math.Sin(i*Math.PI/60));dc.DrawLine(pen,center+unit*r,center+unit*(r-(i%5==0?6:3)));}
    dc.DrawEllipse(soft,null,center,3,3);
   }
-  if(Training&&!string.IsNullOrEmpty(TrainingRoute))Paint(dc,LayoutRoute(TrainingRoute),ink,2,0);
-  Paint(dc,vertices,ink,3.4,anchor);
+  if(Training&&!string.IsNullOrEmpty(TrainingRoute)) {
+   var templatePoints=LayoutRoute(TrainingRoute);
+   var templateBrush=StudioTheme.Brush("#64DFBC").Clone();templateBrush.Opacity=.72;
+   Paint(dc,templatePoints,templateBrush,2.4,-1);
+   if(LastAttemptStroke.Count>1) {
+    var rawOrigin=templatePoints.Length>0?templatePoints[0]:new Point(LastAttemptStroke[0].X,LastAttemptStroke[0].Y);
+    var overlayBrush=StudioTheme.Brush("#F6C57B").Clone();overlayBrush.Opacity=.55;
+    Paint(dc,LastAttemptStroke.Select(p=>rawOrigin+new Vector(p.X-LastAttemptStroke[0].X,p.Y-LastAttemptStroke[0].Y)).ToArray(),overlayBrush,1.8,-1);
+   }
+   Paint(dc,vertices,ink,3.4,anchor);
+   if(DivergenceVertexIndex>=0&&templatePoints.Length>0) {
+    int markerIdx=Math.Clamp(DivergenceVertexIndex,0,Math.Max(0,templatePoints.Length-1));
+    var pt=markerIdx<vertices.Length?vertices[markerIdx]:templatePoints[markerIdx];
+    var alertBrush=StudioTheme.Brush("#FF6B6B");
+    var haloBrush=alertBrush.Clone();haloBrush.Opacity=.28;
+    dc.DrawEllipse(haloBrush,new Pen(alertBrush,2),pt,13,13);
+    dc.DrawEllipse(alertBrush,null,pt,4.5,4.5);
+   }
+  } else {
+   Paint(dc,vertices,ink,3.4,anchor);
+  }
   if(stroke.Count>1){
    var origin=Training||vertices.Length==0?new Point(stroke[0].X,stroke[0].Y):vertices[anchor<0?vertices.Length-1:anchor];
    Paint(dc,stroke.Select(p=>origin+new Vector(p.X-stroke[0].X,p.Y-stroke[0].Y)).ToArray(),ink,2.6,-1);

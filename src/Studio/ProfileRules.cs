@@ -93,13 +93,14 @@ public static class ProfileRules {
   foreach(var profile in profiles)foreach(var key in SettingsDocument.Array(profile,"pieKeys"))if(key["studioGestures"]?["enabled"]?.GetValue<bool>()==true)key["studioGestures"]["hotkey"]=NormalizeHotkey(key["studioGestures"]["hotkey"].ToString());
   return copy;
  }
- public static List<string> Conflicts(JsonObject settings) {
+ public static List<string> Conflicts(JsonObject settings,Func<string,string> display=null) {
+  display??=key=>key;
   var result=new List<string>();var profiles=SettingsDocument.Array(Materialize(settings),"appProfiles");
   for(int i=0;i<profiles.Count;i++) {
    var p=profiles[i];if(!Enabled(p))continue;
    var keys=SettingsDocument.Array(p,"pieKeys").Where(Enabled).ToList();
-   foreach(var group in keys.GroupBy(k=>NormalizeHotkey(k["hotkey"].ToString())).Where(g=>g.Count()>1))result.Add($"Ошибка: {p["name"]}: повтор клавиши {group.Key}.");
-   for(int a=0;a<keys.Count;a++)for(int b=0;b<a;b++)if(NormalizeHotkey(keys[a]["hotkey"].ToString())!=NormalizeHotkey(keys[b]["hotkey"].ToString())&&HotkeysOverlap(keys[a]["hotkey"].ToString(),keys[b]["hotkey"].ToString()))result.Add($"Ошибка: {p["name"]}: пересечение {keys[a]["hotkey"]} / {keys[b]["hotkey"]}.");
+   foreach(var group in keys.GroupBy(k=>NormalizeHotkey(k["hotkey"].ToString())).Where(g=>g.Count()>1))result.Add($"Ошибка: {p["name"]}: повтор клавиши {display(group.Key)}.");
+   for(int a=0;a<keys.Count;a++)for(int b=0;b<a;b++)if(NormalizeHotkey(keys[a]["hotkey"].ToString())!=NormalizeHotkey(keys[b]["hotkey"].ToString())&&HotkeysOverlap(keys[a]["hotkey"].ToString(),keys[b]["hotkey"].ToString()))result.Add($"Ошибка: {p["name"]}: пересечение {display(keys[a]["hotkey"].ToString())} / {display(keys[b]["hotkey"].ToString())}.");
    if(p["pieEnableKey"]?["useEnableKey"]?.GetValue<bool>()==true&&keys.Any(k=>HotkeysOverlap(k["hotkey"].ToString(),p["pieEnableKey"]["enableKey"].ToString())))result.Add($"Ошибка: {p["name"]}: клавиша включения совпадает с меню.");
    for(int j=0;j<i;j++) {
     var other=profiles[j];if(!Enabled(other))continue;
@@ -108,7 +109,7 @@ public static class ProfileRules {
     bool overlap=a.Intersect(b,StringComparer.OrdinalIgnoreCase).Any()||a.Any(x=>x.StartsWith("ahk_class "))&&b.Any(x=>x.StartsWith("ahk_exe "))||b.Any(x=>x.StartsWith("ahk_class "))&&a.Any(x=>x.StartsWith("ahk_exe "));
     if(fallback||!overlap)continue;
     var shared=keys.Select(k=>NormalizeHotkey(k["hotkey"].ToString())).Where(key=>SettingsDocument.Array(other,"pieKeys").Where(Enabled).Any(k=>HotkeysOverlap(key,k["hotkey"].ToString())));
-    foreach(var key in shared)result.Add($"Пересечение: {p["name"]} / {other["name"]}: {key}; выбор по приоритету, затем порядку профилей.");
+    foreach(var key in shared)result.Add($"Пересечение: {p["name"]} / {other["name"]}: {display(key)}; выбор по приоритету, затем порядку профилей.");
    }
   }
   return result;

@@ -52,6 +52,20 @@ public sealed partial class StudioWindow {
   var resultsLabel=new TextBlock{Margin=new Thickness(2,0,0,8),TextWrapping=TextWrapping.Wrap};
   resultsLabel.SetResourceReference(TextBlock.ForegroundProperty,"OrbitMuted");
   DockPanel.SetDock(resultsLabel,Dock.Top);left.Children.Add(resultsLabel);
+  var missingUsages=new List<MissingIconUsage>();
+  var missingBannerText=new TextBlock{FontSize=12.5,FontWeight=FontWeights.SemiBold,TextWrapping=TextWrapping.Wrap,VerticalAlignment=VerticalAlignment.Center};
+  missingBannerText.SetResourceReference(TextBlock.ForegroundProperty,"OrbitError");
+  var missingBannerTools=new WrapPanel{Margin=new Thickness(0,6,0,0)};
+  var missingBannerBody=new StackPanel();
+  missingBannerBody.Children.Add(missingBannerText);
+  missingBannerBody.Children.Add(missingBannerTools);
+  var missingBanner=new Border{
+   Child=missingBannerBody,CornerRadius=new CornerRadius(10),BorderThickness=new Thickness(1),
+   Padding=new Thickness(12,8,12,8),Margin=new Thickness(0,0,0,10),Visibility=Visibility.Collapsed
+  };
+  missingBanner.SetResourceReference(Border.BackgroundProperty,"OrbitCanvas");
+  missingBanner.SetResourceReference(Border.BorderBrushProperty,"OrbitError");
+  DockPanel.SetDock(missingBanner,Dock.Top);left.Children.Add(missingBanner);
   var list=new ListBox{BorderThickness=new Thickness(0),Background=System.Windows.Media.Brushes.Transparent};
   ScrollViewer.SetHorizontalScrollBarVisibility(list,ScrollBarVisibility.Disabled);
   var groupStarts=new Dictionary<string,string>();VirtualizingPanel.SetVirtualizationMode(list,VirtualizationMode.Recycling);
@@ -165,7 +179,127 @@ public sealed partial class StudioWindow {
    category.ItemsSource=new[]{All}.Concat(folders).Concat(files.Any(f=>!Pack(f))?new[]{Legacy}:Array.Empty<string>()).Concat(files.Where(f=>!Pack(f)).Select(Category).Distinct().Except(folders).OrderBy(x=>x)).ToList();
    category.SelectedItem=previousCategory??All;
    if(category.SelectedIndex<0)category.SelectedIndex=0;
+   missingUsages=IconRecovery.FindMissing(document.Settings,projectDirectory,MenuVisuals.AssetsRoot);
+   int uniqueMissing=missingUsages.Select(u=>u.MissingPath).Distinct(StringComparer.OrdinalIgnoreCase).Count();
+   if(uniqueMissing>0) {
+    missingBannerText.Text=$"⚠ Потеряно иконок: {uniqueMissing} (используются в {missingUsages.Count} секторах)";
+    missingBanner.Visibility=Visibility.Visible;
+   } else {
+    missingBanner.Visibility=Visibility.Collapsed;
+   }
   }
+  void ShowMissingIconsDialog() {
+   var missing=IconRecovery.FindMissing(document.Settings,projectDirectory,MenuVisuals.AssetsRoot);
+   var dlg=CatalogWindow("Потерянные пути иконок",660,520);
+   StudioTheme.Apply(dlg);
+   var dlgRoot=new DockPanel{Margin=new Thickness(18)};dlg.Content=dlgRoot;
+   dlgRoot.Children.Add(new TextBlock{Text="Потерянные пути иконок",FontSize=20,FontWeight=FontWeights.SemiBold,Margin=new Thickness(0,0,0,8)});
+   DockPanel.SetDock(dlgRoot.Children[0],Dock.Top);
+   var foot=new WrapPanel{HorizontalAlignment=HorizontalAlignment.Right,Margin=new Thickness(0,10,0,0)};
+   DockPanel.SetDock(foot,Dock.Bottom);dlgRoot.Children.Add(foot);
+   Command(foot,"Восстановить из папки…",()=>{dlg.Close();RecoverMissingIconsFromFolder();}).SetResourceReference(StyleProperty,"OrbitPrimaryButton");
+   Command(foot,"Закрыть",dlg.Close).IsCancel=true;
+   var body=new StackPanel();dlgRoot.Children.Add(InspectorScroll(body));
+   if(missing.Count==0) {
+    body.Children.Add(new TextBlock{Text="✓ Все назначенные иконки найдены на диске."});
+   } else {
+    foreach(var group in missing.GroupBy(u=>u.MissingPath,StringComparer.OrdinalIgnoreCase)) {
+     var itemBox=new StackPanel();
+     var pText=new TextBlock{Text="⚠ "+group.Key,FontWeight=FontWeights.SemiBold,TextWrapping=TextWrapping.Wrap};
+     pText.SetResourceReference(TextBlock.ForegroundProperty,"OrbitError");
+     itemBox.Children.Add(pText);
+     foreach(var u in group) {
+      var jump=Command(itemBox,$"{u.ProfileName} / {u.MenuName} / {u.SectorLabel}",()=>{
+       dlg.Close();
+       if(embedded)ReleaseWorkspace(true);else dialog.Close();
+       var profs=SettingsDocument.Array(document.Settings,"appProfiles");
+       var keyObj=SettingsDocument.Array(profs[u.ProfileIndex],"pieKeys")[u.KeyIndex].AsObject();
+       Navigate(StudioPage.Menus);menus.Open(keyObj,u.MenuIndex);sectors.SelectedIndex=u.SectorIndex;
+      });
+      jump.SetResourceReference(StyleProperty,"OrbitGhostButton");
+      jump.Margin=new Thickness(0,3,0,0);
+     }
+     var card=Card(itemBox,"OrbitSurface");card.Padding=new Thickness(12);card.Margin=new Thickness(0,0,0,8);
+     body.Children.Add(card);
+    }
+   }
+   dlg.ShowDialog();
+  }
+  void RecoverMissingIconsFromFolder() {
+   var missing=IconRecovery.FindMissing(document.Settings,projectDirectory,MenuVisuals.AssetsRoot);
+   if(missing.Count==0){message.Text="Потерянных иконок не найдено.";return;}
+   var folderPicker=new OpenFolderDialog{Title="Выберите папку для поиска потерянных иконок"};
+   if(folderPicker.ShowDialog(embedded?this:dialog)!=true)return;
+   var candidates=IconRecovery.MatchInFolder(missing,folderPicker.FolderName);
+   var dlg=CatalogWindow("Восстановление иконок из папки",700,560);
+   StudioTheme.Apply(dlg);
+   var dlgRoot=new DockPanel{Margin=new Thickness(18)};dlg.Content=dlgRoot;
+   var head=new StackPanel{Margin=new Thickness(0,0,0,10)};
+   head.Children.Add(new TextBlock{Text="Предпросмотр восстановления иконок",FontSize=20,FontWeight=FontWeights.SemiBold});
+   var foundCount=candidates.Count(c=>c.MatchingFiles.Count>0);
+   var sub=new TextBlock{Text=$"Папка: {folderPicker.FolderName} · найдено совпадений: {foundCount} из {candidates.Count}",FontSize=12.5,TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,3,0,0)};
+   sub.SetResourceReference(TextBlock.ForegroundProperty,"OrbitMuted");
+   head.Children.Add(sub);
+   DockPanel.SetDock(head,Dock.Top);dlgRoot.Children.Add(head);
+
+   var foot=new WrapPanel{HorizontalAlignment=HorizontalAlignment.Right,Margin=new Thickness(0,12,0,0)};
+   DockPanel.SetDock(foot,Dock.Bottom);dlgRoot.Children.Add(foot);
+   var body=new StackPanel();dlgRoot.Children.Add(InspectorScroll(body));
+   var pickers=new List<(string MissingPath,CheckBox Enable,ComboBox SourceBox)>();
+   foreach(var cand in candidates) {
+    var row=new StackPanel();
+    var top=new DockPanel();
+    var enableCb=new CheckBox{Content=$"{cand.MissingPath}  ({cand.Usages.Count} сект.)",IsChecked=cand.SelectedFile!=null,IsEnabled=cand.MatchingFiles.Count>0,FontWeight=FontWeights.SemiBold};
+    top.Children.Add(enableCb);row.Children.Add(top);
+    var usagesText=new TextBlock{Text="Используется: "+string.Join(", ",cand.Usages.Take(4).Select(u=>$"{u.MenuName}/{u.SectorLabel}"))+(cand.Usages.Count>4?"…":""),FontSize=11.5,TextWrapping=TextWrapping.Wrap,Margin=new Thickness(20,3,0,6)};
+    usagesText.SetResourceReference(TextBlock.ForegroundProperty,"OrbitMuted");
+    row.Children.Add(usagesText);
+    if(cand.MatchingFiles.Count==0) {
+     var noneText=new TextBlock{Text="Совпадений по имени файла в папке не найдено.",FontSize=12,Margin=new Thickness(20,0,0,0)};
+     noneText.SetResourceReference(TextBlock.ForegroundProperty,"OrbitError");
+     row.Children.Add(noneText);
+    } else {
+     var matchRow=new DockPanel{Margin=new Thickness(20,0,0,0)};
+     var thumb=new ContentControl{Width=26,Height=26,Margin=new Thickness(0,0,10,0),VerticalAlignment=VerticalAlignment.Center};
+     DockPanel.SetDock(thumb,Dock.Left);matchRow.Children.Add(thumb);
+     var combo=new ComboBox{ItemsSource=cand.MatchingFiles,SelectedItem=cand.SelectedFile,ToolTip="Выберите файл для восстановления"};
+     void UpdateThumb() {
+      if(combo.SelectedItem is string f&&File.Exists(f)) {
+       try {
+        var bmp=new System.Windows.Media.Imaging.BitmapImage();
+        bmp.BeginInit();bmp.CacheOption=System.Windows.Media.Imaging.BitmapCacheOption.OnLoad;bmp.UriSource=new Uri(f);bmp.EndInit();bmp.Freeze();
+        thumb.Content=new System.Windows.Controls.Image{Source=bmp,Width=24,Height=24};
+       } catch {thumb.Content=null;}
+      }
+     }
+     combo.SelectionChanged+=(_,_)=>UpdateThumb();
+     UpdateThumb();
+     matchRow.Children.Add(combo);
+     row.Children.Add(matchRow);
+     pickers.Add((cand.MissingPath,enableCb,combo));
+    }
+    var card=Card(row,"OrbitSurface");card.Padding=new Thickness(12);card.Margin=new Thickness(0,0,0,8);
+    body.Children.Add(card);
+   }
+   Command(foot,"Отмена",()=>dlg.DialogResult=false).IsCancel=true;
+   var apply=Command(foot,"Применить восстановление",()=>{
+    var chosen=pickers.Where(p=>p.Enable.IsChecked==true&&p.SourceBox.SelectedItem is string s&&File.Exists(s))
+     .Select(p=>(p.MissingPath,(string)p.SourceBox.SelectedItem)).ToList();
+    if(chosen.Count==0){dlg.DialogResult=false;return;}
+    int fixedCount=0;
+    Edit(_=>fixedCount=IconRecovery.ApplyMatches(document.Settings,projectIcons,chosen));
+    Scan();Refresh();
+    message.Text=$"Восстановлено иконок в {fixedCount} секторах.";
+    dlg.DialogResult=true;
+   });
+   apply.IsEnabled=foundCount>0;
+   apply.SetResourceReference(StyleProperty,"OrbitPrimaryButton");
+   dlg.ShowDialog();
+  }
+  var showMissingBtn=Command(missingBannerTools,"Показать потерянные",ShowMissingIconsDialog);
+  showMissingBtn.SetResourceReference(StyleProperty,"OrbitGhostButton");
+  var recoverMissingBtn=Command(missingBannerTools,"Восстановить из папки…",RecoverMissingIconsFromFolder);
+  recoverMissingBtn.SetResourceReference(StyleProperty,"OrbitPrimaryButton");
   void RememberTags() {
    if(string.IsNullOrEmpty(tagsFor))return;
    string previous=metadata[tagsFor]?["tags"]?.ToString()??"";

@@ -33,6 +33,11 @@ public sealed partial class ChainWindow : WorkspaceEditorWindow {
  readonly TextBlock stepCounter=new(){FontSize=12,Margin=new Thickness(0,4,0,14)};
  readonly TextBlock stepName=new(){FontSize=18,FontWeight=FontWeights.SemiBold,TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,0,0,14)};
  readonly TextBlock stepSummary=new(){TextWrapping=TextWrapping.Wrap,VerticalAlignment=VerticalAlignment.Center};
+ readonly TextBlock stepTimingBadge=new(){FontSize=11.5,FontFamily=new FontFamily("Consolas"),Margin=new Thickness(0,0,0,8)};
+ Expander nodePropertiesExpander;
+ FrameworkElement primaryParamControl;
+ ForegroundWindowGuard runWindowGuard;
+ readonly Dictionary<string,long> nodeElapsedMs=new(StringComparer.Ordinal);
  Action refreshUsage;
  bool logExpanded;
  readonly Dictionary<string,Button> viewButtons=new();
@@ -194,7 +199,12 @@ public sealed partial class ChainWindow : WorkspaceEditorWindow {
   AutomationProperties.SetName(chainDebugList,"Журнал отладки цепочки");
   chainDebugList.SelectionChanged+=(_,_)=>{
    if(!syncingViews&&chainDebugList.SelectedItem is DebugRow row&&!string.IsNullOrEmpty(row.NodeId)&&
-      Nodes?.OfType<JsonObject>().Any(n=>ChainGraph.NodeId(n)==row.NodeId)==true)SelectNode(row.NodeId);
+      Nodes?.OfType<JsonObject>().Any(n=>ChainGraph.NodeId(n)==row.NodeId)==true)SelectNodeAndFocusFault(row.NodeId,row.IsError);
+  };
+  log.DisplayMemberPath=nameof(DebugRow.Display);
+  log.SelectionChanged+=(_,_)=>{
+   if(!syncingViews&&log.SelectedItem is DebugRow row&&!string.IsNullOrEmpty(row.NodeId)&&
+      Nodes?.OfType<JsonObject>().Any(n=>ChainGraph.NodeId(n)==row.NodeId)==true)SelectNodeAndFocusFault(row.NodeId,row.IsError);
   };
   dbgContainer.Children.Add(chainDebugList);
   chainDebugView=new Border{Child=dbgContainer,BorderThickness=new Thickness(1),CornerRadius=new CornerRadius(10),Padding=new Thickness(12),Visibility=Visibility.Collapsed};
@@ -213,12 +223,14 @@ public sealed partial class ChainWindow : WorkspaceEditorWindow {
   var toolDisclosure=new Expander{Header="Инструменты графа",Content=tools,IsExpanded=false,HorizontalAlignment=HorizontalAlignment.Left,VerticalAlignment=VerticalAlignment.Bottom,Margin=new Thickness(16)};toolDisclosure.SetResourceReference(Control.BackgroundProperty,"OrbitSurface");graphArea.Children.Add(toolDisclosure);
   leftWorkspace.Children.Clear();
   stepCounter.SetResourceReference(TextBlock.ForegroundProperty,"OrbitMuted");leftWorkspace.Children.Add(stepCounter);leftWorkspace.Children.Add(stepName);
+  stepTimingBadge.SetResourceReference(TextBlock.ForegroundProperty,"OrbitFocus");leftWorkspace.Children.Add(stepTimingBadge);
   var summaryLine=new DockPanel();var infoIcon=WorkspaceGlyphs.Icon("Просмотр",17,StudioTheme.Palette.Accent);infoIcon.Margin=new Thickness(0,0,9,0);summaryLine.Children.Add(infoIcon);summaryLine.Children.Add(stepSummary);
   var summaryBox=new Border{Child=summaryLine,BorderThickness=new Thickness(1),CornerRadius=new CornerRadius(8),Padding=new Thickness(12),Margin=new Thickness(0,0,0,15)};
   summaryBox.SetResourceReference(Border.BackgroundProperty,"OrbitControl");summaryBox.SetResourceReference(Border.BorderBrushProperty,"OrbitStroke");leftWorkspace.Children.Add(summaryBox);
   leftWorkspace.Children.Add(new TextBlock{Text="Где используется",FontWeight=FontWeights.SemiBold,Margin=new Thickness(0,12,0,12)});
   chainUsageList=new StackPanel{Margin=new Thickness(0,0,0,18)};AutomationProperties.SetName(chainUsageList,"Где используется цепочка");leftWorkspace.Children.Add(chainUsageList);
-  leftWorkspace.Children.Add(new Expander{Header="Свойства узла",Content=inspector,Margin=new Thickness(0,0,0,8)});
+  nodePropertiesExpander=new Expander{Header="Свойства узла",Content=inspector,Margin=new Thickness(0,0,0,8)};
+  leftWorkspace.Children.Add(nodePropertiesExpander);
   leftWorkspace.Children.Add(libraryDisclosure);
   var usages=new List<(string Label,int P,int K,int M,int F)>();
   void RefreshChainUses() {
@@ -289,22 +301,71 @@ public sealed partial class ChainWindow : WorkspaceEditorWindow {
   selectedId = id;
   BuildInspector();
   UpdateGraphStyles();
+  DrawLinks();
   DrawMinimap();
   RefreshChainViews();
+  SyncLogSelection();
+ }
+ void SelectNodeAndFocusFault(string id,bool focusFaultyControl) {
+  SelectNode(id);
+  RevealNode(id);
+  if(!focusFaultyControl)return;
+  if(nodePropertiesExpander!=null)nodePropertiesExpander.IsExpanded=true;
+  Dispatcher.BeginInvoke(DispatcherPriority.Loaded,new Action(()=>{
+   var target=primaryParamControl is Control ctrl?ctrl:FindFirstFocusableInput(primaryParamControl??inspector)??FindFirstFocusableInput(inspector);
+   if(target!=null){target.Focus();target.BringIntoView();}
+  }));
+ }
+ static Control FindFirstFocusableInput(DependencyObject root) {
+  if(root==null)return null;
+  for(int i=0;i<VisualTreeHelper.GetChildrenCount(root);i++) {
+   var child=VisualTreeHelper.GetChild(root,i);
+   if(child is TextBox tb&&tb.IsEnabled&&tb.IsVisible)return tb;
+   if(child is ComboBox cb&&cb.IsEnabled&&cb.IsVisible)return cb;
+   var nested=FindFirstFocusableInput(child);
+   if(nested!=null)return nested;
+  }
+  return null;
+ }
+ void SyncLogSelection() {
+  if(string.IsNullOrEmpty(selectedId))return;
+  syncingViews=true;
+  try {
+   if(log.ItemsSource is IEnumerable<DebugRow> rows) {
+    var match=rows.LastOrDefault(r=>r.NodeId==selectedId);
+    if(match!=null){log.SelectedItem=match;log.ScrollIntoView(match);}
+   }
+  } finally {syncingViews=false;}
  }
  public void Connect(string source,string port,int output,string target){var a=Nodes.OfType<JsonObject>().First(n=>n["id"].ToString()==source);var b=Nodes.OfType<JsonObject>().First(n=>n["id"].ToString()==target);if(b["type"].ToString()=="Trigger"||source==target&&b["type"].ToString()!="Loop")throw new InvalidOperationException("Недопустимая связь.");Change(()=>{if(port=="output")a["outputs"][output]["target"]=target;else a[port]=target;});}
  void Wire(string source,string port,int output=-1){CommitInspector();wire=(source,port,output);status.Text="Нажмите узел назначения. Esc отменяет соединение.";}
- void BuildInspector(){readInspector=null;inspectorNode=null;inspector.Children.Clear();var node=Selected;if(node==null){inspector.Children.Add(new TextBlock{Text="Выберите узел. Нажмите выход, затем узел назначения, чтобы соединить их.",TextWrapping=TextWrapping.Wrap});return;}inspectorNode=selectedId;var working=(JsonObject)node.DeepClone();var title=new TextBox{Text=node["name"]?.ToString()};Field(inspector,"Название",title);string type=node["type"].ToString();AutomationActionEditor editor=null;TextBox number=null,variable=null,variableValue=null;ComboBox operation=null;
-  if(type=="Action"){editor=new(Result,Approvals,node["action"]?.ToString()??"none",node["params"]?.AsObject()??new());inspector.Children.Add(editor);}
-  if(type is "Delay" or "Loop"){number=new TextBox{Text=node[type=="Delay"?"delayMs":"count"]?.ToString()};Field(inspector,type=="Delay"?"Задержка, мс":"Число повторов",number);if(type=="Loop")inspector.Children.Add(new TextBlock{Text="Соедините «Тело» с действиями, конец тела верните в этот Loop. «После» ведёт дальше после всех повторов.",TextWrapping=TextWrapping.Wrap});}
-  if(type=="Variable"){variable=new TextBox{Text=node["variable"]?.ToString()};variableValue=new TextBox{Text=node["value"]?.ToString()};operation=new ComboBox{ItemsSource=new[]{"set","add","toggle"},SelectedItem=node["operation"]?.ToString()??"set"};Field(inspector,"Переменная",variable);Field(inspector,"Операция",operation);Field(inspector,"Значение / ${name}",variableValue);}
+ void BuildInspector(){readInspector=null;inspectorNode=null;primaryParamControl=null;inspector.Children.Clear();var node=Selected;if(node==null){inspector.Children.Add(new TextBlock{Text="Выберите узел. Нажмите выход, затем узел назначения, чтобы соединить их.",TextWrapping=TextWrapping.Wrap});return;}inspectorNode=selectedId;var working=(JsonObject)node.DeepClone();var title=new TextBox{Text=node["name"]?.ToString()};Field(inspector,"Название",title);string type=node["type"].ToString();AutomationActionEditor editor=null;TextBox number=null,variable=null,variableValue=null;ComboBox operation=null;
+  if(type=="Action"){editor=new(Result,Approvals,node["action"]?.ToString()??"none",node["params"]?.AsObject()??new());inspector.Children.Add(editor);primaryParamControl=editor;}
+  if(type is "Delay" or "Loop"){number=new TextBox{Text=node[type=="Delay"?"delayMs":"count"]?.ToString()};Field(inspector,type=="Delay"?"Задержка, мс":"Число повторов",number);primaryParamControl=number;if(type=="Loop")inspector.Children.Add(new TextBlock{Text="Соедините «Тело» с действиями, конец тела верните в этот Loop. «После» ведёт дальше после всех повторов.",TextWrapping=TextWrapping.Wrap});}
+  if(type=="Variable"){variable=new TextBox{Text=node["variable"]?.ToString()};variableValue=new TextBox{Text=node["value"]?.ToString()};operation=new ComboBox{ItemsSource=new[]{"set","add","toggle"},SelectedItem=node["operation"]?.ToString()??"set"};Field(inspector,"Переменная",variable);Field(inspector,"Операция",operation);Field(inspector,"Значение / ${name}",variableValue);primaryParamControl=variable;}
   if(type is "Condition" or "Branch") {foreach(var branch in working["outputs"].AsArray().ToList()){var line=new StackPanel();inspector.Children.Add(line);var label=new TextBox{Text=branch["label"]?.ToString()};Field(line,"Название выхода",label);label.TextChanged+=(_,_)=>branch["label"]=label.Text;var description=new TextBlock{Text=ConditionRules.Describe(branch["when"]),TextWrapping=TextWrapping.Wrap};line.Children.Add(description);Button(line,"Условие этого выхода…",()=>{var dialog=new ConditionWindow(branch["when"].AsObject()){Owner=DialogOwner};if(dialog.ShowDialog()==true){branch["when"]=dialog.Result;description.Text=ConditionRules.Describe(dialog.Result);}});}
    Button(inspector,"+ Условный выход",()=>{CommitInspector();Change(()=>Selected["outputs"].AsArray().Add(new JsonObject{["label"]="Ветка "+(Selected["outputs"].AsArray().Count+1),["when"]=ConditionRules.Always(),["target"]=Selected["next"]?.ToString()??""}));});Button(inspector,"Удалить последний выход",()=>{CommitInspector();if(Selected["outputs"].AsArray().Count<=1)throw new InvalidOperationException("Оставьте хотя бы один условный выход.");Change(()=>Selected["outputs"].AsArray().RemoveAt(Selected["outputs"].AsArray().Count-1));});
   }
   readInspector=()=>{working["name"]=title.Text;if(editor!=null){var action=editor.Read();working["action"]=action["function"]?.DeepClone();working["params"]=action["params"]?.DeepClone();}if(number!=null)working[type=="Delay"?"delayMs":"count"]=int.Parse(number.Text);if(variable!=null){working["variable"]=variable.Text;working["value"]=variableValue.Text;working["operation"]=operation.SelectedItem?.ToString();}return working;};Button(inspector,"Применить свойства",()=>{CommitInspector();Draw();BuildInspector();RefreshChainViews();});Button(inspector,"Удалить узел",DeleteNode);
  }
  void CommitInspector(){if(committing||readInspector==null||Nodes==null)return;committing=true;try{var old=Nodes.OfType<JsonObject>().FirstOrDefault(n=>n["id"].ToString()==inspectorNode);if(old==null)return;var next=readInspector();foreach(string field in new[]{"x","y","next","after","onError"})if(old[field]!=null)next[field]=old[field].DeepClone();if(next["outputs"] is JsonArray outputs&&old["outputs"] is JsonArray previous)for(int i=0;i<Math.Min(outputs.Count,previous.Count);i++)outputs[i]["target"]=previous[i]["target"]?.DeepClone();if(old.ToJsonString()==next.ToJsonString())return;history.Record(Result);old.Clear();foreach(var pair in next)old[pair.Key]=pair.Value?.DeepClone();history.Record(Result);}finally{committing=false;}}
- void StartTest(){CommitInspector();SaveChainFields();AutomationModel.Validate(Result);if(Chain==null)return;if(perform.IsChecked==true&&liveRuntime!=null&&JsonNode.Parse(liveRuntime.ChainLog())?["running"]?.ToString() is "1" or "true")throw new InvalidOperationException("Сначала завершите цепочку работающего меню либо используйте пробный запуск без действий.");viewLive=false;testRuntime.Stop();var settings=(JsonObject)Result.DeepClone();foreach(var p in SettingsDocument.Array(settings,"appProfiles"))foreach(var key in SettingsDocument.Array(p,"pieKeys"))key["enable"]=false;string folder=System.IO.Path.Combine(AppContext.BaseDirectory,"Projects","ChainTests");Directory.CreateDirectory(folder);string path=System.IO.Path.Combine(folder,"input-"+Guid.NewGuid().ToString("N")+".json");WorkspaceDocument.WriteAtomic(path,settings);var doc=WorkspaceDocument.Import(path,folder);File.Delete(path);testRuntime.Start(doc,true,null,Approvals);testRuntime.RunChain(chainId,perform.IsChecked!=true);poll.Start();status.Text=perform.IsChecked==true?"Тест выполняет действия. Esc или кнопка отмены останавливает цепочку.":"Пробный запуск: действия не выполняются, условия и маршруты проверяются.";}
+ void StartTest(){CommitInspector();SaveChainFields();AutomationModel.Validate(Result);if(Chain==null)return;if(perform.IsChecked==true&&liveRuntime!=null&&JsonNode.Parse(liveRuntime.ChainLog())?["running"]?.ToString() is "1" or "true")throw new InvalidOperationException("Сначала завершите цепочку работающего меню либо используйте пробный запуск без действий.");
+  runWindowGuard=null;
+  if(perform.IsChecked==true) {
+   var fg=MacroSafety.GetForegroundInfo();
+   var report=MacroSafety.Analyze(Chain,fg.Title,fg.ProcessName);
+   if(report.HasExternalEffects) {
+    string actionsSummary=string.Join("\n• ",report.ExternalActions);
+    string targetDesc=string.IsNullOrWhiteSpace(report.TargetProcessName)?"Текущее активное окно":$"{report.TargetProcessName} ({report.TargetWindowTitle})";
+    var answer=MessageBox.Show(DialogOwner,
+     $"Цепочка «{report.MacroName}» выполнит действия с внешним эффектом:\n• {actionsSummary}\n\nЦелевое окно: {targetDesc}\nПри смене активного окна во время выполнения воспроизведение будет автоматически остановлено.\n\nПродолжить?",
+     "Подтверждение выполнения цепочки",MessageBoxButton.YesNo,MessageBoxImage.Warning,MessageBoxResult.No);
+    if(answer!=MessageBoxResult.Yes){status.Text="Выполнение отменено пользователем.";return;}
+   }
+   runWindowGuard=new ForegroundWindowGuard();
+   runWindowGuard.CaptureCurrent();
+  }
+  viewLive=false;testRuntime.Stop();var settings=(JsonObject)Result.DeepClone();foreach(var p in SettingsDocument.Array(settings,"appProfiles"))foreach(var key in SettingsDocument.Array(p,"pieKeys"))key["enable"]=false;string folder=System.IO.Path.Combine(AppContext.BaseDirectory,"Projects","ChainTests");Directory.CreateDirectory(folder);string path=System.IO.Path.Combine(folder,"input-"+Guid.NewGuid().ToString("N")+".json");WorkspaceDocument.WriteAtomic(path,settings);var doc=WorkspaceDocument.Import(path,folder);File.Delete(path);testRuntime.Start(doc,true,null,Approvals);testRuntime.RunChain(chainId,perform.IsChecked!=true);poll.Start();status.Text=perform.IsChecked==true?"Тест выполняет действия. Смена активного окна или Esc останавливает цепочку.":"Пробный запуск: действия не выполняются, условия и маршруты проверяются.";}
  void ReadTestLog() {
   try {
    string current = (viewLive ? liveRuntime : testRuntime)?.ChainLog() ?? "{}";
@@ -315,24 +376,45 @@ public sealed partial class ChainWindow : WorkspaceEditorWindow {
     return;
    }
    bool running = data["running"]?.ToString() is "1" or "true";
+   if (running && !viewLive && perform.IsChecked == true && runWindowGuard?.HasWindowChanged() == true) {
+    testRuntime.CancelChain();
+    runWindowGuard = null;
+    status.Text = "Выполнение прервано: сменилось активное окно.";
+   }
    if (lastLog != current) {
     lastLog = current;
-    log.ItemsSource = lines.Select(line => $"{line["elapsedMs"]} ms · {line["event"]} · " +
-     (line["event"]?.ToString() == "node" ? line["message"]?.ToString() : line["node"] + " " + line["message"])).ToList();
-    if (log.Items.Count > 0) {
-     log.ScrollIntoView(log.Items[^1]);
-     if (!logExpanded) {
-      logExpanded = true;
-      bottomLogBody.Visibility = Visibility.Visible;
-     }
+    nodeElapsedMs.Clear();
+    var rows = new List<DebugRow>();
+    foreach (var line in lines) {
+     string nId = line["node"]?.ToString();
+     string ev = line["event"]?.ToString() ?? "";
+     string msg = line["message"]?.ToString() ?? "";
+     long ms = line["elapsedMs"] is JsonValue v && v.TryGetValue<long>(out long parsed) ? parsed : 0;
+     if (!string.IsNullOrEmpty(nId)) nodeElapsedMs[nId] = ms;
+     bool isErr = ev.Contains("error", StringComparison.OrdinalIgnoreCase) || ev.Contains("fail", StringComparison.OrdinalIgnoreCase) || msg.Contains("error", StringComparison.OrdinalIgnoreCase) || msg.Contains("ошибк", StringComparison.OrdinalIgnoreCase);
+     string prefix = isErr ? "⚠ " : "";
+     string display = $"{prefix}{ms} ms · {ev} · {(ev == "node" ? msg : nId + " " + msg)}";
+     rows.Add(new DebugRow(nId, display, isErr));
     }
-    logToggleBtn.Content = $"Журнал ({log.Items.Count}) " + (logExpanded ? "▾" : "▴");
+    syncingViews = true;
+    try {
+     log.ItemsSource = rows;
+     if (rows.Count > 0) {
+      log.ScrollIntoView(rows[^1]);
+      if (!logExpanded) {
+       logExpanded = true;
+       bottomLogBody.Visibility = Visibility.Visible;
+      }
+     }
+    } finally { syncingViews = false; }
+    logToggleBtn.Content = $"Журнал ({rows.Count}) " + (logExpanded ? "▾" : "▴");
    }
    string step = running ? lines.LastOrDefault(line => line["event"]?.ToString() == "node")?["node"]?.ToString() : null;
    if (step != executingId) { executingId = step; UpdateGraphStyles(); }
-   status.Text = (viewLive ? "Работающее меню: " : "Результат теста: ") + data["status"];
+   if (!status.Text.StartsWith("Выполнение прервано:", StringComparison.Ordinal))
+    status.Text = (viewLive ? "Работающее меню: " : "Результат теста: ") + data["status"];
    RefreshChainViews();
-   if (!running && !viewLive) { poll.Stop(); testRuntime.Stop(); }
+   if (!running && !viewLive) { poll.Stop(); testRuntime.Stop(); runWindowGuard = null; }
   } catch (IOException) {} catch (System.Text.Json.JsonException) {}
  }
  void SetChainView(string mode) {
@@ -380,6 +462,15 @@ public sealed partial class ChainWindow : WorkspaceEditorWindow {
    int i=sequence.ToList().FindIndex(p=>p.Node==current);
    stepCounter.Text=$"Шаг {i+1} из {sequence.Count}";
    stepName.Text=DisplayNode(current);
+   string curId=ChainGraph.NodeId(current);
+   int delayMs=ChainGraph.Delay(current);
+   bool hasRunMs=nodeElapsedMs.TryGetValue(curId,out long runMs);
+   stepTimingBadge.Text=(delayMs>0,hasRunMs) switch {
+    (true,true)=>$"⏱ Задержка: {delayMs} мс · по журналу: {runMs} мс",
+    (true,false)=>$"⏱ Задержка: {delayMs} мс",
+    (false,true)=>$"⏱ Отметка в журнале: {runMs} мс",
+    _=>"⏱ Без задержки"
+   };
    var param=current["params"];string detail=param?["filePath"]?.ToString()??param?["url"]?.ToString()??ChainGraph.NodeSummary(current);
    if(current["action"]?.ToString()=="sendText"&&param?["text"] is JsonArray lines)detail=string.Join(" ",lines.Select(line=>line?.ToString()));
    if(current["action"]?.ToString()=="sendKey")detail=HotkeyText.Display(param?["keys"]?.ToString()??param?["key"]?.ToString()??"");
@@ -451,8 +542,11 @@ public sealed partial class ChainWindow : WorkspaceEditorWindow {
       "Источник: симуляция / пробный запуск (без системного ввода)";
      var rows=lines.Select(line=>{
       string nId=line["node"]?.ToString();
-      string display=$"{line["elapsedMs"]} ms · {line["event"]} · {(line["event"]?.ToString()=="node"?line["message"]?.ToString():nId+" "+line["message"])}";
-      return new DebugRow(nId,display);
+      string ev=line["event"]?.ToString()??"";
+      string msg=line["message"]?.ToString()??"";
+      bool isErr=ev.Contains("error",StringComparison.OrdinalIgnoreCase)||ev.Contains("fail",StringComparison.OrdinalIgnoreCase)||msg.Contains("error",StringComparison.OrdinalIgnoreCase)||msg.Contains("ошибк",StringComparison.OrdinalIgnoreCase);
+      string display=$"{(isErr?"⚠ ":"")}{line["elapsedMs"]} ms · {ev} · {(ev=="node"?msg:nId+" "+msg)}";
+      return new DebugRow(nId,display,isErr);
      }).ToList();
      chainDebugList.ItemsSource=rows;
      if(!string.IsNullOrEmpty(selectedId))chainDebugList.SelectedItem=rows.LastOrDefault(r=>r.NodeId==selectedId);
@@ -464,5 +558,5 @@ public sealed partial class ChainWindow : WorkspaceEditorWindow {
  static void Field(Panel parent,string title,Control input){parent.Children.Add(new TextBlock{Text=title,Margin=new Thickness(0,8,0,3),TextWrapping=TextWrapping.Wrap});parent.Children.Add(input);}
  sealed record Choice(string Code,string Name);
  sealed record NodeListRow(string Id,string Title);
- sealed record DebugRow(string NodeId,string Display);
+ sealed record DebugRow(string NodeId,string Display,bool IsError=false);
 }

@@ -17,7 +17,7 @@ public sealed partial class StudioWindow {
  SectorGhost ghost;
  readonly List<(int Slot,Rect Bounds)> previewSlots=new();
  List<(int Slot,Rect Bounds)> frozenSlots;
- Rect? selectedPreviewBounds;
+ Rect? selectedPreviewBounds,previewContentBounds;
  bool editorCanvasGuides=true;
 
  void ConfigureDrag() {
@@ -201,7 +201,7 @@ public sealed partial class StudioWindow {
   RefreshPreviewStyle();
   var old=preview.Children.OfType<Button>().Where(b=>b.Tag is JsonObject)
    .ToDictionary(b=>(JsonObject)b.Tag,b=>new Point(Canvas.GetLeft(b),Canvas.GetTop(b)));
-  preview.Children.Clear();previewSlots.Clear();selectedPreviewBounds=null;
+  preview.Children.Clear();previewSlots.Clear();selectedPreviewBounds=null;previewContentBounds=null;
   if(sectors.Items.Count==0||menus.Current==null||preview.ActualWidth<16||preview.ActualHeight<16)return;
   var menu=menus.Current.Menu;var colors=MenuAppearance.Resolve(document.Settings,menu);
   var items=sectors.Items.Cast<Sector>().ToList();
@@ -312,6 +312,7 @@ public sealed partial class StudioWindow {
    if(selected)selectedPreviewBounds=bounds;
    if(hidden)continue;
    if((carryingSector??dragPreview)?.Index==item.Index)continue;
+   previewContentBounds=previewContentBounds is Rect acc?Rect.Union(acc,bounds):bounds;
    bool disabled=item.Node["enabled"]?.ToString()=="false";
    bool active=slotActive[slot];
    bool emphasized=active;

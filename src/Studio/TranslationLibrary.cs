@@ -62,6 +62,12 @@ internal static class TranslationLibrary {
  static System.Threading.Timer ocrDaemonIdle;
  static readonly TimeSpan OcrDaemonIdleTimeout=TimeSpan.FromSeconds(90);
 
+ internal static void ShutdownOcrDaemon() {
+  if(!ocrDaemonGate.Wait(500))return;
+  try{KillOcrDaemonUnsafe();}
+  finally{ocrDaemonGate.Release();}
+ }
+
  static void KillOcrDaemonUnsafe() {
   ocrDaemonIdle?.Dispose();ocrDaemonIdle=null;
   if(ocrDaemon!=null) {
@@ -82,8 +88,8 @@ internal static class TranslationLibrary {
   bool local=engine=="Local";
   if(local&&!OcrPackages.Ready(lang))throw new IOException("Установите нужный языковой пакет OCR в компонентах переводчика.");
   string python=local?OcrPackages.Python:File.Exists(ToolsPython)?ToolsPython:"python.exe";
-  var models=local?OcrPackages.Models(lang):null;
-  string payload=JsonSerializer.Serialize(new{engine,bytes,lang,models});
+  var models=local?OcrHeuristics.OrderModelsByRecent(OcrPackages.Models(lang),OcrRecentLanguages.Load()):null;
+  string payload=JsonSerializer.Serialize(new{engine,bytes,lang,models,cacheLimit=OcrHeuristics.DefaultModelCacheLimit});
   await ocrDaemonGate.WaitAsync(cancel).ConfigureAwait(false);
   try {
    for(int attempt=0;attempt<2;attempt++) {
@@ -121,11 +127,25 @@ internal static class TranslationLibrary {
   }finally {ocrDaemonGate.Release();}
  }
  internal static async Task<TranslatorOcrLayoutResult> Ocr(string engine,byte[] bytes,string lang,CancellationToken cancel,bool group){
-  var rows=await RunWarmOcrAsync(engine,bytes,lang,cancel).ConfigureAwait(false);
+  var raw=await RunWarmOcrAsync(engine,bytes,lang,cancel).ConfigureAwait(false);
+  JsonElement rows=raw;
+  string[] closeCandidates=[];
+  string engineUsed=engine;
+  if(raw.ValueKind==JsonValueKind.Object) {
+   if(raw.TryGetProperty("rows",out var rEl))rows=rEl;
+   if(raw.TryGetProperty("engine",out var eEl)&&!string.IsNullOrWhiteSpace(eEl.GetString()))engineUsed=eEl.GetString();
+   if(raw.TryGetProperty("candidates",out var cEl)&&cEl.ValueKind==JsonValueKind.Array)
+    closeCandidates=cEl.EnumerateArray().Select(x=>OcrPackages.CodeFor(x.GetString())??x.GetString()).Where(x=>!string.IsNullOrEmpty(x)).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+  }
   TranslatorOcrBlock Block(JsonElement v)=>new(v[0].GetDouble(),v[1].GetDouble(),v[2].GetDouble(),v[3].GetDouble(),v[4].GetString());
   var lines=rows.EnumerateArray().Select(Block).ToArray();
-  if(engine=="Local"&&lines.Length>0)lang??=OcrPackages.CodeFor(rows[0][6].GetString());
-  return new(group?TranslatorOcr.GroupLinesIntoBlocks(lines):lines,lang,[],0,0){Words=rows.EnumerateArray().SelectMany(r=>r[5].EnumerateArray()).Select(Block).ToArray()};
+  if(engine=="Local"&&lines.Length>0&&rows[0].GetArrayLength()>6)lang??=OcrPackages.CodeFor(rows[0][6].GetString());
+  if(!string.IsNullOrWhiteSpace(lang)&&lines.Length>0)OcrRecentLanguages.Record(lang);
+  return new(group?TranslatorOcr.GroupLinesIntoBlocks(lines):lines,lang,[],0,0){
+   Words=rows.EnumerateArray().SelectMany(r=>r[5].EnumerateArray()).Select(Block).ToArray(),
+   EngineUsed=engineUsed,
+   CloseCandidates=closeCandidates
+  };
  }
  static Button Add(Panel p,string title,TextBlock state,Func<Task> run){
   var b=new Button{Content=title,Padding=new Thickness(10,6,10,6),Margin=new Thickness(0,4,6,4)};

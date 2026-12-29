@@ -38,7 +38,7 @@ public sealed partial class StudioWindow {
   var value=HotkeyCapture.Format(key,modifiers);if(value==null){hotkey.Text=HotkeyText.Display((modifiers.HasFlag(ModifierKeys.Control)?"^":"")+(modifiers.HasFlag(ModifierKeys.Alt)?"!":"")+(modifiers.HasFlag(ModifierKeys.Shift)?"+":"")+(modifiers.HasFlag(ModifierKeys.Windows)?"#":""));return;}if(menus.Current==null)return;
   EndTextEdit();menus.Current.Key["hotkey"]=value;hotkey.Text=HotkeyText.Display(value);MarkDirty();RefreshHotkeyCaption();FinishCapture();status.Text="Сочетание записано. Сохраните проект и перезапустите меню.";
  }
- void RefreshHotkeyCaption(){if(document==null)return;int menu=menus.SelectedIndex,sector=sectors.SelectedIndex;Load(document,false);menus.SelectedIndex=Math.Clamp(menu,0,menus.MenuCount-1);SelectMenu();sectors.SelectedIndex=Math.Clamp(sector,0,sectors.Items.Count-1);dirty=document.Envelope.ToJsonString()!=savedState;Title="Orbinexis Studio"+(dirty?" *":"");RefreshShellSessionState();}
+ void RefreshHotkeyCaption(){if(document==null)return;int menu=menus.SelectedIndex,sector=sectors.SelectedIndex;Load(document,false);menus.SelectedIndex=Math.Clamp(menu,0,menus.MenuCount-1);SelectMenu();sectors.SelectedIndex=Math.Clamp(sector,0,sectors.Items.Count-1);dirty=document.Envelope.ToJsonString()!=savedState;QueueRecovery();Title="Orbinexis Studio"+(dirty?" *":"");RefreshShellSessionState();}
  void FinishCapture(){capturingHotkey=false;StopRecordingHook();captureKey.Content="Записать сочетание";runtime.PauseForRecording(false);label.Focus();}
  [DllImport("user32.dll",EntryPoint="GetKeyState")]static extern short GetRecordingKeyState(int key);
  [DllImport("user32.dll",EntryPoint="MapVirtualKeyW")]static extern uint MapRecordingScanCode(uint code,uint mode);

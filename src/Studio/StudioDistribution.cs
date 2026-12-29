@@ -19,7 +19,7 @@ public sealed record UpdateCheckResult(
  string Notes=null);
 
 public sealed class StudioDistribution {
- public const string CurrentVersion="3.3.5";
+ public const string CurrentVersion="3.3.7";
  public const string ManifestFileName="orbinexis-install.json";
  public const string DefaultGitHubRepoUrl="https://github.com/Ramaifs/Orbinexis";
  public const string ModeInstalled="installed";
@@ -295,7 +295,7 @@ public sealed class StudioDistribution {
   return targetExe;
  }
 
- public void LaunchDownloadedInstallerAndExit(string installerPath,Action beforeExit) {
+ public void LaunchDownloadedInstallerAndExit(string installerPath,Action beforeExit,string project=null) {
   if(!IsInstalled)throw new InvalidOperationException("Автообновление поддерживается только для установленной версии.");
   if(!File.Exists(installerPath))throw new FileNotFoundException("Файл установщика не найден.",installerPath);
   beforeExit?.Invoke();
@@ -311,6 +311,10 @@ public sealed class StudioDistribution {
   psi.ArgumentList.Add(Environment.ProcessId.ToString());
   psi.ArgumentList.Add("--dir");
   psi.ArgumentList.Add(installDir);
+  if(!string.IsNullOrEmpty(project)) {
+   psi.ArgumentList.Add("--return-project");
+   psi.ArgumentList.Add(project);
+  }
   Process.Start(psi);
  }
 

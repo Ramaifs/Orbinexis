@@ -3,7 +3,11 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 namespace Studio;
 
+public sealed class ProjectConflictException(string path) : IOException("Проект изменён или удалён другим приложением. Исходный файл сохранён без изменений. " + path);
+
 public sealed class WorkspaceDocument {
+ string lastRead;
+
  public static string DefaultProjectsRoot => Path.Combine(AppContext.BaseDirectory,"Projects");
  public string FilePath { get; }
  public JsonObject Envelope { get; private set; }
@@ -25,9 +29,10 @@ public sealed class WorkspaceDocument {
   var result=new WorkspaceDocument(Path.Combine(directory,"studio.json"),envelope);result.Save();return result;
  }
  public static WorkspaceDocument Open(string path) {
-  var settings=SettingsDocument.Parse(File.ReadAllText(path));
+  var content=File.ReadAllText(path);
+  var settings=SettingsDocument.Parse(content);
   if(settings.Parent is not JsonObject envelope)throw new InvalidDataException("Для исходного AHPSettings.json используйте импорт копии.");
-  return new WorkspaceDocument(Path.GetFullPath(path),envelope);
+  return new WorkspaceDocument(Path.GetFullPath(path),envelope){lastRead=content};
  }
  internal static WorkspaceDocument TranslatorProject() {
   var path=Path.Combine(DefaultProjectsRoot,"ModuleTranslator","studio.json");
@@ -42,17 +47,50 @@ public sealed class WorkspaceDocument {
   project.Save();
   return project;
  }
- public void Save(){SettingsDocument.Parse(Envelope.ToJsonString());MenuAppearance.NormalizeLegacy(Settings);WriteAtomic(FilePath,Envelope);}
+ public void Save(){
+  SettingsDocument.Parse(Envelope.ToJsonString());
+  MenuAppearance.NormalizeLegacy(Settings);
+  // Serialize competing Studio writers, including parallel installed and portable instances.
+  string key=Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(
+   System.Text.Encoding.UTF8.GetBytes(Path.GetFullPath(FilePath).ToUpperInvariant())));
+  using var mutex=new Mutex(false,"Local\\Orbinexis.Project."+key);
+  try {if(!mutex.WaitOne(3000))throw new IOException("Проект сейчас сохраняется в другом окне.");}
+  catch(AbandonedMutexException) { }
+  try {
+   WriteChecked(FilePath,Envelope,temporary=>{
+    string pending=File.ReadAllText(temporary);
+    if(lastRead==null)File.Move(temporary,FilePath,false);
+    else {
+     if(!File.Exists(FilePath))throw new ProjectConflictException(FilePath);
+     if(File.ReadAllText(FilePath)!=lastRead)throw new ProjectConflictException(FilePath);
+     // Replace requires an existing destination, so a concurrent deletion cannot recreate it.
+     File.Replace(temporary,FilePath,null);
+    }
+    lastRead=pending;
+   });
+  } finally {mutex.ReleaseMutex();}
+ }
+ public WorkspaceDocument SaveCopy(string root) {
+  var directory=Path.Combine(root,"Copy-"+Guid.NewGuid().ToString("N"));
+  Directory.CreateDirectory(directory);
+  var resources=Path.Combine(Path.GetDirectoryName(FilePath),"resources");
+  if(Directory.Exists(resources))CopyResources(resources,Path.Combine(directory,"resources"));
+  var copy=new WorkspaceDocument(Path.Combine(directory,"studio.json"),Envelope.DeepClone().AsObject());
+  copy.Save();
+  return copy;
+ }
  // Undo may restore an unfinished text edit; persistence validates the full document.
  public void Restore(JsonObject snapshot) {if(snapshot["schemaVersion"]?.GetValue<int>()!=1||snapshot["settings"] is not JsonObject)throw new InvalidDataException("Некорректный снимок проекта.");Envelope=(JsonObject)snapshot.DeepClone();}
- public static void WriteAtomic(string path,JsonNode document) {
+ public static void WriteAtomic(string path,JsonNode document)=>
+  WriteChecked(path,document,temporary=>File.Move(temporary,path,true));
+ static void WriteChecked(string path,JsonNode document,Action<string> commit) {
   var temporary=path+"."+Guid.NewGuid().ToString("N")+".tmp";
   try {
    using(var stream=new FileStream(temporary,FileMode.CreateNew,FileAccess.Write,FileShare.None)) {
     using(var writer=new Utf8JsonWriter(stream,new JsonWriterOptions{Indented=true}))document.WriteTo(writer);
     stream.Flush(true);
    }
-   File.Move(temporary,path,true);
+   commit(temporary);
   } finally {if(File.Exists(temporary))File.Delete(temporary);}
  }
  public static void CopyResources(string source,string target) {

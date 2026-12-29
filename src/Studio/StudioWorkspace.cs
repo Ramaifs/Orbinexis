@@ -46,8 +46,9 @@ public sealed partial class StudioWindow {
  Button deleteSubmenuButton;
  readonly WrapPanel editingToolbar=new(){IsEnabled=false};
  readonly TextBlock previewZoomLabel=new(){Text="100%",FontSize=12.5,FontWeight=FontWeights.Medium,VerticalAlignment=VerticalAlignment.Center,Margin=new Thickness(6,0,6,0),MinWidth=38,TextAlignment=TextAlignment.Center};
- ScrollViewer previewViewport;
+ ScrollViewer previewViewport,sectorInspectorScroll;
  ComboBox canvasMenuPicker,sectorHotkeyBox;
+ WrapPanel submenuBreadcrumbBar;
  TextBlock canvasHotkeyText,canvasStatusCount,canvasStatusConflict,sectorHotkeyStatus,inspectorAppearanceSource,inspectorUsageCount;
  Border canvasHotkeyChip,floatingZoomBar,floatingSectorBar,sectorHotkeyConflictBar;
  ContentControl sectorIconPreviewHost;
@@ -64,11 +65,37 @@ public sealed partial class StudioWindow {
   if(previewViewport!=null)previewViewport.Background=StudioTheme.DotGrid();
  }
  void SetPreviewZoom(double value) {
-  previewZoom=Math.Clamp(value,.6,1.5);
+  previewZoom=Math.Round(Math.Clamp(value,.45,1.5),2);
   preview.LayoutTransform=new ScaleTransform(previewZoom,previewZoom);
   previewZoomLabel.Text=$"{previewZoom:P0}";
   CenterPreviewViewport();
   Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Loaded,new Action(CenterPreviewViewport));
+ }
+ internal double ComputeFitZoom() {
+  if(previewViewport==null||previewContentBounds is not Rect bounds||bounds.Width<1||bounds.Height<1)return 1.0;
+  double vpW=previewViewport.ViewportWidth>16?previewViewport.ViewportWidth:previewViewport.ActualWidth;
+  double vpH=previewViewport.ViewportHeight>16?previewViewport.ViewportHeight:previewViewport.ActualHeight;
+  if(vpW<32||vpH<32)return 1.0;
+  double availW=Math.Max(64,vpW-28);
+  double availH=Math.Max(64,vpH-76);
+  double contentW=Math.Max(bounds.Width+24,1);
+  double contentH=Math.Max(bounds.Height+24,1);
+  double fit=Math.Min(availW/contentW,availH/contentH);
+  return Math.Round(Math.Clamp(fit,.45,1.5),2);
+ }
+ internal void FitPreviewToBounds() {
+  SetPreviewZoom(ComputeFitZoom());
+  if(previewViewport!=null&&previewContentBounds is Rect bounds&&previewZoom>1.01) {
+   previewViewport.UpdateLayout();
+   double vpW=previewViewport.ViewportWidth>16?previewViewport.ViewportWidth:previewViewport.ActualWidth;
+   double vpH=previewViewport.ViewportHeight>16?previewViewport.ViewportHeight:previewViewport.ActualHeight;
+   double cx=(bounds.Left+bounds.Width/2)*previewZoom;
+   double cy=(bounds.Top+bounds.Height/2)*previewZoom;
+   double maxX=Math.Max(0,preview.ActualWidth*previewZoom-vpW);
+   double maxY=Math.Max(0,preview.ActualHeight*previewZoom-vpH);
+   previewViewport.ScrollToHorizontalOffset(Math.Clamp(cx-vpW/2,0,maxX));
+   previewViewport.ScrollToVerticalOffset(Math.Clamp(cy-vpH/2,0,maxY));
+  }
  }
  void CenterPreviewViewport() {
   if(previewViewport==null)return;
@@ -211,6 +238,7 @@ public sealed partial class StudioWindow {
   canvasTopBar.ColumnDefinitions.Add(new(){Width=GridLength.Auto});
   canvasTopBar.RowDefinitions.Add(new(){Height=GridLength.Auto});
   canvasTopBar.RowDefinitions.Add(new(){Height=GridLength.Auto});
+  canvasTopBar.RowDefinitions.Add(new(){Height=GridLength.Auto});
   var modeGroup=new WrapPanel{VerticalAlignment=VerticalAlignment.Center};
   var modeCard=new Border{Child=modeGroup,CornerRadius=new CornerRadius(8),BorderThickness=new Thickness(1),Padding=new Thickness(2),VerticalAlignment=VerticalAlignment.Center,HorizontalAlignment=HorizontalAlignment.Right};
   modeCard.SetResourceReference(Border.BackgroundProperty,"OrbitSurface");
@@ -232,11 +260,15 @@ public sealed partial class StudioWindow {
   canvasHotkeyChip.SetResourceReference(Border.BorderBrushProperty,"OrbitStroke");
   canvasMenuRow.Children.Add(canvasHotkeyChip);
   Grid.SetColumn(canvasMenuRow,0);canvasTopBar.Children.Add(canvasMenuRow);
+  submenuBreadcrumbBar=new WrapPanel{Margin=new Thickness(0,6,0,0),VerticalAlignment=VerticalAlignment.Center,Visibility=Visibility.Collapsed};
+  Grid.SetRow(submenuBreadcrumbBar,2);Grid.SetColumnSpan(submenuBreadcrumbBar,2);
+  canvasTopBar.Children.Add(submenuBreadcrumbBar);
   DockPanel.SetDock(canvasTopBar,Dock.Top);center.Children.Add(canvasTopBar);
 
   // Compact bottom status line inside canvas card (sector counts + hotkey conflict state).
   var canvasStatusRow=new DockPanel{Margin=new Thickness(12,4,12,8)};
-  canvasStatusConflict=new TextBlock{FontSize=11.5,VerticalAlignment=VerticalAlignment.Center,HorizontalAlignment=HorizontalAlignment.Right,TextTrimming=TextTrimming.CharacterEllipsis};
+  canvasStatusConflict=new TextBlock{FontSize=11.5,VerticalAlignment=VerticalAlignment.Center,HorizontalAlignment=HorizontalAlignment.Right,TextTrimming=TextTrimming.CharacterEllipsis,Cursor=Cursors.Hand};
+  canvasStatusConflict.MouseLeftButtonUp+=(_,_)=>Guard(ShowHotkeyConflictsDialog);
   DockPanel.SetDock(canvasStatusConflict,Dock.Right);canvasStatusRow.Children.Add(canvasStatusConflict);
   canvasStatusCount=new TextBlock{FontSize=11.5,VerticalAlignment=VerticalAlignment.Center,TextTrimming=TextTrimming.CharacterEllipsis};
   canvasStatusCount.SetResourceReference(TextBlock.ForegroundProperty,"OrbitMuted");
@@ -262,6 +294,7 @@ public sealed partial class StudioWindow {
   Command(sectorTools,"←",()=>MoveSelected(-1)).ToolTip="Переместить выбранный сектор назад";
   Command(sectorTools,"→",()=>MoveSelected(1)).ToolTip="Переместить выбранный сектор вперёд";
   Command(sectorTools,"Перенести или обменять…",EditSectorTransfer);
+  Command(sectorTools,"Групповая правка…",OpenGroupSectorEditDialog);
   Command(sectorTools,"+ Подменю",()=>Edit(menu=>MenuEditing.CreateSubmenu(menus.Current.Key,menu,SelectedSector())));
   Command(sectorTools,"Открыть подменю",OpenSelectedSubmenu);
   deleteSubmenuButton=Command(sectorTools,"Удалить подменю",DeleteSubmenu);deleteSubmenuButton.IsEnabled=false;
@@ -354,11 +387,15 @@ public sealed partial class StudioWindow {
   zoomIn.ToolTip="Увеличить масштаб";AutomationProperties.SetName(zoomIn,"Увеличить масштаб");
   var zoomSep=new Border{Width=1,Height=16,Margin=new Thickness(3,0,4,0),VerticalAlignment=VerticalAlignment.Center};
   zoomSep.SetResourceReference(Border.BackgroundProperty,"OrbitStroke");zoomRow.Children.Add(zoomSep);
-  var fitBtn=Command(zoomRow,"",()=>SetPreviewZoom(1));
-  fitBtn.SetResourceReference(StyleProperty,"OrbitGhostButton");fitBtn.MinWidth=28;fitBtn.MinHeight=28;fitBtn.Padding=new Thickness(6,2,6,2);fitBtn.Margin=new Thickness(0);
+  var fitBtn=Command(zoomRow,"",FitPreviewToBounds);
+  fitBtn.SetResourceReference(StyleProperty,"OrbitGhostButton");fitBtn.MinWidth=28;fitBtn.MinHeight=28;fitBtn.Padding=new Thickness(6,2,6,2);fitBtn.Margin=new Thickness(0,0,2,0);
   fitBtn.Content=SvgGlyph("M4 9 V4 H9 M15 4 H20 V9 M20 15 V20 H15 M9 20 H4 V15",14,null);
-  fitBtn.ToolTip="Подогнать · показать все секторы (100%)";
+  fitBtn.ToolTip="Подогнать масштаб под все видимые секторы";
   AutomationProperties.SetName(fitBtn,"Подогнать");
+  var resetZoomBtn=Command(zoomRow,"100%",()=>SetPreviewZoom(1));
+  resetZoomBtn.SetResourceReference(StyleProperty,"OrbitGhostButton");resetZoomBtn.MinWidth=38;resetZoomBtn.MinHeight=28;resetZoomBtn.Padding=new Thickness(6,2,6,2);resetZoomBtn.Margin=new Thickness(0);resetZoomBtn.FontSize=11.5;
+  resetZoomBtn.ToolTip="Сбросить масштаб до 100%";
+  AutomationProperties.SetName(resetZoomBtn,"Сбросить масштаб 100%");
   floatingZoomBar=new Border{
    Child=zoomRow,CornerRadius=new CornerRadius(10),BorderThickness=new Thickness(1),
    Padding=new Thickness(4,3,4,3),HorizontalAlignment=HorizontalAlignment.Left,VerticalAlignment=VerticalAlignment.Bottom,
@@ -837,7 +874,8 @@ public sealed partial class StudioWindow {
    inspectorFooterBar.Visibility=propertyTabs.SelectedIndex==0?Visibility.Visible:Visibility.Collapsed;
   };
   inspector.Margin=new Thickness(6,2,14,10);
-  propertyTabs.Items.Add(new TabItem{Header="Сектор",Content=InspectorScroll(inspector)});
+  sectorInspectorScroll=InspectorScroll(inspector);
+  propertyTabs.Items.Add(new TabItem{Header="Сектор",Content=sectorInspectorScroll});
   var menuFields=new StackPanel{Margin=new Thickness(6,2,14,10)};
   propertyTabs.Items.Add(new TabItem{Header="Меню",Content=InspectorScroll(menuFields)});
   menuFields.SetBinding(IsEnabledProperty,new System.Windows.Data.Binding("IsEnabled"){Source=inspector});
@@ -850,6 +888,8 @@ public sealed partial class StudioWindow {
   menuConflictPanel.Children.Add(menuConflictText);
   var pickFreeBtn=Command(menuConflictPanel,"Подобрать свободное",PickFreeMenuHotkey);
   System.Windows.Automation.AutomationProperties.SetName(pickFreeBtn,"Подобрать свободное сочетание меню");
+  var allConflictsBtn=Command(menuConflictPanel,"Все конфликты…",ShowHotkeyConflictsDialog);
+  allConflictsBtn.SetResourceReference(StyleProperty,"OrbitGhostButton");
   menuFields.Children.Add(menuConflictPanel);
   mode.ItemsSource=modes;Field(menuFields,"Способ выбора",mode);
   var menuFeatures=new WrapPanel{Margin=new Thickness(0,12,0,0)};menuFields.Children.Add(menuFeatures);
@@ -1283,7 +1323,281 @@ public sealed partial class StudioWindow {
   return index>0&&index<SettingsDocument.Array(menu.Key,"pieMenus").Count?index:-1;
  }
  void OpenSelectedSubmenu() {
-  if(menus.Current is MenuChoice menu)menus.Follow(SelectedSubmenu());
+  if(menus.Current is MenuChoice menu)
+   menus.Follow(SelectedSubmenu(),Math.Max(0,sectors.SelectedIndex),previewZoom,sectorInspectorScroll?.VerticalOffset??0);
+ }
+ void RefreshSubmenuBreadcrumb() {
+  if(submenuBreadcrumbBar==null)return;
+  submenuBreadcrumbBar.Children.Clear();
+  if(menus.Current==null||!menus.CanReturn) {
+   submenuBreadcrumbBar.Visibility=Visibility.Collapsed;
+   return;
+  }
+  var backBtn=Command(submenuBreadcrumbBar,"← Назад",()=>menus.ReturnToParent());
+  backBtn.SetResourceReference(StyleProperty,"OrbitGhostButton");
+  backBtn.MinHeight=24;backBtn.Padding=new Thickness(7,2,7,2);backBtn.Margin=new Thickness(0,0,6,2);backBtn.FontSize=11.5;
+  AutomationProperties.SetName(backBtn,"Вернуться в родительское меню");
+  var path=menus.BreadcrumbPath();
+  for(int i=0;i<path.Count;i++) {
+   if(i>0) {
+    var sep=new TextBlock{Text="›",FontSize=12,Margin=new Thickness(2,0,4,2),VerticalAlignment=VerticalAlignment.Center};
+    sep.SetResourceReference(TextBlock.ForegroundProperty,"OrbitMuted");
+    submenuBreadcrumbBar.Children.Add(sep);
+   }
+   bool isLast=i==path.Count-1;
+   var (menuIdx,menuTitle)=path[i];
+   if(isLast) {
+    var currentChip=new TextBlock{Text=menuTitle,FontSize=12,FontWeight=FontWeights.SemiBold,VerticalAlignment=VerticalAlignment.Center,Margin=new Thickness(2,0,2,2)};
+    currentChip.SetResourceReference(TextBlock.ForegroundProperty,"OrbitText");
+    submenuBreadcrumbBar.Children.Add(currentChip);
+   } else {
+    int targetIdx=menuIdx;
+    var crumbBtn=Command(submenuBreadcrumbBar,menuTitle,()=>menus.JumpToBreadcrumb(targetIdx));
+    crumbBtn.SetResourceReference(StyleProperty,"OrbitGhostButton");
+    crumbBtn.MinHeight=24;crumbBtn.Padding=new Thickness(6,2,6,2);crumbBtn.Margin=new Thickness(0,0,2,2);crumbBtn.FontSize=11.5;
+    AutomationProperties.SetName(crumbBtn,"Перейти в меню "+menuTitle);
+   }
+  }
+  submenuBreadcrumbBar.Visibility=Visibility.Visible;
+ }
+ void OpenGroupSectorEditDialog() {
+  if(document==null||menus.Current is not MenuChoice current)return;
+  var functions=SettingsDocument.Array(current.Menu,"functions");
+  if(functions.Count<=1){status.Text="В этом меню нет внешних секторов для групповой правки.";return;}
+  var dialog=CatalogWindow("Групповая правка секторов",600,620);
+  StudioTheme.Apply(dialog);
+  var root=new DockPanel{Margin=new Thickness(18)};dialog.Content=root;
+  var headerStack=new StackPanel{Margin=new Thickness(0,0,0,10)};
+  headerStack.Children.Add(new TextBlock{Text="Групповая правка секторов",FontSize=20,FontWeight=FontWeights.SemiBold});
+  var sub=new TextBlock{Text="Изменения применятся ко всем выбранным секторам одним шагом — отмена по Ctrl+Z вернёт всё сразу.",FontSize=12,TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,3,0,0)};
+  sub.SetResourceReference(TextBlock.ForegroundProperty,"OrbitMuted");
+  headerStack.Children.Add(sub);
+  DockPanel.SetDock(headerStack,Dock.Top);root.Children.Add(headerStack);
+
+  var footer=new DockPanel{Margin=new Thickness(0,12,0,0)};
+  var errorText=new TextBlock{FontSize=12,VerticalAlignment=VerticalAlignment.Center,TextWrapping=TextWrapping.Wrap};
+  errorText.SetResourceReference(TextBlock.ForegroundProperty,"OrbitError");
+  var btns=new WrapPanel{HorizontalAlignment=HorizontalAlignment.Right};
+  DockPanel.SetDock(btns,Dock.Right);footer.Children.Add(btns);footer.Children.Add(errorText);
+  DockPanel.SetDock(footer,Dock.Bottom);root.Children.Add(footer);
+
+  var body=new StackPanel();
+  root.Children.Add(InspectorScroll(body));
+
+  // Sector multi-select list with inherited vs local indicators
+  var selectRow=new DockPanel{Margin=new Thickness(0,0,0,6)};
+  var selectTools=new StackPanel{Orientation=Orientation.Horizontal};
+  DockPanel.SetDock(selectTools,Dock.Right);selectRow.Children.Add(selectTools);
+  selectRow.Children.Add(new TextBlock{Text="Выберите секторы",FontWeight=FontWeights.SemiBold,VerticalAlignment=VerticalAlignment.Center});
+  body.Children.Add(selectRow);
+  var checks=new List<(int Index,CheckBox Box)>();
+  var sectorListPanel=new StackPanel();
+  for(int i=1;i<functions.Count;i++) {
+   var node=functions[i].AsObject();
+   string cap=node["label"]?.ToString();
+   if(string.IsNullOrWhiteSpace(cap))cap=$"Сектор {i}";
+   string colorTag=MenuAppearance.HasSectorColor(node)?$"цвет: свой ({node["cardColor"]})":"цвет: от меню";
+   string sizeTag=node["icon"]?["size"] is JsonNode sz?$"иконка: {sz} px (свой)":"иконка: по умолчанию";
+   string fileTag=node["icon"]?["filePath"]?.ToString() is {Length:>0} fp?System.IO.Path.GetFileName(fp):"без иконки";
+   var cb=new CheckBox{
+    Content=$"{i}. {cap}  ·  {colorTag}  ·  {sizeTag}  ·  {fileTag}",
+    IsChecked=i==sectors.SelectedIndex||sectors.SelectedIndex<=0,
+    Margin=new Thickness(0,3,0,3)
+   };
+   checks.Add((i,cb));
+   sectorListPanel.Children.Add(cb);
+  }
+  Command(selectTools,"Выбрать все",()=>{foreach(var c in checks)c.Box.IsChecked=true;}).SetResourceReference(StyleProperty,"OrbitGhostButton");
+  Command(selectTools,"Снять выбор",()=>{foreach(var c in checks)c.Box.IsChecked=false;}).SetResourceReference(StyleProperty,"OrbitGhostButton");
+  var listCard=Card(sectorListPanel,"OrbitCanvas");listCard.Padding=new Thickness(12,8,12,8);listCard.Margin=new Thickness(0,0,0,12);
+  body.Children.Add(listCard);
+
+  // Batch fields
+  var fieldsPanel=new StackPanel();
+  var changeIcon=new CheckBox{Content="Изменить иконку",Margin=new Thickness(0,4,0,4)};
+  var iconMode=new ComboBox{ItemsSource=new[]{"Указать путь к иконке","Очистить иконку"},SelectedIndex=0,IsEnabled=false,Margin=new Thickness(20,0,0,4)};
+  var iconPathRow=new DockPanel{Margin=new Thickness(20,0,0,8),IsEnabled=false};
+  var iconPathBox=new TextBox{Text=sectors.SelectedItem is Sector sel?sel.Node["icon"]?["filePath"]?.ToString()??"":"Orbinexis/Файлы и текст/Папка.png"};
+  var browseIconBtn=Command(iconPathRow,"Выбрать файл…",()=>{
+   var picker=new Microsoft.Win32.OpenFileDialog{Filter="Иконки PNG|*.png"};
+   string projIcons=System.IO.Path.Combine(System.IO.Path.GetDirectoryName(document.FilePath),"resources","icons");
+   if(System.IO.Directory.Exists(projIcons))picker.InitialDirectory=projIcons;
+   if(picker.ShowDialog(dialog)==true) {
+    iconPathBox.Text=IconImport.Copy(picker.FileName,projIcons);
+   }
+  });
+  DockPanel.SetDock(browseIconBtn,Dock.Right);iconPathRow.Children.Add(iconPathBox);
+  void SyncIconControls(){bool on=changeIcon.IsChecked==true;iconMode.IsEnabled=on;iconPathRow.IsEnabled=on&&iconMode.SelectedIndex==0;}
+  changeIcon.Checked+=(_,_)=>SyncIconControls();changeIcon.Unchecked+=(_,_)=>SyncIconControls();
+  iconMode.SelectionChanged+=(_,_)=>SyncIconControls();
+  fieldsPanel.Children.Add(changeIcon);fieldsPanel.Children.Add(iconMode);fieldsPanel.Children.Add(iconPathRow);
+
+  var changeSize=new CheckBox{Content="Изменить размер иконки (12–32 px)",Margin=new Thickness(0,4,0,4)};
+  var sizeMode=new ComboBox{ItemsSource=new[]{"Задать размер","Сбросить к значению по умолчанию"},SelectedIndex=0,IsEnabled=false,Margin=new Thickness(20,0,0,4)};
+  var sizeBox=new TextBox{Text="24",Width=90,HorizontalAlignment=HorizontalAlignment.Left,IsEnabled=false,Margin=new Thickness(20,0,0,8)};
+  void SyncSizeControls(){bool on=changeSize.IsChecked==true;sizeMode.IsEnabled=on;sizeBox.IsEnabled=on&&sizeMode.SelectedIndex==0;}
+  changeSize.Checked+=(_,_)=>SyncSizeControls();changeSize.Unchecked+=(_,_)=>SyncSizeControls();
+  sizeMode.SelectionChanged+=(_,_)=>SyncSizeControls();
+  fieldsPanel.Children.Add(changeSize);fieldsPanel.Children.Add(sizeMode);fieldsPanel.Children.Add(sizeBox);
+
+  var changeColor=new CheckBox{Content="Изменить цвет карточки",Margin=new Thickness(0,4,0,4)};
+  var colorMode=new ComboBox{ItemsSource=new[]{"Задать свой цвет (#RRGGBB)","Сбросить (наследовать от меню)"},SelectedIndex=0,IsEnabled=false,Margin=new Thickness(20,0,0,4)};
+  var colorRow=new WrapPanel{Margin=new Thickness(20,0,0,6),IsEnabled=false};
+  var colorBox=new TextBox{Text="#AF9BFF",Width=105,Margin=new Thickness(0,0,8,4)};
+  colorRow.Children.Add(colorBox);
+  foreach(string hex in new[]{"#AF9BFF","#58B6FF","#51C796","#9BEA42","#FFBD59","#F07592","#FF6B6B"}) {
+   string c=hex;
+   var dot=new Button{Content=new Ellipse{Width=14,Height=14,Fill=StudioTheme.Brush(c)},Width=24,Height=24,MinWidth=24,MinHeight=24,Padding=new Thickness(2),Margin=new Thickness(0,0,4,4),ToolTip=c};
+   dot.Click+=(_,_)=>colorBox.Text=c;
+   colorRow.Children.Add(dot);
+  }
+  void SyncColorControls(){bool on=changeColor.IsChecked==true;colorMode.IsEnabled=on;colorRow.IsEnabled=on&&colorMode.SelectedIndex==0;}
+  changeColor.Checked+=(_,_)=>SyncColorControls();changeColor.Unchecked+=(_,_)=>SyncColorControls();
+  colorMode.SelectionChanged+=(_,_)=>SyncColorControls();
+  fieldsPanel.Children.Add(changeColor);fieldsPanel.Children.Add(colorMode);fieldsPanel.Children.Add(colorRow);
+
+  var fieldsCard=Card(fieldsPanel,"OrbitSurface");fieldsCard.Padding=new Thickness(14);
+  body.Children.Add(fieldsCard);
+
+  Command(btns,"Отмена",()=>dialog.DialogResult=false).IsCancel=true;
+  var applyBtn=Command(btns,"Применить",()=>{
+   var selectedIndices=checks.Where(c=>c.Box.IsChecked==true).Select(c=>c.Index).ToList();
+   if(selectedIndices.Count==0){errorText.Text="Выберите хотя бы один сектор.";return;}
+   if(changeIcon.IsChecked!=true&&changeSize.IsChecked!=true&&changeColor.IsChecked!=true){errorText.Text="Отметьте хотя бы один параметр для изменения.";return;}
+   string iconPath=null;bool clearIcon=false;
+   if(changeIcon.IsChecked==true) {
+    if(iconMode.SelectedIndex==1)clearIcon=true;
+    else {
+     iconPath=iconPathBox.Text.Trim();
+     if(!IconFiles.Safe(iconPath)){errorText.Text="Укажите корректный путь к PNG-иконке.";return;}
+    }
+   }
+   int? iconSz=null;bool resetSz=false;
+   if(changeSize.IsChecked==true) {
+    if(sizeMode.SelectedIndex==1)resetSz=true;
+    else {
+     if(!int.TryParse(sizeBox.Text.Trim(),out int parsed)||parsed is <12 or >32){errorText.Text="Размер иконки должен быть от 12 до 32 px.";return;}
+     iconSz=parsed;
+    }
+   }
+   string colorHex=null;bool resetColor=false;
+   if(changeColor.IsChecked==true) {
+    if(colorMode.SelectedIndex==1)resetColor=true;
+    else {
+     colorHex=colorBox.Text.Trim();
+     if(!MenuAppearance.Color(colorHex)){errorText.Text="Цвет задаётся в формате #RRGGBB.";return;}
+    }
+   }
+   int keepSector=Math.Max(0,sectors.SelectedIndex);
+   int updated=0;
+   Edit(menu=>updated=MenuEditing.ApplyBatch(menu,selectedIndices,iconPath,clearIcon,iconSz,resetSz,colorHex,resetColor));
+   if(sectors.Items.Count>0)sectors.SelectedIndex=Math.Clamp(keepSector,0,sectors.Items.Count-1);
+   status.Text=$"Групповая правка применена к {updated} секторам (Ctrl+Z отменяет целиком).";
+   dialog.DialogResult=true;
+  });
+  applyBtn.SetResourceReference(StyleProperty,"OrbitPrimaryButton");
+  applyBtn.IsDefault=true;
+  dialog.ShowDialog();
+ }
+ void ShowHotkeyConflictsDialog() {
+  if(document==null)return;
+  var dialog=CatalogWindow("Таблица конфликтов горячих клавиш",760,560);
+  StudioTheme.Apply(dialog);
+  var root=new DockPanel{Margin=new Thickness(20)};dialog.Content=root;
+  var head=new StackPanel{Margin=new Thickness(0,0,0,12)};
+  head.Children.Add(new TextBlock{Text="Конфликты горячих клавиш",FontSize=22,FontWeight=FontWeights.SemiBold});
+  var sub=new TextBlock{Text="Единая проверка меню, клавиш включения профилей, жестов и переводчика.",FontSize=12.5,TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,3,0,0)};
+  sub.SetResourceReference(TextBlock.ForegroundProperty,"OrbitMuted");
+  head.Children.Add(sub);
+  DockPanel.SetDock(head,Dock.Top);root.Children.Add(head);
+
+  var foot=new DockPanel{Margin=new Thickness(0,12,0,0)};
+  var note=new TextBlock{FontSize=12,VerticalAlignment=VerticalAlignment.Center,TextWrapping=TextWrapping.Wrap};
+  note.SetResourceReference(TextBlock.ForegroundProperty,"OrbitMuted");
+  var closeWrap=new WrapPanel{HorizontalAlignment=HorizontalAlignment.Right};
+  DockPanel.SetDock(closeWrap,Dock.Right);foot.Children.Add(closeWrap);foot.Children.Add(note);
+  Command(closeWrap,"Закрыть",()=>dialog.Close()).IsCancel=true;
+  DockPanel.SetDock(foot,Dock.Bottom);root.Children.Add(foot);
+
+  var listPanel=new StackPanel();
+  root.Children.Add(InspectorScroll(listPanel));
+
+  void JumpToBinding(HotkeyBinding binding) {
+   dialog.Close();
+   if(binding.Kind==HotkeySourceKind.Menu&&binding.ProfileIndex>=0&&binding.KeyIndex>=0) {
+    var profiles=SettingsDocument.Array(document.Settings,"appProfiles");
+    if(binding.ProfileIndex<profiles.Count) {
+     var keys=SettingsDocument.Array(profiles[binding.ProfileIndex],"pieKeys");
+     if(binding.KeyIndex<keys.Count) {
+      Navigate(StudioPage.Menus);
+      menus.Open(keys[binding.KeyIndex].AsObject(),0);
+      propertyTabs.SelectedIndex=1;
+     }
+    }
+   } else if(binding.Kind==HotkeySourceKind.ProfileEnableKey) {
+    Navigate(StudioPage.Profiles);
+   } else if(binding.Kind==HotkeySourceKind.Gesture) {
+    macroTabIndex=1;Navigate(StudioPage.Macros);
+   } else if(binding.Kind==HotkeySourceKind.Translator) {
+    Navigate(StudioPage.Modules);
+   }
+  }
+
+  void Rebuild() {
+   listPanel.Children.Clear();
+   var tr=StudioPreferences.Current.Translator;
+   var conflicts=HotkeyConflicts.FindConflicts(document.Settings,tr);
+   if(conflicts.Count==0) {
+    note.Text="Все активные сочетания свободны.";
+    var ok=new TextBlock{Text="✓ Конфликтов горячих клавиш между меню, профилями, жестами и переводчиком не найдено.",FontSize=14,FontWeight=FontWeights.Medium,TextWrapping=TextWrapping.Wrap,Margin=new Thickness(4,12,4,12)};
+    ok.SetResourceReference(TextBlock.ForegroundProperty,"OrbitHomeStatusOk");
+    listPanel.Children.Add(ok);
+    return;
+   }
+   note.Text=$"Найдено конфликтов: {conflicts.Count}. Нажмите на любую команду, чтобы перейти к её настройке.";
+   foreach(var conflict in conflicts) {
+    var box=new StackPanel();
+    var topRow=new DockPanel{Margin=new Thickness(0,0,0,6)};
+    var badge=Card(new TextBlock{Text=conflict.First.DisplayHotkey,FontFamily=new FontFamily("Consolas"),FontSize=12,FontWeight=FontWeights.SemiBold},"OrbitControl");
+    badge.Padding=new Thickness(8,3,8,3);badge.CornerRadius=new CornerRadius(6);
+    DockPanel.SetDock(badge,Dock.Right);topRow.Children.Add(badge);
+    var sev=new TextBlock{Text=(conflict.Severity=="Ошибка"?"⚠ Ошибка: ":"ℹ Пересечение: ")+conflict.Explanation,FontWeight=FontWeights.SemiBold,TextWrapping=TextWrapping.Wrap,VerticalAlignment=VerticalAlignment.Center};
+    sev.SetResourceReference(TextBlock.ForegroundProperty,conflict.Severity=="Ошибка"?"OrbitError":"OrbitHomeStatusWarning");
+    topRow.Children.Add(sev);
+    box.Children.Add(topRow);
+
+    var pair=new TextBlock{Text=$"1) {conflict.First.Title} ({conflict.First.Scope})\n2) {conflict.Second.Title} ({conflict.Second.Scope})",FontSize=12.5,TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,0,0,8)};
+    box.Children.Add(pair);
+
+    var actionsRow=new WrapPanel();
+    var b1=Command(actionsRow,$"Перейти к 1-й ({conflict.First.Scope})",()=>JumpToBinding(conflict.First));
+    b1.SetResourceReference(StyleProperty,"OrbitGhostButton");
+    var b2=Command(actionsRow,$"Перейти ко 2-й ({conflict.Second.Scope})",()=>JumpToBinding(conflict.Second));
+    b2.SetResourceReference(StyleProperty,"OrbitGhostButton");
+    var menuTarget=conflict.First.Kind==HotkeySourceKind.Menu?conflict.First:conflict.Second.Kind==HotkeySourceKind.Menu?conflict.Second:null;
+    if(menuTarget!=null) {
+     string suggestion=HotkeyConflicts.SuggestFreeAhkHotkey(document.Settings,tr,menuTarget);
+     if(suggestion!=null) {
+      var fixBtn=Command(actionsRow,$"Заменить меню на {HotkeyText.Display(suggestion)}",()=>{
+       if(!HotkeyConflicts.IsHotkeyFree(document.Settings,StudioPreferences.Current.Translator,suggestion,menuTarget)) {
+        note.Text="Сочетание уже занято. Повторите проверку.";Rebuild();return;
+       }
+       var profiles=SettingsDocument.Array(document.Settings,"appProfiles");
+       var keyObj=SettingsDocument.Array(profiles[menuTarget.ProfileIndex],"pieKeys")[menuTarget.KeyIndex].AsObject();
+       Edit(_=>keyObj["hotkey"]=suggestion);
+       status.Text=$"Сочетание «{keyObj["name"]}» заменено на {HotkeyText.Display(suggestion)}.";
+       Rebuild();
+      });
+      fixBtn.SetResourceReference(StyleProperty,"OrbitPrimaryButton");
+     }
+    }
+    box.Children.Add(actionsRow);
+    var card=Card(box,"OrbitSurface");card.Padding=new Thickness(14);card.Margin=new Thickness(0,0,0,10);
+    listPanel.Children.Add(card);
+   }
+  }
+  Rebuild();
+  dialog.ShowDialog();
  }
  Button Command(Panel panel,string title,Action handler){var button=new Button{Content=title,Margin=new Thickness(0,0,6,6),HorizontalContentAlignment=HorizontalAlignment.Left};button.Click+=(_,_)=>Guard(handler);panel.Children.Add(button);return button;}
  static Border Card(UIElement content,string token) {

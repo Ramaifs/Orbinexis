@@ -60,6 +60,7 @@ internal sealed partial class TranslatorRuntime : IDisposable {
  TranslatorImagePayload lastImagePayload;
  byte[] lastTranslatedImageBytes;
  TranslatorOcrBlock[] lastImageBlocks=[];
+ ScreenTranslatedBlock[] lastImageRendered=[];
  string lastAutoPastedImageHash;
  string imageSourceText;
  string imageDetectedLanguage;
@@ -67,6 +68,8 @@ internal sealed partial class TranslatorRuntime : IDisposable {
  TranslatorTone imageTone;
  ScreenCaptureResult lastScreenCapture;
  TranslatorOcrBlock[] lastScreenBlocks=[];
+ ScreenTranslatedBlock[] lastScreenRendered=[];
+ int[] lastScreenFailedIndices=[];
  bool lastScreenWasRegion;
  string screenDetectedLanguage;
  TranslatorPair? screenActivePair;
@@ -119,15 +122,18 @@ internal sealed partial class TranslatorRuntime : IDisposable {
    if(closed||IsAnyTranslatorWindowVisible()||pending!=null||imagePending!=null||screenPending!=null)return;
    ReleaseIdleMemory();
   };
-  ownerWatch=new(DispatcherPriority.Background,dispatcher){Interval=TimeSpan.FromSeconds(5)};
+  ownerWatch=new(DispatcherPriority.Background,dispatcher){Interval=TimeSpan.FromSeconds(1)};
   var cleared=OcrPackages.CacheStamp;
+  string clearedToken=OcrPackages.ReadCacheToken();
   ownerWatch.Tick+=(_,_)=>{
    var stamp=OcrPackages.CacheStamp;
-   if(stamp!=cleared){
-    cleared=stamp;
+   string token=OcrPackages.ReadCacheToken();
+   if(stamp!=cleared||(!string.IsNullOrEmpty(token)&&token!=clearedToken)){
+    cleared=stamp;clearedToken=token;
     TranslationEngine.ClearCache();
     firefox?.ClearCache();reserve?.ClearCache();
     translations.Clear();imageTranslations.Clear();
+    OcrPackages.WriteCacheAck(token);
    }
    try {if(owner==null||owner.HasExited)Application.Current?.Shutdown();}
    catch(Exception){Application.Current?.Shutdown();}
@@ -471,7 +477,10 @@ internal sealed partial class TranslatorRuntime : IDisposable {
   if(overlay!=null)return overlay;
   overlay=new TranslatorOverlay(Apply,()=>Dismiss(true),Tone,OpenSettings,Retry,Expand,Collapse,Regenerate,
    ToggleLanguagePopover,SwapLanguages,EditSource,SpeakOverlayResult,SpeakOverlaySource,OpenImageTranslator);
-  overlay.VariantChosen+=value=>result=translations[attemptedTone]=value;
+  overlay.VariantChosen+=value=>{
+   result=translations[attemptedTone]=value;
+   if(active?.Text is {Length:>0} src)history.UpdateLatestTranslation(src,FormatLanguageCaption(activePair,detectedLanguage),value);
+  };
   overlay.ConfigureExtras(
    (word,answer)=>TranslationLibrary.SaveQuick(word,answer,"",FormatLanguageCaption(activePair,detectedLanguage)),
    ()=>history.Items,
@@ -520,16 +529,18 @@ internal sealed partial class TranslatorRuntime : IDisposable {
    window.Present(input.Anchor,LanguageCaption(),provider,source,text,activeLayout,hasResult,hasResult&&canReplace,
     supportedTones,tone,translations,busy,retry,errorActions,canRegenerate,CanSwap(),options.TextSize,options.OverlayTheme,options.ShowOriginal,
     TranslatorSpeech.EngineCaption(options.Provider),string.IsNullOrWhiteSpace(options.ImageKey)?"Ctrl + Shift + E":options.ImageKey);
-  void ShowResult(string translated,TranslatorSynonymGroup[] synonyms=null,long elapsedMs=0,bool fromCache=false,bool fromFallback=false) {
+  void ShowResult(string translated,TranslatorSynonymGroup[] synonyms=null,long elapsedMs=0,bool fromCache=false,bool fromFallback=false,long browserStartupMs=0,long serviceLatencyMs=0) {
    result=translations[tone]=translated;
    Present(result,true);
-   string badge=fromFallback?$"Google Translate · Браузер (резерв) · {elapsedMs/1000.0:F1} с":
-    fromCache?$"{provider} · Кэш (<1 мс)":
-    elapsedMs>0?$"{provider} · {elapsedMs} мс":provider;
+   long svcMs=serviceLatencyMs>0?serviceLatencyMs:elapsedMs;
+   string badge=fromCache?$"{provider} · Кэш (<1 мс)":
+    fromFallback?(browserStartupMs>150?$"Google · Браузер (резерв) · старт {browserStartupMs/1000.0:F1} с · сервис {svcMs} мс":$"Google · Браузер (резерв) · {svcMs} мс"):
+    browserStartupMs>150?$"{provider} · старт браузера {browserStartupMs/1000.0:F1} с · сервис {svcMs} мс":
+    svcMs>0?$"{provider} · {svcMs} мс":provider;
    bool saved=TranslationLibrary.IsSavedQuick(input.Text,translated);
    if(!fromCache||synonyms!=null)variants=synonyms;
    window.SetTranslationExtras(synonyms,badge,saved);
-   history.Record(input.Text,translated,LanguageCaption(),provider,fromCache?0:elapsedMs);
+   history.Record(input.Text,translated,LanguageCaption(),provider,fromCache?0:svcMs);
   }
   try {
    var pair=activePair??=TranslatorLanguages.Resolve(options,input.Text);
@@ -552,7 +563,7 @@ internal sealed partial class TranslatorRuntime : IDisposable {
    }
    if(connection.LastError!=null)WriteConnection(connection=connection with {LastError=null});
    detectedLanguage=translated.SourceLanguage;
-   ShowResult(translated.Text,translated.Synonyms,translated.ElapsedMs,translated.FromCache,translated.FromFallbackBrowser);
+   ShowResult(translated.Text,translated.Synonyms,translated.ElapsedMs,translated.FromCache,translated.FromFallbackBrowser,translated.BrowserStartupMs,translated.ServiceLatencyMs);
    if(input.Selection)SaveStatus(directory,"Перевод получен и показан в плашке.");
   }catch(OperationCanceledException)when(work.IsCancellationRequested){}
   catch(Exception error)when(error is InvalidDataException or IOException or InvalidOperationException or ArgumentException or
@@ -734,7 +745,9 @@ internal sealed partial class TranslatorRuntime : IDisposable {
     SpeakImageResult,
     CloseImageWindow);
    imageWindow.ConfigureExtras(SnipScreenToImageWindow,
-    (word,answer)=>TranslationLibrary.SaveQuick(word,answer,"",FormatLanguageCaption(imageActivePair,imageDetectedLanguage)));
+    (word,answer)=>TranslationLibrary.SaveQuick(word,answer,"",FormatLanguageCaption(imageActivePair,imageDetectedLanguage)),
+    RetryImageWithCandidateLanguage,
+    RetranslateSingleImageBlock);
   }
   imageTone=TranslatorLanguages.CoerceTone(options.Provider,options.DefaultTone);
   string provider=TranslatorService.Providers.FirstOrDefault(item=>item.Value==options.Provider).Caption??"Переводчик";
@@ -828,8 +841,10 @@ internal sealed partial class TranslatorRuntime : IDisposable {
     RetryScreenTranslation,
     CloseScreenOverlay);
    screenOverlay.ConfigureExtras(QuickTranslateScreenToAlt,ToggleScreenSeamless,options.ScreenSeamlessMode,options.ScreenBlockScale,options.ScreenPreventOverlap,options.ScreenSeamlessScale);
+   screenOverlay.SetRetryMissingHandler(RetryMissingScreenBlocks);
   }else {
    screenOverlay.ConfigureExtras(QuickTranslateScreenToAlt,ToggleScreenSeamless,options.ScreenSeamlessMode,options.ScreenBlockScale,options.ScreenPreventOverlap,options.ScreenSeamlessScale);
+   screenOverlay.SetRetryMissingHandler(RetryMissingScreenBlocks);
   }
   screenOverlay.OpenForCapture(capture,FormatLanguageCaption(screenActivePair,screenDetectedLanguage),
    CanSwapPair(screenActivePair,screenDetectedLanguage),options.ScreenFreezeFrame,
@@ -950,7 +965,7 @@ internal sealed partial class TranslatorRuntime : IDisposable {
    translateIndices.Add(i);
   }
 
-  var translatedByIndex=new Dictionary<int,string>(translateIndices.Count);
+  var translatedByIndex=new Dictionary<int,(string Text,bool Failed)>(translateIndices.Count);
   int alreadyTargetCount=blocks.Length-translateIndices.Count;
   bool mostlyTarget=(autoSkipTarget||cyrillicTarget)&&blocks.Length>0&&alreadyTargetCount>=Math.Max(1,(int)Math.Ceiling(blocks.Length*0.6));
   if(translateIndices.Count>0) {
@@ -959,23 +974,31 @@ internal sealed partial class TranslatorRuntime : IDisposable {
    var toSend=translateIndices.Select(i=>blocks[i].Text).ToArray();
    var answers=await TranslateMany(toSend,pair,tone,work.Token);
    if(!CurrentScreen(work))return;
-   if(!mostlyTarget)screenDetectedLanguage=answers.FirstOrDefault()?.SourceLanguage??screenDetectedLanguage;
+   if(!mostlyTarget)screenDetectedLanguage=answers.FirstOrDefault(a=>!string.IsNullOrWhiteSpace(a.SourceLanguage))?.SourceLanguage??screenDetectedLanguage;
    for(int j=0;j<translateIndices.Count;j++) {
     int origIdx=translateIndices[j];
-    string tr=j<answers.Length?answers[j].Text:null;
-    translatedByIndex[origIdx]=string.IsNullOrWhiteSpace(tr)?blocks[origIdx].Text:tr;
+    var ans=j<answers.Length?answers[j]:null;
+    bool failed=ans==null||ans.Failed||string.IsNullOrWhiteSpace(ans.Text);
+    translatedByIndex[origIdx]=(failed?"":ans.Text.Trim(),failed);
    }
   }
   if(mostlyTarget&&string.IsNullOrWhiteSpace(screenDetectedLanguage))screenDetectedLanguage=pair.To;
 
-  var rendered=new List<ScreenTranslatedBlock>(blocks.Length);
+  var rendered=new ScreenTranslatedBlock[blocks.Length];
+  var failedList=new List<int>();
   for(int i=0;i<blocks.Length;i++) {
-   string piece=translatedByIndex.TryGetValue(i,out string tr)?tr:blocks[i].Text;
-   rendered.Add(new(blocks[i],piece));
+   if(translatedByIndex.TryGetValue(i,out var entry)) {
+    if(entry.Failed)failedList.Add(i);
+    rendered[i]=new(blocks[i],entry.Failed?blocks[i].Text:entry.Text,entry.Failed);
+   } else {
+    rendered[i]=new(blocks[i],blocks[i].Text,false);
+   }
   }
+  lastScreenRendered=rendered;
+  lastScreenFailedIndices=failedList.ToArray();
   UpdateScreenHeader();
-  screenOverlay?.ShowBlocks(rendered.ToArray(),providerCaption,lastScreenWasRegion);
-  if(mostlyTarget) {
+  screenOverlay?.ShowBlocks(rendered,providerCaption,lastScreenWasRegion);
+  if(mostlyTarget&&failedList.Count==0) {
    screenQuickAltTarget=string.Equals(pair.To,"ru",StringComparison.OrdinalIgnoreCase)?"en":"ru";
    string targetCaption=string.Equals(pair.To,"ru",StringComparison.OrdinalIgnoreCase)?"русский язык":pair.To.ToUpperInvariant();
    string hint=translateIndices.Count==0
@@ -983,6 +1006,35 @@ internal sealed partial class TranslatorRuntime : IDisposable {
     :$"{providerCaption} · {blocks.Length} бл. · основной текст уже на {targetCaption}";
    screenOverlay?.ShowSameLanguageHint(hint,$"Перевести на {screenQuickAltTarget.ToUpperInvariant()}");
   }
+ }
+ async void RetryMissingScreenBlocks() {
+  if(lastScreenRendered.Length==0||lastScreenFailedIndices.Length==0)return;
+  screenPending?.Cancel();
+  var work=new CancellationTokenSource();
+  screenPending=work;
+  try {
+   string providerCaption=TranslatorService.Providers.FirstOrDefault(item=>item.Value==options.Provider).Caption??"Переводчик";
+   var pair=screenActivePair??TranslatorLanguages.Resolve(options,string.Join(" ",lastScreenFailedIndices.Select(i=>lastScreenRendered[i].Source.Text)));
+   var tone=TranslatorLanguages.CoerceTone(options.Provider,options.DefaultTone);
+   screenOverlay?.ShowBusy($"Повторяем {lastScreenFailedIndices.Length} пропущенных блоков…");
+   var toRetry=lastScreenFailedIndices.Select(i=>lastScreenRendered[i].Source.Text).ToArray();
+   var answers=await TranslateMany(toRetry,pair,tone,work.Token);
+   if(!CurrentScreen(work))return;
+   var updated=(ScreenTranslatedBlock[])lastScreenRendered.Clone();
+   var stillFailed=new List<int>();
+   for(int j=0;j<lastScreenFailedIndices.Length;j++) {
+    int idx=lastScreenFailedIndices[j];
+    var ans=j<answers.Length?answers[j]:null;
+    bool failed=ans==null||ans.Failed||string.IsNullOrWhiteSpace(ans.Text);
+    if(failed){stillFailed.Add(idx);updated[idx]=updated[idx] with {Failed=true};}
+    else updated[idx]=new(updated[idx].Source,ans.Text.Trim(),false);
+   }
+   lastScreenRendered=updated;
+   lastScreenFailedIndices=stillFailed.ToArray();
+   screenOverlay?.ShowBlocks(updated,providerCaption,lastScreenWasRegion);
+  }catch(OperationCanceledException)when(work.IsCancellationRequested){}
+  catch(Exception error){if(CurrentScreen(work))screenOverlay?.ShowError(error.Message,true);}
+  finally{if(ReferenceEquals(screenPending,work))screenPending=null;work.Dispose();}
  }
  bool CurrentScreen(CancellationTokenSource work)=>!closed&&!work.IsCancellationRequested&&ReferenceEquals(screenPending,work);
  void RetryImageTranslation() {
@@ -1050,17 +1102,16 @@ internal sealed partial class TranslatorRuntime : IDisposable {
     lastTranslatedImageBytes=googleImg?.TranslatedImage;
    }
 
-   // 3. Fast local OCR with layout blocks for batch translation & local in-image rendering.
+   // 3. Unified OCR routing consistent across file, clipboard, and screen capture.
    imageWindow?.ShowBusy($"Распознаём текст · {options.OcrEngine}…");
    TranslatorOcrLayoutResult layout=null;
    try {
-    bool local=check!=null||options.OcrEngine=="Windows"&&OcrPackages.Ready(preferredLang);
-    if(local) {
+    if(check!=null) {
      imageWindow?.ShowBusy("Распознаём текст · локальные языковые пакеты…");
-     try{layout=await TranslationLibrary.Ocr("Local",payload.Bytes,preferredLang,work.Token,true);}
-     catch(Exception)when(check==null&&!work.IsCancellationRequested){}
+     layout=await TranslationLibrary.Ocr("Local",payload.Bytes,preferredLang,work.Token,true);
+    } else {
+     layout=await Recognize(payload.Bytes,preferredLang,work.Token,true);
     }
-    if(layout==null||layout.Blocks.Length==0)layout=await Recognize(payload.Bytes,preferredLang,work.Token,true);
    }catch(Exception)when(!work.IsCancellationRequested&&lastTranslatedImageBytes!=null){}
    if(!CurrentImage(work))return;
 
@@ -1106,9 +1157,12 @@ internal sealed partial class TranslatorRuntime : IDisposable {
     imageDetectedLanguage=answers.FirstOrDefault()?.SourceLanguage??imageDetectedLanguage;
     var rendered=new ScreenTranslatedBlock[blocks.Length];
     for(int i=0;i<blocks.Length;i++) {
-     string piece=string.IsNullOrWhiteSpace(answers[i].Text)?blocks[i].Text:answers[i].Text.Trim();
-     rendered[i]=new(blocks[i],piece);
+     var ans=i<answers.Length?answers[i]:null;
+     bool failed=ans==null||ans.Failed||string.IsNullOrWhiteSpace(ans.Text);
+     string piece=failed?blocks[i].Text:ans.Text.Trim();
+     rendered[i]=new(blocks[i],piece,failed);
     }
+    lastImageRendered=rendered;
     if(lastTranslatedImageBytes==null) {
      try {
       var bmp=TranslatorOcr.DecodeImage(payload.Bytes);
@@ -1118,9 +1172,18 @@ internal sealed partial class TranslatorRuntime : IDisposable {
     string joinedTranslation=string.Join("\n\n",rendered.Select(r=>r.Translated));
     imageTranslations[imageTone]=joinedTranslation;
     UpdateImageHeader();
+    string ocrBadge=layout?.EngineUsed??options.OcrEngine;
+    if(!string.IsNullOrWhiteSpace(layout?.FallbackReason)&&layout.FallbackReason.StartsWith("Резерв",StringComparison.Ordinal))
+     ocrBadge+=" (резерв)";
+    int okCount=rendered.Count(r=>!r.Failed);
+    string statusBadge=okCount<rendered.Length
+     ?$"{Math.Max(1,clock.ElapsedMilliseconds)} мс · OCR: {ocrBadge} · переведено {okCount} из {rendered.Length}"
+     :$"{Math.Max(1,clock.ElapsedMilliseconds)} мс · OCR: {ocrBadge} · {blocks.Length} бл.";
     imageWindow?.ShowResult(imageSourceText,joinedTranslation,lastTranslatedImageBytes,supportedTones,imageTone,options.TextSize);
-    imageWindow?.SetImageExtras($"{Math.Max(1,clock.ElapsedMilliseconds)} мс · {blocks.Length} бл.",
-     TranslationLibrary.IsSavedQuick(imageSourceText,joinedTranslation));
+    imageWindow?.SetImageExtras(statusBadge,TranslationLibrary.IsSavedQuick(imageSourceText,joinedTranslation));
+    imageWindow?.SetEditableBlocks(rendered);
+    string altCand=layout?.CloseCandidates?.FirstOrDefault(c=>!string.Equals(c,imageDetectedLanguage,StringComparison.OrdinalIgnoreCase));
+    imageWindow?.SetCloseCandidate(altCand);
     return;
    }
 
@@ -1132,6 +1195,42 @@ internal sealed partial class TranslatorRuntime : IDisposable {
    if(ReferenceEquals(imagePending,work))imagePending=null;
    work.Dispose();
   }
+ }
+ void RetryImageWithCandidateLanguage(string candidateLang) {
+  if(lastImagePayload==null||string.IsNullOrWhiteSpace(candidateLang))return;
+  string target=imageActivePair?.To??options.TargetLanguage??"ru";
+  if(string.Equals(candidateLang,target,StringComparison.OrdinalIgnoreCase))target=candidateLang=="ru"?"en":"ru";
+  StartImageTranslation(lastImagePayload,new TranslatorLanguageChange(TranslatorLanguages.Fixed,candidateLang,target));
+ }
+ async void RetranslateSingleImageBlock(int blockIndex,TranslatorOcrBlock updatedBlock) {
+  if(lastImagePayload==null||blockIndex<0||blockIndex>=lastImageRendered.Length)return;
+  imagePending?.Cancel();
+  var work=new CancellationTokenSource();
+  imagePending=work;
+  var supportedTones=TranslatorLanguages.SupportedTones(options.Provider);
+  try {
+   var pair=imageActivePair??TranslatorLanguages.Resolve(options,updatedBlock.Text);
+   var ans=await TranslateOne(updatedBlock.Text,pair,imageTone,work.Token);
+   if(!CurrentImage(work))return;
+   bool failed=ans.Failed||string.IsNullOrWhiteSpace(ans.Text);
+   var nextBlocks=(TranslatorOcrBlock[])lastImageBlocks.Clone();
+   if(blockIndex<nextBlocks.Length)nextBlocks[blockIndex]=updatedBlock;
+   lastImageBlocks=nextBlocks;
+   var nextRendered=(ScreenTranslatedBlock[])lastImageRendered.Clone();
+   nextRendered[blockIndex]=new(updatedBlock,failed?updatedBlock.Text:ans.Text.Trim(),failed);
+   lastImageRendered=nextRendered;
+   try {
+    var bmp=TranslatorOcr.DecodeImage(lastImagePayload.Bytes);
+    lastTranslatedImageBytes=TranslatorImageRenderer.Render(bmp,nextRendered);
+   }catch{}
+   imageSourceText=string.Join("\n\n",nextRendered.Select(r=>r.Source.Text));
+   string joinedTranslation=string.Join("\n\n",nextRendered.Select(r=>r.Translated));
+   imageTranslations[imageTone]=joinedTranslation;
+   imageWindow?.ShowResult(imageSourceText,joinedTranslation,lastTranslatedImageBytes,supportedTones,imageTone,options.TextSize);
+   imageWindow?.SetEditableBlocks(nextRendered,blockIndex);
+  }catch(OperationCanceledException)when(work.IsCancellationRequested){}
+  catch(Exception error){if(CurrentImage(work))imageWindow?.ShowError(error.Message,true,false);}
+  finally{if(ReferenceEquals(imagePending,work))imagePending=null;work.Dispose();}
  }
  async void TranslateImageText(string text,TranslatorTone tone) {
   imagePending?.Cancel();

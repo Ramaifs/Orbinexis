@@ -15,7 +15,7 @@ using Microsoft.Win32;
 namespace OrbinexisSetup;
 
 internal static class Program {
- public const string AppVersion="3.3.5";
+ public const string AppVersion="3.3.7";
  public const string DefaultRepoUrl="https://github.com/Ramaifs/Orbinexis";
  const string UninstallRegKey=@"Software\Microsoft\Windows\CurrentVersion\Uninstall\OrbinexisStudio";
 
@@ -60,14 +60,20 @@ internal static class Program {
   if(int.TryParse(rawPid,out int waitPid)&&waitPid>0) {
    try {
     using var proc=Process.GetProcessById(waitPid);
-    proc.WaitForExit(15000);
-   } catch {}
+    if(!proc.WaitForExit(15000))throw new IOException("Studio ещё открыта. Установка отменена.");
+   } catch(ArgumentException){}
   }
  }
 
- internal static void LaunchStudio(string targetDirectory) {
+ internal static void LaunchStudio(string targetDirectory,string project=null) {
   string exe=Path.Combine(targetDirectory,"Studio.exe");
-  if(File.Exists(exe))Process.Start(new ProcessStartInfo(exe){UseShellExecute=true,WorkingDirectory=targetDirectory});
+  if(!File.Exists(exe))return;
+  var start=new ProcessStartInfo(exe){UseShellExecute=false,WorkingDirectory=targetDirectory};
+  if(project!=null&&Path.GetFullPath(project).StartsWith(Path.GetFullPath(Path.Combine(targetDirectory,"Projects"))+Path.DirectorySeparatorChar,StringComparison.OrdinalIgnoreCase)) {
+   start.ArgumentList.Add("--after-update");
+   start.ArgumentList.Add(project);
+  }
+  Process.Start(start);
  }
 
  internal static string ReadOpt(string[] args,string flag) {
@@ -126,50 +132,20 @@ internal static class Program {
    } catch {}
   }
 
-  progress?.Report((5,"Завершение запущенных процессов Orbinexis…"));
-  StopProcessesInDirectory(target);
-
-  Directory.CreateDirectory(target);
-  Directory.CreateDirectory(Path.Combine(target,"Settings"));
-  Directory.CreateDirectory(Path.Combine(target,"Projects"));
-
+  using var transaction=new InstallTransaction(target);
   using var archive=new ZipArchive(payloadStream,ZipArchiveMode.Read,leaveOpen:false);
-  int total=Math.Max(1,archive.Entries.Count);
-  int index=0;
-  foreach(var entry in archive.Entries) {
-   index++;
-   string rel=entry.FullName.Replace('/',Path.DirectorySeparatorChar).TrimStart(Path.DirectorySeparatorChar);
-   if(string.IsNullOrEmpty(rel))continue;
-   // Never overwrite user Settings or Projects files during install/upgrade
-   if(rel.StartsWith("Settings"+Path.DirectorySeparatorChar,StringComparison.OrdinalIgnoreCase)||
-      rel.StartsWith("Projects"+Path.DirectorySeparatorChar,StringComparison.OrdinalIgnoreCase))continue;
-
-   string destPath=Path.GetFullPath(Path.Combine(target,rel));
-   if(!destPath.StartsWith(target.TrimEnd(Path.DirectorySeparatorChar)+Path.DirectorySeparatorChar,StringComparison.OrdinalIgnoreCase))
-    continue;
-
-   if(string.IsNullOrEmpty(entry.Name)) {
-    Directory.CreateDirectory(destPath);
-    continue;
-   }
-   Directory.CreateDirectory(Path.GetDirectoryName(destPath)!);
-   entry.ExtractToFile(destPath,overwrite:true);
-   if(index%4==0||index==total) {
-    int pct=10+(index*72/total);
-    progress?.Report((pct,$"Копирование файлов ({index} из {total})…"));
-   }
-  }
-
-  progress?.Report((85,"Проверка профилей и конфигурации…"));
+  transaction.Prepare(archive,progress);
+  string stage=transaction.Stage;
+  progress?.Report((73,"Проверка профилей и конфигурации…"));
   string projectsDir=Path.Combine(target,"Projects");
-  bool hasUserProjects=Directory.GetDirectories(projectsDir)
+  bool hasUserProjects=Directory.Exists(projectsDir)&&Directory.GetDirectories(projectsDir)
    .Any(d=>!string.Equals(System.IO.Path.GetFileName(d),"ModuleTranslator",StringComparison.OrdinalIgnoreCase)&&
            File.Exists(System.IO.Path.Combine(d,"studio.json")));
 
-  if(string.Equals(presetMode,"standard",StringComparison.OrdinalIgnoreCase)&&!hasUserProjects) {
-   string starterTemplate=Path.Combine(target,"examples","StarterSettings.json");
+  if(string.Equals(presetMode,"standard",StringComparison.OrdinalIgnoreCase)&&!hasUserProjects&&!Directory.Exists(Path.Combine(projectsDir,"Starter"))&&!IsExistingInstall(target)) {
+   string starterTemplate=Path.Combine(stage,"examples","StarterSettings.json");
    if(File.Exists(starterTemplate)) {
-    string starterDir=Path.Combine(projectsDir,"Starter");
+    string starterDir=Path.Combine(stage,"Projects","Starter");
     Directory.CreateDirectory(starterDir);
     string rawSettings=File.ReadAllText(starterTemplate,Encoding.UTF8);
     File.WriteAllText(Path.Combine(starterDir,"original.json"),rawSettings,new UTF8Encoding(false));
@@ -180,7 +156,7 @@ internal static class Program {
    }
   }
 
-  progress?.Report((91,"Запись манифеста установки…"));
+  progress?.Report((76,"Запись манифеста установки…"));
   var manifest=new JsonObject {
    ["mode"]="installed",
    ["presetMode"]=presetMode,
@@ -189,9 +165,18 @@ internal static class Program {
    ["feedUrl"]=feedUrl,
    ["installedAt"]=DateTimeOffset.Now.ToString("O")
   };
-  File.WriteAllText(manifestPath,manifest.ToJsonString(new JsonSerializerOptions{WriteIndented=true}),new UTF8Encoding(false));
+  File.WriteAllText(Path.Combine(stage,"orbinexis-install.json"),manifest.ToJsonString(new JsonSerializerOptions{WriteIndented=true}),new UTF8Encoding(false));
 
-  WriteUninstallerAndRegistry(target);
+  WriteUninstaller(stage);
+  Directory.CreateDirectory(target);
+  Directory.CreateDirectory(Path.Combine(target,"Settings"));
+  Directory.CreateDirectory(projectsDir);
+  transaction.Commit(()=>{
+   progress?.Report((80,"Закрытие Studio и ожидание выхода переводчика…"));
+   StopProcessesInDirectory(target);
+   progress?.Report((87,"Замена проверенных файлов…"));
+  });
+  WriteRegistry(target);
 
   progress?.Report((96,"Обновление ярлыков…"));
   string studioExe=Path.Combine(target,"Studio.exe");
@@ -201,31 +186,44 @@ internal static class Program {
   }
   if(options.StartMenuShortcut) {
    string programs=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Programs),"Orbinexis Studio");
-   Directory.CreateDirectory(programs);
    CreateShortcut(Path.Combine(programs,"Orbinexis Studio.lnk"),studioExe,target,"Orbinexis Studio");
   }
   progress?.Report((100,"Orbinexis Studio готов к работе. Настройки и проекты сохранены."));
  }
 
  static void StopProcessesInDirectory(string targetDir) {
-  string prefix=Path.GetFullPath(targetDir).TrimEnd(Path.DirectorySeparatorChar)+Path.DirectorySeparatorChar;
-  int selfPid=Environment.ProcessId;
-  foreach(string name in new[]{"PieMenu","Studio"}) {
+  string studio=Path.Combine(targetDir,"Studio.exe");
+  string projects=Path.Combine(targetDir,"Projects")+Path.DirectorySeparatorChar;
+  IEnumerable<Process> Owned(string name) {
    foreach(var proc in Process.GetProcessesByName(name)) {
-    try {
-     if(proc.Id==selfPid||proc.HasExited)continue;
-     string exePath=proc.MainModule?.FileName;
-     if(exePath!=null&&exePath.StartsWith(prefix,StringComparison.OrdinalIgnoreCase)) {
-      proc.Kill(entireProcessTree:true);
-      proc.WaitForExit(5000);
-     }
-    } catch {}
-    finally {proc.Dispose();}
+    using(proc) {
+     string path;
+     try {path=proc.MainModule?.FileName;}
+     catch(Exception e)when(e is InvalidOperationException or System.ComponentModel.Win32Exception){continue;}
+     if(path==null)continue;
+     if(name=="Studio") {
+      if(path.Equals(studio,StringComparison.OrdinalIgnoreCase))yield return proc;
+     } else if(path.StartsWith(projects,StringComparison.OrdinalIgnoreCase)&&
+       Path.GetRelativePath(projects,path).Split(Path.DirectorySeparatorChar) is [_, "runtime",var id,"PieMenu.exe"]&&
+       Guid.TryParseExact(id,"N",out _))yield return proc;
+    }
    }
   }
+  // An editor can veto WM_CLOSE. Do not stop its menu until the editor has really closed.
+  foreach(var editor in Owned("Studio")) {
+   if(editor.MainWindowHandle==IntPtr.Zero)continue;
+   if(!editor.CloseMainWindow()||!editor.WaitForExit(30000))
+    throw new IOException("Studio не закрыта. Сохраните изменения и повторите обновление.");
+  }
+  foreach(var menu in Owned("PieMenu")) {
+   if(!menu.HasExited)menu.Kill();
+   if(!menu.WaitForExit(5000))throw new IOException("Runtime ещё работает.");
+  }
+  foreach(var module in Owned("Studio"))
+   if(!module.WaitForExit(10000))throw new IOException("Studio или переводчик ещё работают. Повторите после их закрытия.");
  }
 
- static void WriteUninstallerAndRegistry(string targetDir) {
+ static void WriteUninstaller(string targetDir) {
   string uninstallCmd=Path.Combine(targetDir,"Uninstall-Orbinexis.cmd");
   string script="@echo off\r\n"+
    "chcp 65001 >nul\r\n"+
@@ -236,6 +234,9 @@ internal static class Program {
    "rmdir /s /q \"%APPDATA%\\Microsoft\\Windows\\Start Menu\\Programs\\Orbinexis Studio\" >nul 2>nul\r\n"+
    "start \"\" /b cmd /c \"ping 127.0.0.1 -n 2 >nul & rmdir /s /q \"\"%~dp0\"\"\"\r\n";
   File.WriteAllText(uninstallCmd,script,new UTF8Encoding(false));
+ }
+ static void WriteRegistry(string targetDir) {
+  string uninstallCmd=Path.Combine(targetDir,"Uninstall-Orbinexis.cmd");
 
   try {
    using var key=Registry.CurrentUser.CreateSubKey(UninstallRegKey,true);
@@ -254,6 +255,7 @@ internal static class Program {
 
  static void CreateShortcut(string shortcutPath,string targetExe,string workingDir,string description) {
   try {
+   Directory.CreateDirectory(Path.GetDirectoryName(shortcutPath));
    var shellType=Type.GetTypeFromProgID("WScript.Shell");
    if(shellType==null)return;
    dynamic shell=Activator.CreateInstance(shellType);
@@ -273,7 +275,7 @@ internal sealed class InstallerWindow : Window {
 
  readonly bool isUpdateMode;
  readonly bool autoStartUpdate;
- readonly string waitPidArg;
+ readonly string waitPidArg,returnProject;
  readonly TextBox pathBox;
  readonly Button browseBtn;
  readonly Button stdEditionBtn;
@@ -293,6 +295,7 @@ internal sealed class InstallerWindow : Window {
  bool finished;
 
  public InstallerWindow(string[] args) {
+  Closing+=(_,e)=>{if(running)e.Cancel=true;};
   string dirArg=Program.ReadOpt(args,"--dir");
   string detectedDir=dirArg??Program.DetectExistingInstallDirectory()??Program.DefaultInstallDirectory();
   isUpdateMode=args.Contains("--upgrade",StringComparer.OrdinalIgnoreCase)||
@@ -300,6 +303,7 @@ internal sealed class InstallerWindow : Window {
    Program.IsExistingInstall(detectedDir);
   autoStartUpdate=args.Contains("--update-ui",StringComparer.OrdinalIgnoreCase);
   waitPidArg=Program.ReadOpt(args,"--wait-pid");
+  returnProject=Program.ReadOpt(args,"--return-project");
 
   Title=isUpdateMode?"Обновление Orbinexis Studio":"Установка Orbinexis Studio";
   Width=600;
@@ -634,7 +638,7 @@ internal sealed class InstallerWindow : Window {
    actionBtn.BorderBrush=Hex("#4D4B58");
    actionBtn.IsEnabled=true;
    if(autoStartUpdate&&launchAfterBox.IsChecked==true) {
-    Program.LaunchStudio(targetDir);
+    Program.LaunchStudio(targetDir,returnProject);
    }
   } catch(Exception ex) {
    running=false;

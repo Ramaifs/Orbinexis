@@ -1,13 +1,43 @@
 using System.IO;
 using System.Net.Http;
 using System.Security.Cryptography;
+using System.Text.Json;
 using System.Windows;
 using System.Windows.Controls;
 
 namespace Studio;
 
+public sealed record OcrPreflightReport(
+ bool Ok,
+ bool PythonReady,
+ bool DiskSpaceOk,
+ long AvailableBytes,
+ long RequiredDiskBytes,
+ long DownloadTrafficBytes,
+ string Summary,
+ IReadOnlyList<string> Errors
+);
+
+public sealed record OcrStorageBreakdown(
+ long EngineBytes,
+ long ModelsBytes,
+ int InstalledModelCount,
+ bool EngineInstalled
+);
+
+public sealed record OcrDownloadState(
+ string[] PendingCodes,
+ Dictionary<string,string> FailedCodes,
+ string[] CompletedCodes,
+ DateTime UpdatedUtc
+);
+
 internal static class OcrPackages {
  record Model(string Name,int Size,string Hash);
+ const long EngineDownloadBytes=125L*1024*1024;
+ const long EngineDiskBytes=341L*1024*1024;
+ const long SafetyMarginBytes=64L*1024*1024;
+
  static readonly Dictionary<string,Model> catalog=new() {
   ["ru"]=new("rus",3861738,"E16E5E036CCE1D9EC2B00063CF8B54472625B9E14D893A169E2B0DEDEB4DF225"),
   ["en"]=new("eng",4113088,"7D4322BD2A7749724879683FC3912CB542F19906C83BCC1A52132556427170B2"),
@@ -32,7 +62,107 @@ internal static class OcrPackages {
  internal static bool Ready(string code)=>Engine&&Models(code).Length>0;
  internal static string CodeFor(string model)=>catalog.FirstOrDefault(x=>x.Value.Name==model).Key;
  internal static string[] Models(string code)=>catalog.Where(x=>(code==null||x.Key==code)&&Installed(x.Value)).Select(x=>x.Value.Name).ToArray();
- internal static string Size(IEnumerable<string> codes)=>$"{codes.Sum(c=>catalog[c].Size)/1048576d:F1} МиБ"+(Engine?"":" + движок ~341 МиБ");
+ internal static string Size(IEnumerable<string> codes) {
+  long modelBytes=codes.Where(catalog.ContainsKey).Sum(c=>(long)catalog[c].Size);
+  if(Engine)return $"{modelBytes/1048576d:F1} МиБ";
+  return $"трафик ~{(modelBytes+EngineDownloadBytes)/1048576d:F0} МиБ · на диске ~{(modelBytes+EngineDiskBytes)/1048576d:F0} МиБ";
+ }
+
+ static bool CheckPython312X64() {
+  try {
+   using var p=TranslationModels.Start("py.exe","-3.12","-c","import struct,sys; sys.exit(0 if struct.calcsize('P')==8 else 2)");
+   if(!p.WaitForExit(4000)){try{p.Kill(true);}catch{}return false;}
+   return p.ExitCode==0;
+  } catch {return false;}
+ }
+
+ static long AvailableDiskSpace(string path) {
+  try {
+   string root=Path.GetPathRoot(Path.GetFullPath(path));
+   if(string.IsNullOrEmpty(root))return long.MaxValue;
+   return new DriveInfo(root).AvailableFreeSpace;
+  } catch {return long.MaxValue;}
+ }
+
+ internal static OcrPreflightReport CheckPreflight(IEnumerable<string> codes,string rootOverride=null,
+  Func<bool> pythonCheck=null,Func<string,long> freeSpaceReader=null) {
+  var validCodes=codes?.Where(catalog.ContainsKey).Distinct(StringComparer.OrdinalIgnoreCase).ToArray()??[];
+  string targetRoot=rootOverride??Root;
+  bool engineInstalled=File.Exists(Path.Combine(targetRoot,"Scripts","python.exe"))&&File.Exists(Path.Combine(targetRoot,"ready"));
+  long modelBytes=validCodes.Sum(c=>(long)catalog[c].Size);
+  long traffic=modelBytes+(engineInstalled?0:EngineDownloadBytes);
+  long diskNeed=modelBytes+(engineInstalled?0:EngineDiskBytes)+SafetyMarginBytes;
+  bool pyOk=engineInstalled||(pythonCheck?.Invoke()??CheckPython312X64());
+  long free=freeSpaceReader?.Invoke(targetRoot)??AvailableDiskSpace(targetRoot);
+  bool diskOk=free>=diskNeed;
+  var errors=new List<string>();
+  if(!pyOk)errors.Add("Не найден Python 3.12 (64-бит, py.exe -3.12). Установите Python 3.12 x64 и повторите.");
+  if(!diskOk)errors.Add($"Недостаточно места на диске: доступно {free/1048576d:F0} МиБ, требуется около {diskNeed/1048576d:F0} МиБ.");
+  string summary=errors.Count==0
+   ?$"Готово к загрузке: трафик ~{traffic/1048576d:F1} МиБ, место на диске ~{(diskNeed-SafetyMarginBytes)/1048576d:F1} МиБ (свободно {free/1048576d:F0} МиБ)."
+   :string.Join(" ",errors);
+  return new(errors.Count==0,pyOk,diskOk,free,diskNeed,traffic,summary,errors);
+ }
+
+ internal static OcrStorageBreakdown GetStorageBreakdown(string rootOverride=null) {
+  string targetRoot=rootOverride??Root;
+  string tessDir=Path.Combine(targetRoot,"tessdata");
+  bool engineInstalled=File.Exists(Path.Combine(targetRoot,"Scripts","python.exe"))&&File.Exists(Path.Combine(targetRoot,"ready"));
+  long modelsBytes=0;int modelCount=0;
+  if(Directory.Exists(tessDir)) {
+   foreach(string f in Directory.EnumerateFiles(tessDir,"*.traineddata")) {
+    try{modelsBytes+=new FileInfo(f).Length;modelCount++;}catch{}
+   }
+  }
+  long totalBytes=0;
+  if(Directory.Exists(targetRoot)) {
+   foreach(string f in Directory.EnumerateFiles(targetRoot,"*",new EnumerationOptions{RecurseSubdirectories=true,IgnoreInaccessible=true})) {
+    try{totalBytes+=new FileInfo(f).Length;}catch{}
+   }
+  }
+  long engineBytes=Math.Max(0,totalBytes-modelsBytes);
+  return new(engineBytes,modelsBytes,modelCount,engineInstalled);
+ }
+
+ internal static (int RemovedFiles,long FreedBytes) RemoveAllLocalOcr(string rootOverride=null) {
+  TranslationLibrary.ShutdownOcrDaemon();
+  string targetRoot=rootOverride??Root;
+  if(!Directory.Exists(targetRoot))return (0,0);
+  int count=0;long freed=0;
+  foreach(string f in Directory.EnumerateFiles(targetRoot,"*",new EnumerationOptions{RecurseSubdirectories=true,IgnoreInaccessible=true})) {
+   try{freed+=new FileInfo(f).Length;count++;}catch{}
+  }
+  Directory.Delete(targetRoot,true);
+  ClearDownloadState(rootOverride==null?null:Path.GetDirectoryName(targetRoot));
+  return (count,freed);
+ }
+
+ static string DownloadStatePath(string modelsRootOverride=null)=>
+  Path.Combine(modelsRootOverride??TranslationModels.Root,"ocr-download-state.json");
+
+ internal static OcrDownloadState LoadDownloadState(string modelsRootOverride=null) {
+  try {
+   string p=DownloadStatePath(modelsRootOverride);
+   if(!File.Exists(p))return null;
+   return JsonSerializer.Deserialize<OcrDownloadState>(File.ReadAllText(p));
+  } catch {return null;}
+ }
+
+ internal static void SaveDownloadState(OcrDownloadState state,string modelsRootOverride=null) {
+  try {
+   string p=DownloadStatePath(modelsRootOverride);
+   Directory.CreateDirectory(Path.GetDirectoryName(p));
+   File.WriteAllText(p,JsonSerializer.Serialize(state));
+  } catch {}
+ }
+
+ internal static void ClearDownloadState(string modelsRootOverride=null) {
+  try {
+   string p=DownloadStatePath(modelsRootOverride);
+   if(File.Exists(p))File.Delete(p);
+  } catch {}
+ }
+
  static readonly HttpClient client=new();
  static readonly SemaphoreSlim gate=new(1,1);
  internal static async Task Install(string code,IProgress<string> progress,CancellationToken ct){
@@ -40,6 +170,8 @@ internal static class OcrPackages {
   await gate.WaitAsync(ct);
   string temp=FileOf(m)+"."+Guid.NewGuid()+".part";
   try{
+   var preflight=CheckPreflight([code]);
+   if(!preflight.Ok)throw new IOException(preflight.Summary);
    async Task Run(string exe,params string[] args){
     using var p=TranslationModels.Start(exe,args);
     var errors=p.StandardError.ReadToEndAsync();
@@ -50,7 +182,7 @@ internal static class OcrPackages {
     if(p.ExitCode!=0)throw new IOException((await errors).Trim().Split('\n').LastOrDefault());
    }
    if(!Engine){
-    progress.Report("Устанавливаем локальный OCR и библиотеки · около 341 МиБ на диске…");
+    progress.Report("Устанавливаем локальный OCR и библиотеки · трафик ~125 МиБ, на диске ~341 МиБ…");
     if(!File.Exists(Python))await Run("py.exe","-3.12","-m","venv",Root);
     await Run(Python,"-I","-m","pip","install","--disable-pip-version-check","--only-binary=:all:","rapidocr-onnxruntime==1.4.4","tesserocr==2.13.0");
     await Run(Python,"-I","-c","import tesserocr,rapidocr_onnxruntime");
@@ -74,7 +206,17 @@ internal static class OcrPackages {
   }finally{gate.Release();if(File.Exists(temp))File.Delete(temp);}
  }
  static string Marker=>Path.Combine(TranslationModels.Root,"clear-cache");
+ internal static string CacheAckPath=>Path.Combine(TranslationModels.Root,"clear-cache.ack");
  internal static DateTime CacheStamp=>File.GetLastWriteTimeUtc(Marker);
+ internal static string ReadCacheToken(){try{return File.Exists(Marker)?File.ReadAllText(Marker).Trim():"";}catch{return "";}}
+ internal static void WriteCacheAck(string token){try{Directory.CreateDirectory(TranslationModels.Root);File.WriteAllText(CacheAckPath,token??"");}catch{}}
+ internal static string RequestGlobalCacheClear() {
+  Directory.CreateDirectory(TranslationModels.Root);
+  string token=Guid.NewGuid().ToString("N");
+  File.WriteAllText(Marker,token);
+  TranslationEngine.ClearCache();
+  return token;
+ }
  internal static string[] Debris(){
   var cutoff=DateTime.UtcNow.AddDays(-1);
   var files=Directory.Exists(Data)?Directory.EnumerateFiles(Data,"*.part").Where(f=>
@@ -90,21 +232,35 @@ internal static class OcrPackages {
  }
  internal static void Controls(Panel list,TextBlock state){
   list.Children.Add(TranslatorSurface.Text("Языки OCR для картинок · Local для экрана",13,true,"OrbitMuted"));
-  list.Children.Add(TranslatorSurface.Text("Первый пакет требует Python 3.12 и около 341 МиБ для движка. Авто использует установленные языки.",12,false,"OrbitMuted"));
+  var storageInfo=TranslatorSurface.Text("",12,false,"OrbitMuted");
+  list.Children.Add(storageInfo);
+  void UpdateStorageInfo() {
+   var s=GetStorageBreakdown();
+   string engText=s.EngineInstalled?$"{s.EngineBytes/1048576d:F1} МиБ (установлен)":"не установлен (~341 МиБ на диске, трафик ~125 МиБ)";
+   string modText=$"{s.InstalledModelCount} шт. · {s.ModelsBytes/1048576d:F1} МиБ";
+   storageInfo.Text=$"Библиотеки OCR (Python/RapidOCR): {engText}\nЯзыковые модели (tessdata): {modText}";
+  }
+  UpdateStorageInfo();
   var row=new DockPanel{Margin=new(0,6,0,10)};
   var button=new Button{MinWidth=105,Padding=new(10,4,10,4)};
+  System.Windows.Automation.AutomationProperties.SetName(button,"Загрузить или переустановить языковой пакет OCR");
   var combo=new ComboBox{ItemsSource=TranslatorLanguages.Catalog.Select(l=>$"{l.Name} · {catalog[l.Code].Size/1048576d:F1} МиБ").ToArray(),SelectedIndex=0,Margin=new(0,0,8,0)};
+  System.Windows.Automation.AutomationProperties.SetName(combo,"Выбор языка OCR для загрузки");
   string Code()=>TranslatorLanguages.Catalog[combo.SelectedIndex].Code;
-  void Refresh()=>button.Content=Ready(Code())?"Переустановить":"Загрузить";
+  void Refresh(){button.Content=Ready(Code())?"Переустановить":"Загрузить";UpdateStorageInfo();}
   combo.SelectionChanged+=(_,_)=>{if(combo.SelectedIndex>=0)Refresh();};
   CancellationTokenSource active=null;
   button.Click+=async (_,_)=>{
    if(active!=null){active.Cancel();return;}
+   string code=Code();
+   var pre=CheckPreflight([code]);
+   if(!pre.Ok){state.Text="Проверка перед установкой: "+pre.Summary;return;}
    using var work=new CancellationTokenSource();
    active=work;combo.IsEnabled=false;button.Content="Отмена";
    try{
-    await Install(Code(),new Progress<string>(s=>{if(active==work)state.Text=s;}),work.Token);
-    state.Text="Пакет установлен · "+TranslatorLanguages.Find(Code()).Name;
+    state.Text=pre.Summary;
+    await Install(code,new Progress<string>(s=>{if(active==work)state.Text=s;}),work.Token);
+    state.Text="Пакет установлен · "+TranslatorLanguages.Find(code).Name;
    }catch(OperationCanceledException){state.Text="Загрузка отменена.";}
    catch(Exception e){state.Text="Ошибка установки OCR · "+e.Message;}
    finally{active=null;combo.IsEnabled=true;Refresh();}
@@ -115,6 +271,7 @@ internal static class OcrPackages {
   list.Children.Add(cleanup);
   void ActionButton(string caption,Action action){
    var b=new Button{Content=caption,Margin=new(0,0,6,6),Padding=new(9,5,9,5),FontSize=12};
+   System.Windows.Automation.AutomationProperties.SetName(b,caption);
    b.Click+=(_,_)=>{
     try{if(active==null)action();else state.Text="Дождитесь окончания загрузки или отмените её.";}
     catch(Exception e){state.Text=e.Message;}
@@ -131,11 +288,25 @@ internal static class OcrPackages {
   }
   ActionButton("Удалить язык",()=>Remove("OCR · "+TranslatorLanguages.Find(Code()).Name,[FileOf(catalog[Code()])]));
   ActionButton("Удалить все языки",()=>Remove("Все языковые пакеты OCR. Движок останется",catalog.Values.Select(FileOf).ToArray()));
+  ActionButton("Удалить весь локальный OCR",()=>{
+   var s=GetStorageBreakdown();
+   if(!Directory.Exists(Root)){state.Text="Локальный OCR не установлен.";return;}
+   double totalMiB=(s.EngineBytes+s.ModelsBytes)/1048576d;
+   if(MessageBox.Show($"Удалить весь локальный OCR (библиотеки Python/RapidOCR и {s.InstalledModelCount} языковых моделей, всего {totalMiB:F1} МиБ)?\n\nСловарь, OPUS, PaddleOCR и настройки переводчика останутся нетронутыми. При необходимости OCR можно установить снова.","Удаление локального OCR",MessageBoxButton.YesNo,MessageBoxImage.Warning,MessageBoxResult.No)!=MessageBoxResult.Yes)return;
+   var (removed,freed)=RemoveAllLocalOcr();
+   Refresh();
+   state.Text=$"Локальный OCR удалён ({removed} файлов, освобождено {freed/1048576d:F1} МиБ). Словарь и остальные модули сохранены.";
+  });
   ActionButton("Очистить кэш переводов",()=>{
-   Directory.CreateDirectory(TranslationModels.Root);
-   File.WriteAllText(Marker,Guid.NewGuid().ToString());
-   TranslationEngine.ClearCache();
-   state.Text="Кэш Studio очищен. Runtime обновится в течение 5 секунд. История сохранена.";
+   string token=RequestGlobalCacheClear();
+   bool ack=false;
+   for(int i=0;i<10;i++) {
+    try{if(File.Exists(CacheAckPath)&&File.ReadAllText(CacheAckPath).Trim()==token){ack=true;break;}}catch{}
+    Thread.Sleep(150);
+   }
+   state.Text=ack
+    ?"Кэш Studio и Runtime синхронно очищен (подтверждено воркером). История сохранена."
+    :"Кэш Studio очищен (поколение обновлено). Runtime синхронизируется автоматически. История сохранена.";
   });
   ActionButton("Временные файлы",()=>Remove("Остатки загрузок OCR, OPUS и озвучки старше суток",Debris()));
  }

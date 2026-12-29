@@ -14,7 +14,7 @@ public sealed partial class StudioWindow {
   var code=sector.Node["function"]?.ToString();
   if(code=="submenu") {
    if(sector.Node["params"]?["pieMenuNumber"] is JsonValue value&&value.TryGetValue<int>(out int target))
-    menus.Follow(target);
+    menus.Follow(target,sector.Index,previewZoom,sectorInspectorScroll?.VerticalOffset??0);
    return;
   }
   ExecuteAction(sector.Node,sector.Name);

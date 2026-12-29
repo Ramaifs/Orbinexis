@@ -17,6 +17,10 @@ public sealed partial class StudioWindow {
   var headingActions=new WrapPanel{VerticalAlignment=VerticalAlignment.Center};DockPanel.SetDock(headingActions,Dock.Right);heading.Children.Add(headingActions);
   bool sampling=true;Button pause=null;Action redraw=null,samplingChanged=null;
   pause=Command(headingActions,"Приостановить",()=>{sampling=!sampling;pause.Content=sampling?"Приостановить":"Продолжить";samplingChanged?.Invoke();});
+  AutomationProperties.SetName(pause,"Приостановить или продолжить мониторинг");
+  var exportReportBtn=Command(headingActions,"Экспорт отчёта…",null);
+  AutomationProperties.SetName(exportReportBtn,"Экспортировать обезличенный отчёт диагностики");
+  exportReportBtn.SetResourceReference(StyleProperty,"OrbitGhostButton");
   var title=new StackPanel{VerticalAlignment=VerticalAlignment.Center};heading.Children.Add(title);
   title.Children.Add(new TextBlock{Text="Диагностика",FontSize=27,FontWeight=FontWeights.SemiBold});
   var subtitle=new TextBlock{Text="Процессы Orbinexis · последние 60 секунд",FontSize=12,Margin=new Thickness(0,6,0,0)};subtitle.SetResourceReference(TextBlock.ForegroundProperty,"OrbitMuted");title.Children.Add(subtitle);
@@ -28,6 +32,29 @@ public sealed partial class StudioWindow {
   string metric="ram",group="all",systemMetric="cpu";
   AppResourceMonitor.Reading latest=null;SystemResourceMonitor.Reading latestSystem=null;
   var systemSampler=new SystemResourceMonitor();
+  double peakCpu=0,peakRamMiB=0;
+  double? prevModulesMiB=null;
+
+  // Compact single-screen summary strip (current CPU/RAM + session peaks, ideal on narrow windows)
+  var compactGrid=new UniformGrid{Columns=4};
+  TextBlock MakeCompactCell(string label) {
+   var cell=new StackPanel{Margin=new Thickness(4,0,4,0)};
+   var cap=Text(label,11);cap.SetResourceReference(TextBlock.ForegroundProperty,"OrbitMuted");
+   var val=Text("—",15,true);val.Margin=new Thickness(0,2,0,0);
+   cell.Children.Add(cap);cell.Children.Add(val);
+   compactGrid.Children.Add(cell);
+   return val;
+  }
+  var compactCpuNow=MakeCompactCell("CPU сейчас");
+  var compactCpuPeak=MakeCompactCell("Пик CPU");
+  var compactRamNow=MakeCompactCell("RAM сейчас");
+  var compactRamPeak=MakeCompactCell("Пик RAM");
+  var compactSummaryCard=Panel(compactGrid);
+  compactSummaryCard.Padding=new Thickness(14,10,14,10);
+  compactSummaryCard.Margin=new Thickness(0,0,0,14);
+  DockPanel.SetDock(compactSummaryCard,Dock.Top);
+  root.Children.Insert(1,compactSummaryCard);
+  compactSummaryCard.SizeChanged+=(_,e)=>compactGrid.Columns=e.NewSize.Width<460?2:4;
 
   var appPanel=new Grid();appPanel.ColumnDefinitions.Add(new(){Width=new GridLength(234)});appPanel.ColumnDefinitions.Add(new());
   appPanel.RowDefinitions.Add(new(){Height=GridLength.Auto});appPanel.RowDefinitions.Add(new(){Height=GridLength.Auto});
@@ -128,6 +155,13 @@ public sealed partial class StudioWindow {
   }
   void Update() {
    latest=appResources.Sample(runtime.IsRunning?runtime.Id:0,runtime.ConfigurationPath);latestSystem=systemSampler.Sample();
+   double curRamMiB=latest.Memory/1048576d;
+   if(latest.Cpu is {} curCpu&&curCpu>peakCpu)peakCpu=curCpu;
+   if(curRamMiB>peakRamMiB)peakRamMiB=curRamMiB;
+   compactCpuNow.Text=Percent(latest.Cpu);
+   compactCpuPeak.Text=$"{peakCpu:F1} %";
+   compactRamNow.Text=$"{curRamMiB:F1} МиБ";
+   compactRamPeak.Text=$"{peakRamMiB:F1} МиБ";
    foreach(var item in graphs){var value=Group(item.Key);if(value.Cpu is {} cpu)item.Value.Cpu.Add(cpu);item.Value.Ram.CapacityMiB=latestSystem.MemoryTotal/1048576d;if(value.Processes>0)item.Value.Ram.Add(value.Memory/1048576d);else item.Value.Ram.ClearSamples();}
    foreach(var (key,row) in rows) {
     var value=Group(key is "CPU" or "RAM"?"all":key.ToLowerInvariant());
@@ -138,10 +172,39 @@ public sealed partial class StudioWindow {
    stamp.Text=DateTime.Now.ToString("HH:mm:ss")+(latest.Partial?" · неполные данные":"");
    var state=ReadRuntimeState();string signature=state.Description+"|"+state.Profile+"|"+state.ChainActive+"|"+state.Error;
    if(signature!=observedState){observedState=signature;Journal(state.Description+(string.IsNullOrEmpty(state.Profile)?"":" · "+state.Profile));}
+   double curModulesMiB=latest.Modules.Memory/1048576d;
+   if(prevModulesMiB.HasValue||observedProcesses>=0) {
+    var workers=DiagnosticsReport.DetectActiveWorkers();
+    string spike=DiagnosticsReport.DetectSpikeAnnotation(prevModulesMiB,curModulesMiB,observedProcesses,latest.Processes,workers.HasOcrWorker,workers.HasBrowserWorker);
+    if(spike!=null)Journal(spike);
+   }
+   prevModulesMiB=curModulesMiB;
    if(observedProcesses!=latest.Processes){observedProcesses=latest.Processes;Journal("Процессов Orbinexis · "+latest.Processes);}
    runtimeDetails.Text=state.Running?state.Description+(state.Profile==null?"":" · "+state.Profile):latest.Runtime.Processes>0?"Работает Runtime другой сессии или сборки. Эта Studio к нему не подключена.":"Runtime не запущен.";
    redraw?.Invoke();
   }
+  exportReportBtn.Click+=(_,_)=>{
+   var picker=new Microsoft.Win32.SaveFileDialog{
+    Title="Экспорт отчёта диагностики",
+    Filter="Отчёт JSON (*.json)|*.json",
+    FileName=$"orbinexis-diagnostics-{DateTime.Now:yyyyMMdd-HHmmss}.json"
+   };
+   if(picker.ShowDialog(embedded?this:dialog)!=true)return;
+   var snap=new DiagnosticsSnapshot(
+    DateTime.UtcNow,
+    StudioDistribution.CurrentVersion,
+    latest?.Cpu,
+    (latest?.Memory??0)/1048576d,
+    peakCpu,
+    peakRamMiB,
+    latest?.Processes??0,
+    (latest?.Studio.Memory??0)/1048576d,
+    (latest?.Runtime.Memory??0)/1048576d,
+    (latest?.Modules.Memory??0)/1048576d,
+    observations.ToArray());
+   System.IO.File.WriteAllText(picker.FileName,DiagnosticsReport.FormatSanitizedJson(snap));
+   Journal("Отчёт диагностики сохранён (без текстов переводов).");
+  };
   body.SizeChanged+=(_,e)=>{
    bool wide=e.NewSize.Width>=645;
    appPanel.ColumnDefinitions[0].Width=new GridLength(wide?230:0);

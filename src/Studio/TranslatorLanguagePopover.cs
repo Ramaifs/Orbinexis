@@ -142,34 +142,74 @@ internal sealed class TranslatorLanguagePopover : Window {
   packages.Children.Clear();
   packages.Visibility=ImageMode?Visibility.Visible:Visibility.Collapsed;
   var missing=TranslatorLanguages.Catalog.Where(l=>!OcrPackages.Ready(l.Code)).Select(l=>l.Code).ToArray();
+  var savedState=OcrPackages.LoadDownloadState();
+  var failedCodes=savedState?.FailedCodes?.Keys.Where(c=>missing.Contains(c)).ToArray()??[];
   var note=new TextBlock{TextWrapping=TextWrapping.Wrap,FontSize=12,Margin=new(2,5,0,5),Foreground=sourceHeader.Foreground};
   var automatic=new TranslatorLanguageChange(TranslatorLanguages.Detect,null,activeTarget);
   if(ImageMode){
    packages.Children.Add(note);
-   note.Text=missing.Length==0?"Все языки OCR установлены.":"Не знаете язык на картинке? Можно установить все недостающие пакеты.";
+   if(failedCodes.Length>0) {
+    string failedNames=string.Join(", ",failedCodes.Select(c=>TranslatorLanguages.Find(c)?.Name??c));
+    note.Text=$"⚠ Не удалось загрузить ранее: {failedNames}.";
+   } else {
+    note.Text=missing.Length==0?"Все языки OCR установлены.":"Не знаете язык на картинке? Можно установить все недостающие пакеты.";
+   }
    if(CheckPackages!=null){
+    var pkgBtns=new WrapPanel();
     var all=ModeChip(null,false,()=>Fetch(missing,automatic),missing.Length==0?"check":"download",
      missing.Length==0?"Проверить на всех языках":"Загрузить все и проверить · "+OcrPackages.Size(missing));
-    packages.Children.Add(all);
+    pkgBtns.Children.Add(all);
+    if(failedCodes.Length>0) {
+     var retryFailed=ModeChip($"Повторить неудачные ({failedCodes.Length})",false,()=>Fetch(failedCodes,automatic));
+     pkgBtns.Children.Add(retryFailed);
+    }
+    packages.Children.Add(pkgBtns);
    }
   }
   async void Fetch(string[] codes,TranslatorLanguageChange next){
    if(download!=null)return;
    if(codes.Length==0){Hide();CheckPackages(next);return;}
+   var pre=OcrPackages.CheckPreflight(codes);
+   if(!pre.Ok){note.Text="⚠ "+pre.Summary;return;}
    using var work=new CancellationTokenSource();
    download=work;
    var cancel=ModeChip("Отменить загрузку",false,()=>work.Cancel());
    packages.Children.Add(cancel);
+   var doneCodes=new List<string>();
+   var failures=new Dictionary<string,string>(StringComparer.OrdinalIgnoreCase);
    try{
+    note.Text=pre.Summary;
     int i=0;
     foreach(string code in codes){
      string prefix=$"{++i}/{codes.Length} · {TranslatorLanguages.Find(code).Name} · ";
      note.Text=prefix+"Подготовка…";
-     await OcrPackages.Install(code,new Progress<string>(s=>{if(download==work)note.Text=prefix+s;}),work.Token);
+     try {
+      await OcrPackages.Install(code,new Progress<string>(s=>{if(download==work)note.Text=prefix+s;}),work.Token);
+      doneCodes.Add(code);
+     }catch(OperationCanceledException) {
+      foreach(string rest in codes.Skip(i-1))failures[rest]="Отменено";
+      throw;
+     }catch(Exception ex) {
+      failures[code]=ex.Message;
+      note.Text=$"{prefix}Ошибка: {ex.Message}";
+     }
     }
-    if(IsVisible&&!work.IsCancellationRequested){Hide();CheckPackages(next);}
-   }catch(OperationCanceledException){note.Text="Загрузка отменена.";}
-   catch(Exception e){note.Text="Ошибка загрузки · "+e.Message;}
+    if(failures.Count>0) {
+     OcrPackages.SaveDownloadState(new OcrDownloadState([],failures,doneCodes.ToArray(),DateTime.UtcNow));
+     note.Text=$"Установлено {doneCodes.Count} из {codes.Length}. Ошибка в {failures.Count} пакетах — можно нажать «Повторить неудачные».";
+     var retryNow=ModeChip($"Повторить неудачные ({failures.Count})",false,()=>Fetch(failures.Keys.ToArray(),next));
+     packages.Children.Add(retryNow);
+    } else {
+     OcrPackages.ClearDownloadState();
+     if(IsVisible&&!work.IsCancellationRequested){Hide();CheckPackages(next);}
+    }
+   }catch(OperationCanceledException){
+    if(failures.Count>0)OcrPackages.SaveDownloadState(new OcrDownloadState(failures.Keys.ToArray(),failures,doneCodes.ToArray(),DateTime.UtcNow));
+    note.Text="Загрузка приостановлена. Прогресс сохранён.";
+   }
+   catch(Exception e){
+    note.Text="Ошибка загрузки · "+e.Message;
+   }
    finally{packages.Children.Remove(cancel);download=null;}
   }
   sourceList.Children.Clear();
@@ -346,7 +386,10 @@ internal sealed class TranslatorLanguagePopover : Window {
   var tpl=new ControlTemplate(typeof(Button)){VisualTree=border};
   var hover=new Trigger{Property=IsMouseOverProperty,Value=true};
   hover.Setters.Add(new Setter(OpacityProperty,.86));
+  var focused=new Trigger{Property=IsKeyboardFocusedProperty,Value=true};
+  focused.Setters.Add(new Setter(Border.BorderThicknessProperty,new Thickness(2)));
   tpl.Triggers.Add(hover);
+  tpl.Triggers.Add(focused);
   btn.Template=tpl;
   return btn;
  }
@@ -376,22 +419,16 @@ internal sealed class TranslatorLanguagePopover : Window {
   int pillCenterX=(int)Math.Round((pill.Left+pill.Width/2.0)*dpi.DpiScaleX);
   int anchorBottom=(int)Math.Round(pill.Bottom*dpi.DpiScaleY);
   int anchorTop=(int)Math.Round(pill.Top*dpi.DpiScaleY);
-  var monitor=MonitorFromPoint(new NativePoint(pillCenterX,anchorBottom),2);
-  var info=new MonitorInfo{Size=Marshal.SizeOf<MonitorInfo>()};
-  if(!GetMonitorInfo(monitor,ref info)||!GetWindowRect(handle,out var actual))return;
-  var area=info.Work;
-  int width=Math.Min(actual.Right-actual.Left,area.Right-area.Left);
-  int height=Math.Min(actual.Bottom-actual.Top,area.Bottom-area.Top);
+  if(!ScreenWorkArea.TryGetWorkAreaForPoint(pillCenterX,anchorBottom,out var work,out double targetScaleX)||!GetWindowRect(handle,out var actual))return;
   int overlayLeftPx=(int)Math.Round(overlayRect.Left*dpi.DpiScaleX);
-  int x=Math.Clamp(overlayLeftPx,area.Left,area.Right-width);
-  bool below=anchorBottom+height+4<=area.Bottom||anchorTop-height-4<area.Top;
-  int y=below?Math.Clamp(anchorBottom+2,area.Top,area.Bottom-height):Math.Clamp(anchorTop-height-2,area.Top,area.Bottom-height);
-  double caretLeftDip=Math.Clamp((pillCenterX-x)/dpi.DpiScaleX-8,22,Math.Max(22,ActualWidth-38));
-  topCaret.Visibility=below?Visibility.Visible:Visibility.Collapsed;
-  bottomCaret.Visibility=below?Visibility.Collapsed:Visibility.Visible;
+  var anchorPx=new PixelRect(overlayLeftPx,anchorTop,pillCenterX*2-overlayLeftPx,anchorBottom);
+  var placed=ScreenWorkArea.ClampPopup(work,anchorPx,actual.Right-actual.Left,actual.Bottom-actual.Top,targetScaleX,preferAbove:false,gapPx:2,horizontalOffsetPx:0);
+  double caretLeftDip=Math.Clamp((pillCenterX-placed.X)/targetScaleX-8,22,Math.Max(22,ActualWidth-38));
+  topCaret.Visibility=placed.PlacedAbove?Visibility.Collapsed:Visibility.Visible;
+  bottomCaret.Visibility=placed.PlacedAbove?Visibility.Visible:Visibility.Collapsed;
   topCaret.Margin=new(caretLeftDip,1,0,0);
   bottomCaret.Margin=new(caretLeftDip,0,0,1);
-  SetWindowPos(handle,new IntPtr(-1),x,y,width,height,0x0010);
+  SetWindowPos(handle,new IntPtr(-1),placed.X,placed.Y,placed.Width,placed.Height,0x0010);
  }
 
  static SolidColorBrush Brush(string color) {

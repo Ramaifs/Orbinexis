@@ -55,12 +55,32 @@ internal sealed partial class TranslatorRuntime {
   var clock=Stopwatch.StartNew();
   var answer=browser!=null?await browser.Translate(packed,pair.From,pair.To,ct,tone):await browserBridge.Translate(packed,pair.From,pair.To,ct);
   long elapsed=Math.Max(1,clock.ElapsedMilliseconds);
-  if(texts.Length==1)return [answer with {ElapsedMs=answer.FromCache?0:elapsed,FromFallbackBrowser=usedReserve}];
-  return TranslatorOcr.UnpackBatch(answer.Text,texts.Length).Select((v,i)=>new TranslatorResult(string.IsNullOrWhiteSpace(v)?texts[i]:v,answer.SourceLanguage,null,elapsed,false,usedReserve)).ToArray();
+  if(texts.Length==1)return [answer with {ElapsedMs=answer.FromCache?0:elapsed,FromFallbackBrowser=usedReserve,ServiceLatencyMs=answer.ServiceLatencyMs>0?answer.ServiceLatencyMs:(answer.FromCache?0:elapsed)}];
+  var unpacked=TranslatorOcr.UnpackBatchStrict(answer.Text,texts.Length);
+  var missingSet=unpacked.MissingIndices.ToHashSet();
+  return unpacked.Translations.Select((v,i)=>missingSet.Contains(i)
+   ?new TranslatorResult("",answer.SourceLanguage,null,elapsed,false,usedReserve,Failed:true)
+   :new TranslatorResult(v,answer.SourceLanguage,null,elapsed,false,usedReserve,Failed:false)).ToArray();
  }
- Task<TranslatorOcrLayoutResult> Recognize(byte[] bytes,string lang,CancellationToken token,bool group)=>
-  options.OcrEngine is "Local" or "Tesseract" or "PaddleOCR"?TranslationLibrary.Ocr(options.OcrEngine,bytes,lang,token,group)
-   :TranslatorOcr.RecognizeLayoutAsync(bytes,lang,token,group);
+ async Task<TranslatorOcrLayoutResult> Recognize(byte[] bytes,string lang,CancellationToken token,bool group) {
+  var route=OcrHeuristics.ResolveRoute(options.OcrEngine,lang,OcrPackages.Ready(lang));
+  if(route.PrimaryEngine is "Local" or "Tesseract" or "PaddleOCR") {
+   try {
+    var primary=await TranslationLibrary.Ocr(route.PrimaryEngine,bytes,lang,token,group).ConfigureAwait(false);
+    if(primary.Blocks.Length>0||string.IsNullOrEmpty(route.FallbackEngine))
+     return primary with {FallbackReason=string.IsNullOrEmpty(primary.FallbackReason)?route.Reason:primary.FallbackReason};
+   }catch(Exception ex)when(!token.IsCancellationRequested&&!string.IsNullOrEmpty(route.FallbackEngine)) {
+    var fb=await TranslatorOcr.RecognizeLayoutAsync(bytes,lang,token,group).ConfigureAwait(false);
+    return fb with {EngineUsed="Windows",FallbackReason=$"Резерв Windows OCR ({route.PrimaryEngine}: {ex.Message})"};
+   }
+   if(!string.IsNullOrEmpty(route.FallbackEngine)) {
+    var fb=await TranslatorOcr.RecognizeLayoutAsync(bytes,lang,token,group).ConfigureAwait(false);
+    return fb with {EngineUsed="Windows",FallbackReason=$"Резерв Windows OCR ({route.PrimaryEngine} не нашёл текст)"};
+   }
+  }
+  var winRes=await TranslatorOcr.RecognizeLayoutAsync(bytes,lang,token,group).ConfigureAwait(false);
+  return winRes with {EngineUsed="Windows",FallbackReason=route.Reason};
+ }
 
  async void Lookup(){
   lookupWork?.Cancel();wordWindow?.Close();

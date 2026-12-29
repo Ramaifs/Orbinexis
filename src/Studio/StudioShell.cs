@@ -211,13 +211,16 @@ public sealed partial class StudioWindow {
   runtimeBlock.BorderThickness=new Thickness(0,1,0,0);
   Grid.SetRow(runtimeBlock,1);
   railGrid.Children.Add(runtimeBlock);
+  railRuntimeState.Margin=new Thickness(5,3,5,6);
+  runtimePanel.Children.Add(railRuntimeState);
   runtimeStatus=Command(runtimePanel,"Runtime",ToggleRuntimeFromStudio);
+  ToolTipService.SetShowsToolTipOnKeyboardFocus(runtimeStatus,true);
+  runtimeStatus.HorizontalContentAlignment=HorizontalAlignment.Center;
   runtimeStatus.Margin=new Thickness(0);
   runtimeStatus.MinHeight=44;
   runtimeStatus.Padding=new Thickness(6,4,6,4);
   runtimeStatus.BorderThickness=new Thickness(0);
-  runtimeStatus.Background=Brushes.Transparent;
-  runtimeStatus.HorizontalContentAlignment=HorizontalAlignment.Stretch;
+  runtimeStatus.SetResourceReference(BackgroundProperty,"OrbitControl");
   railRuntimeState.ColumnDefinitions.Add(new(){Width=new GridLength(20)});
   railRuntimeState.ColumnDefinitions.Add(new());
   railRuntimeState.Children.Add(railRuntimeDot);
@@ -277,7 +280,13 @@ public sealed partial class StudioWindow {
    rail.Width=compactRail?68:218;
    if(shellBody!=null){double pad=currentPage==StudioPage.Menus?18:Math.Clamp(width*.021,16,36);shellBody.Margin=new Thickness(pad,0,pad,12);}
    var visibility=compactRail?Visibility.Collapsed:Visibility.Visible;
-   foreach(var entry in navigation.Values)entry.Label.Visibility=visibility;
+   links.Margin=compactRail?new Thickness(4,8,4,6):new Thickness(8,8,8,6);
+   foreach(var entry in navigation.Values) {
+    entry.Label.Visibility=visibility;
+    entry.Button.Padding=compactRail?new Thickness(2,7,0,7):new Thickness(10,8,10,8);
+    entry.Button.HorizontalContentAlignment=compactRail?HorizontalAlignment.Center:HorizontalAlignment.Stretch;
+    entry.Indicator.Margin=compactRail?new Thickness(0,1,4,1):new Thickness(0,1,8,1);
+   }
    foreach(var (heading,divider) in categories) {
     heading.Visibility=visibility;
     divider.Visibility=compactRail?Visibility.Visible:Visibility.Collapsed;
@@ -334,22 +343,28 @@ public sealed partial class StudioWindow {
   var command=active?"Остановить Runtime":"Запустить Runtime";
   bool showState=StudioPreferences.Current.ShowRuntimeStatus;
   string profile=showState?runtimeState.Profile:null;
+  railRuntimeState.Visibility=showState?Visibility.Visible:Visibility.Collapsed;
   if(showState) {
    railRuntimeState.ColumnDefinitions[0].Width=compactRail?new GridLength(1,GridUnitType.Star):new GridLength(20);
    railRuntimeState.ColumnDefinitions[1].Width=compactRail?new GridLength(0):new GridLength(1,GridUnitType.Star);
-   railRuntimeDot.SetResourceReference(Shape.FillProperty,runtimeState.Paused==true?"OrbitRuntimePaused":active?"OrbitRuntimeActive":"OrbitMuted");
+   railRuntimeDot.SetResourceReference(Shape.FillProperty,runtimeState.ColorKey);
    railRuntimeDot.Margin=new Thickness(0,compactRail?0:4,0,0);
-   railRuntimeLabel.Text=runtimeState.Paused==true?"Сочетания на паузе":state;
+   railRuntimeLabel.Text=state;
    railRuntimeLabel.Visibility=compactRail?Visibility.Collapsed:Visibility.Visible;
    railRuntimeProfile.Text=profile??"";
    railRuntimeProfile.Visibility=compactRail||string.IsNullOrWhiteSpace(profile)?Visibility.Collapsed:Visibility.Visible;
   }
-  runtimeStatus.HorizontalContentAlignment=showState?HorizontalAlignment.Stretch:HorizontalAlignment.Center;
-  runtimeStatus.Content=showState?railRuntimeState:compactRail?"⏻":"Runtime";
+  if(runtimeStatus.Tag as string!=command+compactRail) {
+   runtimeStatus.Tag=command+compactRail;
+   string icon=active?"M6 6 H18 V18 H6 Z":"M7 4 L20 12 L7 20 Z";
+   runtimeStatus.Content=compactRail?SvgGlyph(icon,16):InlineIconButtonContent(icon,command);
+  }
   runtimeStatus.IsEnabled=active||document!=null;
   if(railChangesButton!=null)railChangesButton.IsEnabled=document!=null;
   string statusText=string.IsNullOrWhiteSpace(profile)?state:state+" · "+profile;
-  runtimeStatus.ToolTip=showState?statusText+" · "+command:command;
+  railRuntimeState.ToolTip=statusText;
+  AutomationProperties.SetName(railRuntimeState,statusText);
+  runtimeStatus.ToolTip=command;
   ToolTipService.SetShowOnDisabled(runtimeStatus,true);
   AutomationProperties.SetName(runtimeStatus,command);
   AutomationProperties.SetHelpText(runtimeStatus,showState?statusText:"");
@@ -377,25 +392,13 @@ public sealed partial class StudioWindow {
    }
   }
   if(shellRuntimeText!=null&&shellRuntimeDot!=null) {
-   bool active=runtimeState.Running;
-   bool sameProject=document!=null&&runtime.IsRunningFor(document);
-   string savedRev=sameProject&&runtime.LoadedRevision!=null?ReadSavedRuntimeRevision():null;
-   bool synced=sameProject&&!dirty&&savedRev!=null&&runtime.LoadedRevision==savedRev&&runtimeState.Paused!=true&&string.IsNullOrEmpty(runtimeState.Error);
-   shellRuntimeDot.SetResourceReference(Shape.FillProperty,
-    !active?"OrbitMuted":runtimeState.Paused==true?"OrbitRuntimePaused":!string.IsNullOrEmpty(runtimeState.Error)?"OrbitError":"OrbitRuntimeActive");
-   if(!active) {
-    shellRuntimeText.Text="Запустить меню";
-    run.ToolTip="Сохранить проект и запустить Runtime с текущим меню";
-    AutomationProperties.SetName(run,"Запустить меню");
-   } else if(synced) {
-    shellRuntimeText.Text="Runtime активен";
-    run.ToolTip="Текущий проект загружен в Runtime · Нажмите для замены или перезапуска (с подтверждением)";
-    AutomationProperties.SetName(run,"Запустить меню");
-   } else {
-    shellRuntimeText.Text="Заменить Runtime";
-    run.ToolTip="Есть несохранённые или неприменённые изменения · При подтверждении проект сохранится и Runtime перезапустится";
-    AutomationProperties.SetName(run,"Запустить меню");
-   }
+   shellRuntimeDot.SetResourceReference(Shape.FillProperty,runtimeState.ColorKey);
+   shellRuntimeText.Text=runtimeState.Description;
+   string action=runtimeState.Running?"Заменить Runtime":"Запустить меню";
+   run.ToolTip=runtimeState.Description+" · "+(runtimeState.Running?
+    "Заменить Runtime текущим проектом после подтверждения":"Сохранить проект и запустить меню");
+   AutomationProperties.SetName(run,action);
+   AutomationProperties.SetHelpText(run,runtimeState.Description);
   }
  }
 

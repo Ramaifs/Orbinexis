@@ -11,7 +11,9 @@ using System.Windows.Shapes;
 
 namespace Studio;
 
-internal sealed record ScreenTranslatedBlock(TranslatorOcrBlock Source,string Translated);
+internal sealed record ScreenTranslatedBlock(TranslatorOcrBlock Source,string Translated,bool Failed=false) {
+ public ScreenTranslatedBlock(TranslatorOcrBlock source,string translated):this(source,translated,false){}
+}
 
 internal sealed class TranslatorScreenOverlay : Window {
  readonly Grid root=new();
@@ -47,6 +49,7 @@ internal sealed class TranslatorScreenOverlay : Window {
  readonly ProgressBar progress=new(){IsIndeterminate=true,Width=68,Height=3,Margin=new(0,0,8,0),VerticalAlignment=VerticalAlignment.Center,Visibility=Visibility.Collapsed};
  readonly TextBlock statusText=new(){FontSize=12,VerticalAlignment=VerticalAlignment.Center};
  readonly Button retryBtn;
+ readonly Button retryMissingBtn;
  readonly Button quickTranslateAltBtn;
 
  readonly IntPtr handle;
@@ -58,6 +61,7 @@ internal sealed class TranslatorScreenOverlay : Window {
  readonly Action<string> onSpeak;
  readonly Action onRetry;
  readonly Action onClose;
+ Action onRetryMissing;
  Action onQuickTranslateAlt;
  Action<bool> onToggleSeamless;
 
@@ -254,6 +258,10 @@ internal sealed class TranslatorScreenOverlay : Window {
   retryBtn.Margin=new(8,0,0,0);
   retryBtn.Visibility=Visibility.Collapsed;
 
+  retryMissingBtn=MakeActionButton("refresh","Повторить пропущенные",()=>onRetryMissing?.Invoke(),"Повторить перевод только пропущенных блоков");
+  retryMissingBtn.Margin=new(8,0,0,0);
+  retryMissingBtn.Visibility=Visibility.Collapsed;
+
   quickTranslateAltBtn=MakeActionButton("arrow","Перевести на EN",()=>onQuickTranslateAlt?.Invoke(),"Переключить направление и перевести экран");
   quickTranslateAltBtn.Margin=new(8,0,0,0);
   quickTranslateAltBtn.Visibility=Visibility.Collapsed;
@@ -262,6 +270,7 @@ internal sealed class TranslatorScreenOverlay : Window {
   statusRow.Children.Add(progress);
   statusRow.Children.Add(statusText);
   statusRow.Children.Add(retryBtn);
+  statusRow.Children.Add(retryMissingBtn);
   statusRow.Children.Add(quickTranslateAltBtn);
 
   statusPill=new Border{
@@ -337,6 +346,8 @@ internal sealed class TranslatorScreenOverlay : Window {
   ApplySpeechButtonStyle();
  }
 
+ internal void SetRetryMissingHandler(Action retryMissing)=>onRetryMissing=retryMissing;
+
  internal void ConfigureExtras(Action quickTranslateAlt,Action<bool> toggleSeamless=null,bool seamless=false,int blockScale=100,bool avoidOverlap=false,int seamlessScale=110) {
   onQuickTranslateAlt=quickTranslateAlt;
   onToggleSeamless=toggleSeamless;
@@ -411,6 +422,7 @@ internal sealed class TranslatorScreenOverlay : Window {
 
   progress.Visibility=Visibility.Collapsed;
   retryBtn.Visibility=Visibility.Collapsed;
+  retryMissingBtn.Visibility=Visibility.Collapsed;
   quickTranslateAltBtn.Visibility=Visibility.Collapsed;
   languagePill.IsEnabled=true;
   swapBtn.IsEnabled=true;
@@ -479,7 +491,11 @@ internal sealed class TranslatorScreenOverlay : Window {
    }
 
    Brush cardBg=defaultCardBg,cardBorder=defaultCardBorder,cardFg=defaultCardFg;
-   if(seamlessEnabled) {
+   if(blk.Failed) {
+    cardBorder=Brush("#F3A64B");
+    cardBg=Brush(currentLight?"#FFF7EB":"#F72B2118");
+    cardFg=Brush(currentLight?"#7A3E00":"#FFD39B");
+   } else if(seamlessEnabled) {
     var sampled=TranslatorLiveStabilizer.SampleSeamlessColors(captureBgra,captureW,captureH,captureStride,blk.Source);
     var sbBg=new SolidColorBrush(sampled.Background);sbBg.Freeze();
     var sbFg=new SolidColorBrush(sampled.Foreground);sbFg.Freeze();
@@ -489,10 +505,10 @@ internal sealed class TranslatorScreenOverlay : Window {
    }
 
    var textBlock=new TextBlock {
-    Text=blk.Translated,
+    Text=blk.Failed?$"⚠ Не переведено: {blk.Source.Text}":blk.Translated,
     Foreground=cardFg,
     FontSize=fontSize,
-    FontWeight=seamlessEnabled?FontWeights.Normal:FontWeights.Medium,
+    FontWeight=seamlessEnabled&&!blk.Failed?FontWeights.Normal:FontWeights.Medium,
     TextWrapping=TextWrapping.Wrap,
     LineHeight=fontSize*(seamlessEnabled?1.2:1.28),
     VerticalAlignment=VerticalAlignment.Center
@@ -581,9 +597,17 @@ internal sealed class TranslatorScreenOverlay : Window {
    Canvas.SetTop(renderedCards[i],placedRects[i].Y);
   }
 
+  int failedCount=currentBlocks.Count(b=>b.Failed);
+  int okCount=currentBlocks.Length-failedCount;
   string countLabel=$"{currentBlocks.Length} {PluralBlocks(currentBlocks.Length)}";
   string modeLabel=isRegion?$"область · {countLabel}":countLabel;
-  statusText.Text=$"{providerCaption} · {modeLabel} · блоки можно перетягивать · выделите область или Esc";
+  if(failedCount>0) {
+   statusText.Text=$"⚠ Переведено {okCount} из {currentBlocks.Length} · {providerCaption}";
+   retryMissingBtn.Visibility=onRetryMissing!=null?Visibility.Visible:Visibility.Collapsed;
+  } else {
+   statusText.Text=$"{providerCaption} · {modeLabel} · блоки можно перетягивать · выделите область или Esc";
+   retryMissingBtn.Visibility=Visibility.Collapsed;
+  }
   statusPill.Visibility=Visibility.Visible;
  }
 

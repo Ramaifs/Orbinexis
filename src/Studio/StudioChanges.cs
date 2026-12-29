@@ -21,11 +21,13 @@ public sealed partial class StudioWindow {
  }
 
  List<ChangeDiffRow> ComputeDraftDiffs() {
+  if(document==null||string.IsNullOrEmpty(savedState))return [];
+  return CompareVersions(JsonNode.Parse(savedState).AsObject(),document.Envelope);
+ }
+ List<ChangeDiffRow> CompareVersions(JsonObject saved,JsonObject draft) {
   var list=new List<ChangeDiffRow>();
-  if(document==null||string.IsNullOrEmpty(savedState))return list;
-  var savedRoot=JsonNode.Parse(savedState)?["settings"] as JsonObject;
-  if(savedRoot==null)return list;
-  var draftRoot=document.Settings;
+  var savedRoot=saved["settings"].AsObject();
+  var draftRoot=draft["settings"].AsObject();
 
   var savedProfiles=SettingsDocument.Array(savedRoot,"appProfiles");
   var draftProfiles=SettingsDocument.Array(draftRoot,"appProfiles");
@@ -97,7 +99,7 @@ public sealed partial class StudioWindow {
   if(sTpl.ToJsonString()!=dTpl.ToJsonString())
    list.Add(new("Текстовые шаблоны",$"Сохранено: {sTpl.Count}",$"В черновике: {dTpl.Count}",()=>Navigate(StudioPage.Templates)));
 
-  if(list.Count==0&&document.Envelope.ToJsonString()!=savedState)
+  if(list.Count==0&&!JsonNode.DeepEquals(saved,draft))
    list.Add(new("Параметры проекта","Сохранённая версия","Изменения в черновике",null));
   return list;
  }

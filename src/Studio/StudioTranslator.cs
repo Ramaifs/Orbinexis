@@ -423,8 +423,9 @@ public sealed partial class StudioWindow {
   var upload=AdvFlag("Разрешить отправку картинок выбранному сервису",preferences.AllowImageUpload);
   var captureEngine=new ComboBox{ItemsSource=new[]{"GDI","WGC","DXGI"},SelectedItem=preferences.CaptureEngine};
   Field(advancedBody,"Захват монитора",captureEngine);
-  var ocrEngine=new ComboBox{ItemsSource=new[]{"Windows","Local","PaddleOCR","Tesseract"},SelectedItem=preferences.OcrEngine};
-  Field(advancedBody,"Распознавание текста",ocrEngine);
+  var ocrEngine=new ComboBox{ItemsSource=new[]{"Auto","Windows","Local","PaddleOCR","Tesseract"},SelectedItem=string.IsNullOrWhiteSpace(preferences.OcrEngine)?"Windows":preferences.OcrEngine};
+  Field(advancedBody,"Распознавание текста (движок OCR)",ocrEngine);
+  advancedBody.Children.Add(TranslatorSurface.Text("Auto выбирает локальные пакеты при их наличии с резервом на Windows OCR. Явный выбор (Windows / Local / PaddleOCR / Tesseract) фиксирует движок для файлов, буфера и экрана.",11.5,false,"OrbitMuted"));
   TranslationLibrary.AddComponentInstallControls(advancedBody);
   var screenHint=TranslatorSurface.Text("Для полноэкранных игр используйте режим «Окно без рамок» (Borderless). В открытом оверлее можно выделить нужную область мышью.",12.5,false,"OrbitMuted");
   screenHint.Margin=new(0,6,0,4);
@@ -572,6 +573,23 @@ public sealed partial class StudioWindow {
   provider.SetResourceReference(BackgroundProperty,"TranslatorWell");
   var activeConnection=TranslatorSurface.Text("",13,false,"OrbitMuted");
   activeConnection.Margin=new(0,8,0,0);pairTab.Children.Add(activeConnection);
+  var capabilityCardBody=new StackPanel();
+  var capabilitySummaryText=TranslatorSurface.Text("",12,false,"OrbitMuted");
+  var capabilityKeyBadge=TranslatorSurface.Text("",12,true,"TranslatorMint");
+  capabilityKeyBadge.Margin=new(0,4,0,0);
+  var controlCheckRow=new WrapPanel{Margin=new(0,8,0,0)};
+  var controlCheckStatus=TranslatorSurface.Text("",12,false,"OrbitMuted");
+  controlCheckStatus.Margin=new(0,5,0,0);
+  var controlCheckBtn=TranslatorSurface.ActionButton("play","Контрольный перевод",()=>{},tip:"Проверить ключ API, сеть и защиту от капчи",iconSize:13);
+  controlCheckRow.Children.Add(controlCheckBtn);
+  capabilityCardBody.Children.Add(capabilitySummaryText);
+  capabilityCardBody.Children.Add(capabilityKeyBadge);
+  capabilityCardBody.Children.Add(controlCheckRow);
+  capabilityCardBody.Children.Add(controlCheckStatus);
+  var capabilityCard=new Border{CornerRadius=new(10),BorderThickness=new(1),Padding=new(12,9,12,9),Margin=new(0,8,0,4),Child=capabilityCardBody};
+  capabilityCard.SetResourceReference(Border.BackgroundProperty,"TranslatorWell");
+  capabilityCard.SetResourceReference(Border.BorderBrushProperty,"OrbitStroke");
+  pairTab.Children.Add(capabilityCard);
   var privacyRow=new DockPanel{Margin=new(0,9,0,0)};
   var privacyIcon=TranslatorIcons.Create("shield",14,colorResource:"TranslatorMint");
   privacyIcon.Margin=new(0,0,6,0);
@@ -1039,12 +1057,13 @@ public sealed partial class StudioWindow {
    try {
     sample.Start();
     using var driver=new FirefoxDesktopTranslator(backgroundBrowser,activeProvider);
-    var clock=System.Diagnostics.Stopwatch.StartNew();
     var first=await driver.Translate(phrase,"en","ru",cancellation.Token);
-    var cold=clock.Elapsed.TotalSeconds;
-    clock.Restart();
     var second=await driver.Translate(phrase,"en","ru",cancellation.Token);
-    testResult.Text=$"Ответ: {first.Text} · {second.Text}\nПервый запрос: {cold:F1} с · повторный: {clock.Elapsed.TotalSeconds:F1} с.\n"+
+    string firstTiming=first.BrowserStartupMs>0
+     ?$"старт браузера {first.BrowserStartupMs/1000.0:F1} с + сервис {first.ServiceLatencyMs} мс"
+     :$"сервис {first.ServiceLatencyMs} мс";
+    string secondTiming=second.FromCache?"из кэша (<1 мс)":$"сервис {second.ServiceLatencyMs} мс";
+    testResult.Text=$"Ответ: {first.Text} · {second.Text}\nПервый запрос: {firstTiming} · повторный: {secondTiming}.\n"+
      (focusChanged?"Активное окно менялось.":"Активное окно сохранилось.")+" "+
      (desktop==null?"Активный рабочий стол определить не удалось.":desktopChanged?"Рабочий стол менялся.":"Рабочий стол сохранился.");
    }catch(OperationCanceledException)when(cancellation.IsCancellationRequested) {
@@ -1244,6 +1263,53 @@ public sealed partial class StudioWindow {
   var layoutHint=TranslatorSurface.Text("",13,false,"OrbitMuted");
   layoutHint.Margin=new(0,8,0,0);section.Children.Add(layoutHint);
   section.Children.Add(TranslatorSurface.Rule());
+
+  // Independent Studio theme vs Popup Overlay theme side-by-side + live mini overlay preview
+  section.Children.Add(TranslatorSurface.Text("Темы интерфейса и окна перевода",15,true));
+  var themesGrid=new Grid{Margin=new(0,8,0,6)};
+  themesGrid.ColumnDefinitions.Add(new(){Width=new GridLength(1,GridUnitType.Star)});
+  themesGrid.ColumnDefinitions.Add(new(){Width=new GridLength(10)});
+  themesGrid.ColumnDefinitions.Add(new(){Width=new GridLength(1.15,GridUnitType.Star)});
+  var studioThemeBox=new StackPanel();
+  studioThemeBox.Children.Add(TranslatorSurface.Text("Тема Studio",12,true,"OrbitMuted"));
+  string studioThemeLabel=StudioPreferences.Current.Theme switch {
+   "light"=>"Светлая","dark"=>"Тёмная","midnight"=>"Полуночная","custom"=>"Своя палитра",_=>"Классическая"
+  };
+  studioThemeBox.Children.Add(TranslatorSurface.Text(studioThemeLabel,13.5,true));
+  var openStudioThemeBtn=TranslatorSurface.Button("Настройки темы Studio…",()=>OpenSettingsTab(0));
+  openStudioThemeBtn.Margin=new(0,6,0,0);openStudioThemeBtn.Padding=new(9,4,9,4);openStudioThemeBtn.FontSize=12;
+  studioThemeBox.Children.Add(openStudioThemeBtn);
+  var studioThemeCard=new Border{CornerRadius=new(10),BorderThickness=new(1),Padding=new(11,9,11,9),Child=studioThemeBox};
+  studioThemeCard.SetResourceReference(Border.BackgroundProperty,"TranslatorWell");
+  studioThemeCard.SetResourceReference(Border.BorderBrushProperty,"OrbitStroke");
+  Grid.SetColumn(studioThemeCard,0);themesGrid.Children.Add(studioThemeCard);
+
+  var overlayThemeStack=new StackPanel();
+  overlayThemeStack.Children.Add(TranslatorSurface.Text("Тема всплывающего окна",12,true,"OrbitMuted"));
+  var overlayThemeSegments=Segments(overlayThemeStack,"Тема всплывающего окна переводчика",themeValue,("dark","Тёмная"),("light","Светлая"));
+  var miniOverlayTitle=new TextBlock{Text="EN → RU · Google",FontSize=10.5,FontWeight=FontWeights.SemiBold};
+  var miniOverlaySrc=new TextBlock{Text="Good morning",FontSize=11,Opacity=.75,Margin=new(0,3,0,2)};
+  var miniOverlayRes=new TextBlock{Text="Доброе утро",FontSize=13,FontWeight=FontWeights.SemiBold};
+  var miniOverlayContent=new StackPanel();
+  miniOverlayContent.Children.Add(miniOverlayTitle);miniOverlayContent.Children.Add(miniOverlaySrc);miniOverlayContent.Children.Add(miniOverlayRes);
+  var miniOverlayCard=new Border{CornerRadius=new(9),BorderThickness=new(1),Padding=new(10,7,10,7),Margin=new(0,8,0,0),Child=miniOverlayContent};
+  overlayThemeStack.Children.Add(miniOverlayCard);
+  var overlayThemeCard=new Border{CornerRadius=new(10),BorderThickness=new(1),Padding=new(11,9,11,9),Child=overlayThemeStack};
+  overlayThemeCard.SetResourceReference(Border.BackgroundProperty,"TranslatorWell");
+  overlayThemeCard.SetResourceReference(Border.BorderBrushProperty,"OrbitStroke");
+  Grid.SetColumn(overlayThemeCard,2);themesGrid.Children.Add(overlayThemeCard);
+  section.Children.Add(themesGrid);
+
+  void RefreshMiniOverlayTheme() {
+   bool light=themeValue=="light";
+   miniOverlayCard.Background=TranslatorSurface.Color(light?"#FFFFFF":"#181A24");
+   miniOverlayCard.BorderBrush=TranslatorSurface.Color(light?"#9A84CC":"#7E6BB8");
+   miniOverlayTitle.Foreground=TranslatorSurface.Color(light?"#6841C7":"#C4B2FF");
+   miniOverlaySrc.Foreground=TranslatorSurface.Color(light?"#60647A":"#A4A9BD");
+   miniOverlayRes.Foreground=TranslatorSurface.Color(light?"#202133":"#F4F4FB");
+  }
+  RefreshMiniOverlayTheme();
+  section.Children.Add(TranslatorSurface.Rule());
   var textSizeBox=new Slider{Minimum=14,Maximum=32,TickFrequency=1,IsSnapToTickEnabled=true,Value=Math.Clamp(preferences.TextSize,14,32)};
   var fontSize=TranslatorSurface.Text("",14,true);
   var fontLabel=new DockPanel();
@@ -1350,8 +1416,41 @@ public sealed partial class StudioWindow {
     TranslatorBrowserBridge.Provider=>"Вручную · текст может сохраниться в истории браузера",
     _=>"Текст отправляется в облачный сервис"
    };
+   var capSnapshot=TranslatorDiagnostics.DescribeCapabilities(preferences with {Provider=SelectedProvider(),CloudEndpoint=cloudEndpoint.Text.Trim()});
+   capabilitySummaryText.Text=$"Способы: {string.Join(" · ",capSnapshot.Methods)}\nЯзыки: {capSnapshot.LanguageSupport} · Стили: {(capSnapshot.SupportsStyles?"поддерживаются":"1 вариант")}";
+   capabilityKeyBadge.Text=!capSnapshot.NeedsApiKey?"✓ API-ключ не требуется":capSnapshot.ApiKeyConfigured?"✓ API-ключ настроен":"⚠ Требуется API-ключ (нажмите «Способ перевода»)";
+   capabilityKeyBadge.SetResourceReference(TextBlock.ForegroundProperty,!capSnapshot.NeedsApiKey||capSnapshot.ApiKeyConfigured?"TranslatorMint":"OrbitError");
    RefreshPreview();
   }
+  controlCheckBtn.Click+=async (_,_)=>{
+   controlCheckBtn.IsEnabled=false;
+   controlCheckStatus.Text="Выполняем контрольный перевод «Hello» (EN → RU)…";
+   var checkOpts=preferences with {
+    Provider=SelectedProvider(),BackgroundBrowser=backgroundBrowser,BackgroundSpeedMode=backgroundSpeedMode,
+    CloudModel=cloudModel.Text.Trim(),LocalModel=localModel.Text.Trim(),
+    CloudEndpoint=cloudEndpoint.Text.Trim(),LocalEndpoint=localEndpoint.Text.Trim()
+   };
+   var sw=System.Diagnostics.Stopwatch.StartNew();
+   try {
+    using var cts=new CancellationTokenSource(TimeSpan.FromSeconds(25));
+    TranslatorResult res;
+    if(TranslatorService.IsBackground(checkOpts.Provider)) {
+     using var drv=new FirefoxDesktopTranslator(checkOpts.BackgroundBrowser,checkOpts.Provider);
+     res=await drv.Translate("Hello","en","ru",cts.Token);
+    } else if(checkOpts.Provider==TranslatorBrowserBridge.Provider) {
+     throw new InvalidDataException("Для «В моём браузере» используйте кнопку «Проверить подключение» в диалоге подключения.");
+    } else {
+     res=(await TranslationEngine.Run(checkOpts,["Hello"],new TranslatorPair("en","ru"),TranslatorTone.Neutral,cts.Token))[0];
+    }
+    string timing=res.FromCache?"из кэша (<1 мс)":res.BrowserStartupMs>0?$"старт {res.BrowserStartupMs/1000.0:F1} с + сервис {res.ServiceLatencyMs} мс":$"{Math.Max(1,sw.ElapsedMilliseconds)} мс";
+    controlCheckStatus.Text=$"✓ Контрольный перевод: «{res.Text}» ({timing})";
+    controlCheckStatus.SetResourceReference(TextBlock.ForegroundProperty,"TranslatorMint");
+   } catch(Exception ex) {
+    var diag=TranslatorDiagnostics.ClassifyError(ex,checkOpts);
+    controlCheckStatus.Text=$"⚠ {diag.Title}: {diag.Detail}";
+    controlCheckStatus.SetResourceReference(TextBlock.ForegroundProperty,"OrbitError");
+   } finally {controlCheckBtn.IsEnabled=true;}
+  };
   void ApplyProviderChange() {
    cloud.IsChecked=false;
    RefreshLanguageList(SourceSelection(),TargetCode());RefreshPair();RefreshEnabled();
@@ -1414,12 +1513,23 @@ public sealed partial class StudioWindow {
   setupForMe.SetResourceReference(BackgroundProperty,"OrbitSelection");
   setupForMe.SetResourceReference(BorderBrushProperty,"OrbitAccent");
   Button themeButton=null;
-  themeButton=TranslatorSurface.IconButton(themeValue=="light"?"moon":"sun",()=>{
-   themeValue=themeValue=="light"?"dark":"light";
-   TranslatorSurface.Apply(root,themeValue=="light");
-   themeButton.Content=TranslatorIcons.Create(themeValue=="light"?"moon":"sun",14);
+  bool syncingOverlayTheme=false;
+  void SetOverlayThemeValue(string next) {
+   if(syncingOverlayTheme||string.IsNullOrWhiteSpace(next))return;
+   syncingOverlayTheme=true;
+   try {
+    themeValue=next=="light"?"light":"dark";
+    TranslatorSurface.Apply(root,themeValue=="light");
+    if(themeButton!=null)themeButton.Content=TranslatorIcons.Create(themeValue=="light"?"moon":"sun",14);
+    overlayThemeSegments.SelectedValue=themeValue;
+    RefreshMiniOverlayTheme();
+   } finally {syncingOverlayTheme=false;}
    markDraft();
-  },"Сменить тему",14);
+  }
+  overlayThemeSegments.SelectionChanged+=(_,_)=>{
+   if(!syncingOverlayTheme&&overlayThemeSegments.SelectedValue is string v)SetOverlayThemeValue(v);
+  };
+  themeButton=TranslatorSurface.IconButton(themeValue=="light"?"moon":"sun",()=>SetOverlayThemeValue(themeValue=="light"?"dark":"light"),"Сменить тему",14);
   actions.Children.Add(setupForMe);actions.Children.Add(themeButton);actions.Children.Add(undo);
   if(runtime.ConfigurationPath is string config) {
    var path=Path.Combine(Path.GetDirectoryName(config),TranslatorRuntime.StatusFile);

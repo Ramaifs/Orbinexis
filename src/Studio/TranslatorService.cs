@@ -16,7 +16,10 @@ internal sealed record TranslatorResult(
  TranslatorSynonymGroup[] Synonyms = null,
  long ElapsedMs = 0,
  bool FromCache = false,
- bool FromFallbackBrowser = false);
+ bool FromFallbackBrowser = false,
+ bool Failed = false,
+ long BrowserStartupMs = 0,
+ long ServiceLatencyMs = 0);
 
 internal static class TranslatorService {
  internal static readonly (string Value,string Caption)[] Providers={

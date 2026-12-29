@@ -621,9 +621,9 @@ partial class Program {
   Screenshot(window,Path.Combine(root,"compact-navigation.png"));
   int beforeCreate=menuNavigator.MenuCount;
   Dispatcher.CurrentDispatcher.BeginInvoke(DispatcherPriority.ApplicationIdle,new Action(()=>{
-   var actions=app.Windows.OfType<Window>().Single(w=>w.IsVisible&&w.Title=="Быстрые действия");
+   var actions=app.Windows.OfType<Window>().Single(w=>w.IsVisible&&w.Title=="Все команды");
    All<Button>(actions).Single(b=>AutomationProperties.GetName(b)=="Создать меню"||b.Content?.ToString()=="Создать меню").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-  }));Click("Настроить действия");
+  }));Click("Все команды");
   Check(menuNavigator.MenuCount==beforeCreate+1&&Field<bool>("dirty")&&Field<DockPanel>("menuWorkspace").IsVisible,
    "Home creates a menu through the existing editor and marks the project dirty");
   Call("RestoreHistory",false);

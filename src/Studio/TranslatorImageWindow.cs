@@ -89,6 +89,21 @@ internal sealed class TranslatorImageWindow : Window {
  readonly Border resultCard;
  readonly TextBlock resultHeader=new(){Text="Перевод",FontSize=11.5,FontWeight=FontWeights.SemiBold,VerticalAlignment=VerticalAlignment.Center};
  readonly TextBlock timingBadge=new(){FontSize=11,VerticalAlignment=VerticalAlignment.Center,Margin=new(8,0,0,0),Visibility=Visibility.Collapsed};
+ readonly Button altLangRetryBtn;
+ readonly Border blockEditorCard;
+ readonly WrapPanel blockChipsRow=new(){Margin=new(0,4,0,6)};
+ readonly TextBox blockTextInput=new(){TextWrapping=TextWrapping.Wrap,AcceptsReturn=true,MinHeight=42,MaxHeight=72,FontSize=12.5,Padding=new(6,4,6,4)};
+ readonly TextBox blockXInput=new(){Width=48,FontSize=11.5,Padding=new(4,2,4,2)};
+ readonly TextBox blockYInput=new(){Width=48,FontSize=11.5,Padding=new(4,2,4,2)};
+ readonly TextBox blockWInput=new(){Width=48,FontSize=11.5,Padding=new(4,2,4,2)};
+ readonly TextBox blockHInput=new(){Width=48,FontSize=11.5,Padding=new(4,2,4,2)};
+ readonly TextBlock blockEditorStatus=new(){FontSize=11.5,VerticalAlignment=VerticalAlignment.Center,Margin=new(8,0,0,0)};
+ readonly Button retranslateBlockBtn;
+ ScreenTranslatedBlock[] editableBlocks=[];
+ int selectedEditBlock=-1;
+ string altCandidateLang;
+ Action<string> onRetryWithCandidateLang;
+ Action<int,TranslatorOcrBlock> onRetranslateSingleBlock;
  readonly TextBox resultBox=new(){IsReadOnly=true,IsReadOnlyCaretVisible=false,TextWrapping=TextWrapping.Wrap,
   BorderThickness=new(0),Background=Brushes.Transparent,Padding=new(0),MaxHeight=175,
   VerticalScrollBarVisibility=ScrollBarVisibility.Auto,FontSize=18};
@@ -131,12 +146,76 @@ internal sealed class TranslatorImageWindow : Window {
  internal string CurrentSourceText=>sourceBox.Text.Trim();
  internal string CurrentResultText=>resultBox.Text.Trim();
 
- internal void ConfigureExtras(Action snipScreen,Func<string,string,bool> saveWord) {
+ internal void ConfigureExtras(Action snipScreen,Func<string,string,bool> saveWord,
+  Action<string> retryWithCandidateLang=null,Action<int,TranslatorOcrBlock> retranslateSingleBlock=null) {
   onSnipScreen=snipScreen;
   onSaveWord=saveWord;
+  onRetryWithCandidateLang=retryWithCandidateLang;
+  onRetranslateSingleBlock=retranslateSingleBlock;
   snipDropButton.Visibility=snipScreen!=null?Visibility.Visible:Visibility.Collapsed;
   snipAnotherBtn.Visibility=snipScreen!=null?Visibility.Visible:Visibility.Collapsed;
   saveWordBtn.Visibility=saveWord!=null?Visibility.Visible:Visibility.Collapsed;
+ }
+
+ internal void SetCloseCandidate(string candidateCode) {
+  altCandidateLang=string.IsNullOrWhiteSpace(candidateCode)?null:candidateCode.Trim();
+  if(altCandidateLang==null||onRetryWithCandidateLang==null) {
+   altLangRetryBtn.Visibility=Visibility.Collapsed;
+   return;
+  }
+  string name=TranslatorLanguages.Find(altCandidateLang)?.Name??altCandidateLang.ToUpperInvariant();
+  altLangRetryBtn.Content=$"Повторить как {name} ({altCandidateLang.ToUpperInvariant()})";
+  altLangRetryBtn.Visibility=Visibility.Visible;
+ }
+
+ internal void SetEditableBlocks(ScreenTranslatedBlock[] blocks,int keepSelection=-1) {
+  editableBlocks=blocks??[];
+  blockChipsRow.Children.Clear();
+  if(editableBlocks.Length==0||onRetranslateSingleBlock==null) {
+   selectedEditBlock=-1;
+   blockEditorCard.Visibility=Visibility.Collapsed;
+   return;
+  }
+  for(int i=0;i<editableBlocks.Length;i++) {
+   int idx=i;
+   var blk=editableBlocks[i];
+   string tag=(blk.Failed?"⚠ ":"")+ $"#{i+1}";
+   var chip=MakeMiniButton(tag,()=>SelectEditableBlock(idx));
+   chip.ToolTip=blk.Source.Text;
+   chip.Margin=new(0,0,4,4);
+   AutomationProperties.SetName(chip,$"Блок OCR {i+1}");
+   blockChipsRow.Children.Add(chip);
+  }
+  blockEditorCard.Visibility=Visibility.Visible;
+  SelectEditableBlock(keepSelection>=0&&keepSelection<editableBlocks.Length?keepSelection:0);
+ }
+
+ void SelectEditableBlock(int idx) {
+  if(idx<0||idx>=editableBlocks.Length){selectedEditBlock=-1;return;}
+  selectedEditBlock=idx;
+  var blk=editableBlocks[idx];
+  blockTextInput.Text=blk.Source.Text;
+  blockXInput.Text=Math.Round(blk.Source.X).ToString(System.Globalization.CultureInfo.InvariantCulture);
+  blockYInput.Text=Math.Round(blk.Source.Y).ToString(System.Globalization.CultureInfo.InvariantCulture);
+  blockWInput.Text=Math.Round(blk.Source.Width).ToString(System.Globalization.CultureInfo.InvariantCulture);
+  blockHInput.Text=Math.Round(blk.Source.Height).ToString(System.Globalization.CultureInfo.InvariantCulture);
+  blockEditorStatus.Text=blk.Failed?"⚠ Блок не переведён":$"Перевод: {(blk.Translated.Length>48?blk.Translated[..48]+"…":blk.Translated)}";
+ }
+
+ void ApplySingleBlockRetranslate() {
+  if(selectedEditBlock<0||selectedEditBlock>=editableBlocks.Length||onRetranslateSingleBlock==null)return;
+  string newText=blockTextInput.Text.Trim();
+  if(string.IsNullOrEmpty(newText))return;
+  var old=editableBlocks[selectedEditBlock].Source;
+  double Parse(TextBox box,double fb)=>double.TryParse(box.Text.Replace(',','.'),System.Globalization.CultureInfo.InvariantCulture,out double v)&&double.IsFinite(v)?Math.Max(0,v):fb;
+  var updated=new TranslatorOcrBlock(
+   Parse(blockXInput,old.X),
+   Parse(blockYInput,old.Y),
+   Math.Max(8,Parse(blockWInput,old.Width)),
+   Math.Max(8,Parse(blockHInput,old.Height)),
+   newText){LineHeight=old.LineHeight};
+  blockEditorStatus.Text="Переводим выбранную строку…";
+  onRetranslateSingleBlock(selectedEditBlock,updated);
  }
 
  internal void SetImageExtras(string timingCaption,bool saved) {
@@ -416,8 +495,30 @@ internal sealed class TranslatorImageWindow : Window {
   var resHeadRow=new StackPanel{Orientation=Orientation.Horizontal,VerticalAlignment=VerticalAlignment.Center};
   resHeadRow.Children.Add(resultHeader);
   resHeadRow.Children.Add(timingBadge);
+  altLangRetryBtn=MakeMiniButton("Повторить другим языком",()=>{if(altCandidateLang!=null)onRetryWithCandidateLang?.Invoke(altCandidateLang);});
+  altLangRetryBtn.Margin=new(8,0,0,0);
+  altLangRetryBtn.Visibility=Visibility.Collapsed;
+  resHeadRow.Children.Add(altLangRetryBtn);
   var resHeadDock=new DockPanel{Margin=new(0,0,0,6)};
   resHeadDock.Children.Add(resHeadRow);
+
+  // Per-block inline OCR text + bbox editor (re-translates ONLY the edited block)
+  retranslateBlockBtn=MakeActionButton("arrow","Перевести строку",true,ApplySingleBlockRetranslate);
+  AutomationProperties.SetName(retranslateBlockBtn,"Перевести только выбранную строку");
+  var bboxRow=new WrapPanel{Margin=new(0,6,0,6),VerticalAlignment=VerticalAlignment.Center};
+  void AddCoord(string lbl,TextBox tb){
+   bboxRow.Children.Add(new TextBlock{Text=lbl,FontSize=11,VerticalAlignment=VerticalAlignment.Center,Margin=new(0,0,3,0),Opacity=.75});
+   tb.Margin=new(0,0,8,0);bboxRow.Children.Add(tb);
+  }
+  AddCoord("X:",blockXInput);AddCoord("Y:",blockYInput);AddCoord("W:",blockWInput);AddCoord("H:",blockHInput);
+  bboxRow.Children.Add(retranslateBlockBtn);
+  bboxRow.Children.Add(blockEditorStatus);
+  var blkStack=new StackPanel();
+  blkStack.Children.Add(new TextBlock{Text="Правка распознанной строки и рамки (перевод одного блока)",FontSize=11.5,FontWeight=FontWeights.SemiBold,Opacity=.82});
+  blkStack.Children.Add(blockChipsRow);
+  blkStack.Children.Add(blockTextInput);
+  blkStack.Children.Add(bboxRow);
+  blockEditorCard=new Border{CornerRadius=new(12),Padding=new(12,9,12,9),BorderThickness=new(1),Margin=new(0,10,0,0),Child=blkStack,Visibility=Visibility.Collapsed};
 
   var resFooter=new DockPanel{Margin=new(0,10,0,0)};
   var resActions=new StackPanel{Orientation=Orientation.Horizontal,VerticalAlignment=VerticalAlignment.Center};
@@ -437,6 +538,7 @@ internal sealed class TranslatorImageWindow : Window {
 
   workspace.Children.Add(imageCard);
   workspace.Children.Add(statusPanel);
+  workspace.Children.Add(blockEditorCard);
   workspace.Children.Add(sourceCard);
   workspace.Children.Add(resultCard);
 
@@ -939,6 +1041,14 @@ internal sealed class TranslatorImageWindow : Window {
   sourceHeader.Foreground=muted;
   sourceBox.Foreground=fg;
   sourceBox.CaretBrush=fg;
+
+  blockEditorCard.Background=well;
+  blockEditorCard.BorderBrush=border;
+  blockTextInput.Background=surface;blockTextInput.Foreground=fg;blockTextInput.CaretBrush=fg;
+  foreach(var coord in new[]{blockXInput,blockYInput,blockWInput,blockHInput}){coord.Background=surface;coord.Foreground=fg;coord.CaretBrush=fg;}
+  blockEditorStatus.Foreground=muted;
+  retranslateBlockBtn.Background=accent;retranslateBlockBtn.Foreground=accentText;
+  altLangRetryBtn.Background=pillBg;altLangRetryBtn.Foreground=accent;
 
   resultCard.Background=headerBg;
   resultCard.BorderBrush=pillBorder;

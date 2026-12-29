@@ -20,7 +20,9 @@ internal static class TranslationEngine {
  static readonly Dictionary<string,Task<TranslatorResult>> running=new();
  static readonly LinkedList<string> order=new();
  static readonly Dictionary<string,(TranslatorResult Value,DateTime Until,LinkedListNode<string> Node)> cache=new();
- internal static void ClearCache(){lock(gate){cache.Clear();order.Clear();}}
+ static long cacheGeneration;
+ internal static long CacheGeneration {get{lock(gate)return cacheGeneration;}}
+ internal static void ClearCache(){lock(gate){cacheGeneration++;cache.Clear();order.Clear();running.Clear();}}
  static string Key(TranslatorPreferences o,TranslatorPair pair,TranslatorTone tone,string text)=>
   Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(new{o.Provider,o.CloudEndpoint,o.CloudModel,
    o.LocalEndpoint,o.LocalModel,o.CustomInstruction,pair,tone,text})));
@@ -40,14 +42,16 @@ internal static class TranslationEngine {
   var jobs=new List<Task<TranslatorResult>>();
   var missing=new List<(string Key,string Text,TaskCompletionSource<TranslatorResult> Done)>();
   SemaphoreSlim limit;
+  long startGeneration;
   lock(gate) {
+   startGeneration=cacheGeneration;
    if(!limits.TryGetValue(o.Provider,out limit))limits[o.Provider]=limit=new(size==1?1:3);
    foreach(string t in groups.SelectMany(x=>x)) {
     if(string.IsNullOrWhiteSpace(t)){jobs.Add(Task.FromResult(new TranslatorResult(t,pair.From)));continue;}
     string key=Key(o,pair,tone,t);
     if(cache.TryGetValue(key,out var hit)) {
      order.Remove(hit.Node);
-     if(hit.Until>DateTime.UtcNow){order.AddFirst(hit.Node);jobs.Add(Task.FromResult(hit.Value with {ElapsedMs=0,FromCache=true}));continue;}
+     if(hit.Until>DateTime.UtcNow){order.AddFirst(hit.Node);jobs.Add(Task.FromResult(hit.Value with {ElapsedMs=0,BrowserStartupMs=0,ServiceLatencyMs=0,FromCache=true}));continue;}
      cache.Remove(key);
     }
     if(!running.TryGetValue(key,out var task)) {
@@ -96,9 +100,11 @@ internal static class TranslationEngine {
      lock(gate)for(int i=0;i<items.Count;i++) {
       var (key,_,done)=items[i];
       running.Remove(key);
-      var stamped=result[i] with {ElapsedMs=elapsed,FromCache=false};
-      if(cache.Count>=512){cache.Remove(order.Last.Value);order.RemoveLast();}
-      cache[key]=(stamped,DateTime.UtcNow.AddMinutes(30),order.AddFirst(key));
+      var stamped=result[i] with {ElapsedMs=elapsed,BrowserStartupMs=0,ServiceLatencyMs=elapsed,FromCache=false};
+      if(startGeneration==cacheGeneration) {
+       if(cache.Count>=512){cache.Remove(order.Last.Value);order.RemoveLast();}
+       cache[key]=(stamped,DateTime.UtcNow.AddMinutes(30),order.AddFirst(key));
+      }
       done.TrySetResult(stamped);
      }
     }finally{limit.Release();}

@@ -48,8 +48,8 @@ public sealed partial class StudioWindow {
   Border Badge(TextBlock text){var badge=Card(text,"OrbitControl");badge.VerticalAlignment=VerticalAlignment.Center;badge.Padding=new Thickness(9,5,9,5);badge.BorderThickness=new Thickness(0);badge.CornerRadius=new CornerRadius(6);return badge;}
   Button Link(string title,Action action){var button=new Button{Content=title,Padding=new Thickness(8,4,8,4),MinHeight=31,VerticalAlignment=VerticalAlignment.Center};button.Click+=(_,_)=>Guard(action);return button;}
   void Footer(Panel view,UIElement action){var row=new DockPanel{Margin=new Thickness(0,12,0,0)};view.Children.Add(row);var diag=Link("Диагностика",()=>Navigate(StudioPage.Diagnostics));diag.SetResourceReference(ForegroundProperty,"OrbitV31Link");diag.SetResourceReference(StyleProperty,"OrbitGhostButton");DockPanel.SetDock(diag,Dock.Right);row.Children.Add(diag);if(action is Button button)button.HorizontalAlignment=HorizontalAlignment.Left;row.Children.Add(action);}
-  var runtimePage=Page();homeRuntimeState=Muted();homeSystemBadgeText=Strong();homeSystemBadge=Badge(homeSystemBadgeText);
-  Row(runtimePage,"Состояние",homeRuntimeState,homeSystemBadge);
+  var runtimePage=Page();homeRuntimeState=Strong();homeRuntimeDetail=Muted();
+  Row(runtimePage,"Состояние",homeRuntimeDetail,Badge(homeRuntimeState));
   var profileButton=Link("Профили",()=>Navigate(StudioPage.Profiles));homeProfileButton=profileButton;
   homeActiveProfile=Muted();Row(runtimePage,"Активный профиль",homeActiveProfile,profileButton);
   var projectPage=Page();homeProjectState=Strong();
@@ -57,10 +57,21 @@ public sealed partial class StudioWindow {
   Row(projectPage,menus.Current?.ProfileName??"Проект",Muted(document==null?"Откройте проект":$"{menuCount} меню · {sectorCount} сект."),Badge(homeProjectState));
   homeRuntimeRevision=Muted();var compare=Link("Сравнить",OpenChangesDialog);compare.IsEnabled=document!=null;Row(projectPage,"Версия в Runtime",homeRuntimeRevision,compare);
   void Conflicts(Panel view) {
-   var status=Strong();var issues=document==null?null:ProfileRules.Conflicts(document.Settings);
-   status.Text=issues==null?"Нет данных":issues.Count==0?"✓ Нет конфликтов":$"Есть конфликты · {issues.Count}";
-   status.ToolTip=issues==null?null:string.Join(Environment.NewLine,issues);status.SetResourceReference(TextBlock.ForegroundProperty,issues?.Count==0?"OrbitHomeStatusOk":"OrbitMuted");
-   Row(view,"Конфликты клавиш",Muted("Внутри каждого меню"),status,false);
+   var legacy=document==null?null:ProfileRules.Conflicts(document.Settings,HotkeyText.Display);
+   var unified=document==null?null:HotkeyConflicts.FindConflicts(document.Settings,StudioPreferences.Current.Translator);
+   int count=document==null?0:Math.Max(legacy.Count,unified.Count);
+   string text=document==null?"Нет данных":count==0?"✓ Нет конфликтов":$"Есть конфликты · {count}";
+   string tooltip=document==null?null:count==0?"Конфликтов между меню, профилями, жестами и переводчиком нет":
+    string.Join(Environment.NewLine,legacy.Concat(unified.Select(c=>$"{c.First.Title} ↔ {c.Second.Title} ({c.First.DisplayHotkey})")).Distinct());
+   var label=Strong(text);
+   label.ToolTip=tooltip;
+   label.Foreground=StudioTheme.Brush(document==null?StudioTheme.Palette.Muted:count==0?"#79DFBF":"#FF8A8A");
+   var btn=Link(text,ShowHotkeyConflictsDialog);
+   btn.Content=label;
+   btn.SetResourceReference(StyleProperty,"OrbitGhostButton");
+   btn.IsEnabled=document!=null;
+   btn.ToolTip=tooltip;
+   Row(view,"Конфликты клавиш",Muted("Меню, профили, жесты и переводчик"),btn,false);
   }
   Conflicts(runtimePage);Conflicts(projectPage);
   Footer(runtimePage,Link("Управление Runtime",()=>OpenSettingsTab(1)));
@@ -170,39 +181,54 @@ public sealed partial class StudioWindow {
   new("diagnostics","Диагностика","CPU и RAM всех модулей",Color.FromRgb(116,222,191),()=>Navigate(StudioPage.Diagnostics))
  ];
  string HomeActionsPath=>System.IO.Path.Combine(System.IO.Path.GetDirectoryName(StudioPreferences.DefaultPath),"Home.actions.json");
+ static List<string> DefaultHomeActions()=>["open","chain","test"];
+ const int PinLimit=4;
  List<string> ReadHomeActions() {
-  try {var values=JsonSerializer.Deserialize<List<string>>(File.ReadAllText(HomeActionsPath));var ids=HomeActionCatalog().Select(a=>a.Id).ToHashSet();var result=values?.Where(ids.Contains).Distinct().Take(4).ToList();if(result is {Count:>0})return result;}
-  catch(Exception e)when(e is IOException or UnauthorizedAccessException or JsonException){}
-  return ["open","chain","test"];
+  try {
+   var values=JsonSerializer.Deserialize<List<string>>(File.ReadAllText(HomeActionsPath));
+   if(values is {Count:0})return [];
+   var ids=HomeActionCatalog().Select(a=>a.Id).ToHashSet();
+   var valid=values?.Where(ids.Contains).Distinct().Take(PinLimit).ToList();
+   if(valid is {Count:>0})return valid;
+  }catch(Exception e)when(e is IOException or UnauthorizedAccessException or JsonException){}
+  return DefaultHomeActions();
  }
  UIElement BuildHomeActionsV31() {
-  var outer=new StackPanel{Margin=new Thickness(16,12,16,12)};
-  var head=new DockPanel{Margin=new Thickness(0,0,0,10)};
+  var outer=new StackPanel{Margin=new Thickness(14,9,14,9)};
+  var head=new DockPanel();
   var more=Command(head,"",OpenHomeActions);DockPanel.SetDock(more,Dock.Right);
-  more.Content=InlineIconButtonContent("M4 6 H20 M4 12 H20 M4 18 H20 M8 3 V9 M16 9 V15 M10 15 V21","Настроить действия");
-  more.SetResourceReference(StyleProperty,"OrbitGhostButton");AutomationProperties.SetName(more,"Настроить действия");more.Margin=new Thickness(8,0,0,0);
-  var titleStack=new StackPanel{Orientation=Orientation.Horizontal,VerticalAlignment=VerticalAlignment.Center};
-  titleStack.Children.Add(new TextBlock{Text="Быстрые действия",FontWeight=FontWeights.SemiBold,FontSize=15,VerticalAlignment=VerticalAlignment.Center});
-  var titleHint=new TextBlock{Text="  ·  частые команды и управление Runtime",FontSize=12,VerticalAlignment=VerticalAlignment.Center,TextTrimming=TextTrimming.CharacterEllipsis};
-  titleHint.SetResourceReference(TextBlock.ForegroundProperty,"OrbitMuted");
-  titleStack.Children.Add(titleHint);
-  head.Children.Add(titleStack);
-  outer.Children.Add(head);
+  more.Content=InlineIconButtonContent("M4 6 H20 M4 12 H20 M4 18 H20 M8 3 V9 M16 9 V15 M10 15 V21","Настроить");
+  more.SetResourceReference(StyleProperty,"OrbitGhostButton");AutomationProperties.SetName(more,"Настроить действия");more.Margin=new Thickness(6,0,0,0);
+  var all=Command(head,"Все команды",OpenCommandList);
+  DockPanel.SetDock(all,Dock.Right);all.Margin=new Thickness(0);
+  AutomationProperties.SetName(all,"Все команды");
+  var title=new TextBlock{Text="Закреплённые команды",FontWeight=FontWeights.SemiBold,FontSize=15,
+   VerticalAlignment=VerticalAlignment.Center,TextTrimming=TextTrimming.CharacterEllipsis};
+  var start=homeStartCommand=Command(head,"Запустить Runtime",()=>{if(!runtime.IsRunning)Run();});
+  start.SetResourceReference(StyleProperty,"OrbitPrimaryButton");
+  start.Padding=new Thickness(10,5,10,5);start.Margin=new Thickness(0,0,8,0);
+  start.HorizontalContentAlignment=HorizontalAlignment.Center;
+  DockPanel.SetDock(start,Dock.Right);
+  head.Children.Add(title);outer.Children.Add(head);
 
-  var bar=new DockPanel();
-  var runtimeGroup=new StackPanel{Orientation=Orientation.Horizontal,VerticalAlignment=VerticalAlignment.Center,Margin=new Thickness(10,0,0,0)};
-  DockPanel.SetDock(runtimeGroup,Dock.Right);
-  homeRuntimeCommand=Command(runtimeGroup,"Запустить Runtime",ToggleRuntimeFromStudio);
-  homeRuntimeCommand.SetResourceReference(StyleProperty,"OrbitPrimaryButton");
-  homeRuntimeCommand.MinHeight=44;homeRuntimeCommand.Padding=new Thickness(16,8,16,8);homeRuntimeCommand.Margin=new Thickness(0,0,6,0);
-  homePauseCommand=Command(runtimeGroup,"Приостановить сочетания",()=>{if(ReadRuntimeState().Paused is bool paused)runtime.SetHotkeysPaused(!paused);RefreshRuntimePresentation();});
-  homePauseCommand.MinHeight=44;homePauseCommand.Padding=new Thickness(12,8,12,8);homePauseCommand.Margin=new Thickness(0);
-  bar.Children.Add(runtimeGroup);
-
-  var actions=new System.Windows.Controls.Primitives.UniformGrid{Rows=1,VerticalAlignment=VerticalAlignment.Center};
+  var actions=new System.Windows.Controls.Primitives.UniformGrid{VerticalAlignment=VerticalAlignment.Center};
   var catalog=HomeActionCatalog();
   var pinned=ReadHomeActions();
+  actions.Visibility=pinned.Count==0?Visibility.Collapsed:Visibility.Visible;
+  actions.Margin=new Thickness(-3,6,-3,0);
   actions.Columns=Math.Max(1,pinned.Count);
+  var fullCaption=more.Content;
+  var settingsGlyph=SvgGlyph("M4 6 H20 M4 12 H20 M4 18 H20 M8 3 V9 M16 9 V15 M10 15 V21",16);
+  more.ToolTip="Настроить закреплённые команды";
+  void Fit() {
+   double width=head.ActualWidth;
+   bool compact=width<640;
+   more.Content=compact?settingsGlyph:fullCaption;
+   title.Text=compact&&start.IsVisible?"Закреплено":"Закреплённые команды";
+   actions.Columns=pinned.Count switch {4 when width<810=>2,3 when width<600=>2,_=>Math.Max(1,pinned.Count)};
+  }
+  head.SizeChanged+=(_,_)=>Fit();
+  start.IsVisibleChanged+=(_,_)=>Fit();
   foreach(string id in pinned) {
    var action=catalog.Single(a=>a.Id==id);
    var inner=new DockPanel();
@@ -222,23 +248,14 @@ public sealed partial class StudioWindow {
    button.Content=inner;
    button.ToolTip=action.Caption+" · "+action.Description;
    button.Padding=new Thickness(10,7,10,7);
-   button.Margin=new Thickness(0,0,8,0);
+   button.Margin=new Thickness(3);
    button.MinHeight=48;
    button.HorizontalAlignment=HorizontalAlignment.Stretch;
    button.HorizontalContentAlignment=HorizontalAlignment.Stretch;
    button.SetResourceReference(BackgroundProperty,"OrbitControl");
    button.SetResourceReference(BorderBrushProperty,"OrbitStroke");
   }
-  bar.Children.Add(actions);
-  bar.SizeChanged+=(_,e)=>{
-   bool narrow=e.NewSize.Width<760;
-   DockPanel.SetDock(runtimeGroup,narrow?Dock.Bottom:Dock.Right);
-   runtimeGroup.Margin=narrow?new Thickness(0,8,0,0):new Thickness(10,0,0,0);
-   actions.Rows=narrow?0:1;
-   actions.Columns=narrow?Math.Min(2,Math.Max(1,pinned.Count)):Math.Max(1,pinned.Count);
-  };
-  outer.Children.Add(bar);
-
+  outer.Children.Add(actions);
   var card=Card(outer,"OrbitSurface");card.Name="HomeQuickActions";card.CornerRadius=new CornerRadius(14);return card;
  }
  static string HomeActionIcon(string id)=>id switch {
@@ -256,37 +273,113 @@ public sealed partial class StudioWindow {
   "map"=>"M12 3 V9 M6 15 L3 21 M18 15 L21 21 M9 9 H15 V15 H9 Z",
   _=>"M4 4 H10 V10 H4 Z M14 4 H20 V10 H14 Z M4 14 H10 V20 H4 Z M14 14 H20 V20 H14 Z"
  };
- void OpenHomeActions() {
-  var dialog=CatalogWindow("Быстрые действия",580,560);StudioTheme.Apply(dialog);
-  var root=new DockPanel{Margin=new Thickness(20)};dialog.Content=root;
-  var foot=new WrapPanel{HorizontalAlignment=HorizontalAlignment.Right,Margin=new Thickness(0,12,0,0)};DockPanel.SetDock(foot,Dock.Bottom);root.Children.Add(foot);
-  var list=new StackPanel();root.Children.Add(InspectorScroll(list));
-  list.Children.Add(new TextBlock{Text="Закрепите до четырёх команд",FontSize=20,FontWeight=FontWeights.SemiBold,Margin=new Thickness(0,0,0,4)});
-  var sub=new TextBlock{Text="Нажмите на команду для мгновенного запуска или переключите тумблер, чтобы закрепить её на Главной.",FontSize=12.5,TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,0,0,14)};
-  sub.SetResourceReference(TextBlock.ForegroundProperty,"OrbitMuted");list.Children.Add(sub);
-  var selected=ReadHomeActions();var checks=new List<CheckBox>();
+ FrameworkElement HomeActionSummary(HomeAction action) {
+  var row=new DockPanel{Margin=new Thickness(2,3,6,3)};
+  var badge=HomeTileBadge(HomeActionIcon(action.Id),action.Accent);
+  badge.Width=30;badge.Height=30;badge.CornerRadius=new CornerRadius(7);badge.Margin=new Thickness(0,0,10,0);
+  row.Children.Add(badge);
+  var copy=new StackPanel{VerticalAlignment=VerticalAlignment.Center};
+  copy.Children.Add(new TextBlock{Text=action.Caption,FontWeight=FontWeights.SemiBold,FontSize=13});
+  var detail=new TextBlock{Text=action.Description,FontSize=11.5,TextWrapping=TextWrapping.Wrap};
+  detail.SetResourceReference(TextBlock.ForegroundProperty,"OrbitMuted");
+  copy.Children.Add(detail);row.Children.Add(copy);return row;
+ }
+ void OpenCommandList() {
+  var dialog=CatalogWindow("Все команды",510,570);StudioTheme.Apply(dialog);
+  var list=new StackPanel{Margin=new Thickness(16)};
+  dialog.Content=InspectorScroll(list);
+  dialog.PreviewKeyDown+=(_,e)=>{if(e.Key==Key.Escape){e.Handled=true;dialog.Close();}};
   foreach(var action in HomeActionCatalog()) {
-   var row=new DockPanel{Margin=new Thickness(0,3,0,3)};
-   var pin=new CheckBox{Content="На главной",IsChecked=selected.Contains(action.Id),VerticalAlignment=VerticalAlignment.Center,Margin=new Thickness(10,0,0,0)};
-   StudioTheme.UseSwitch(pin);
-   checks.Add(pin);DockPanel.SetDock(pin,Dock.Right);row.Children.Add(pin);
-   void Refresh()=>checks.ForEach(c=>c.IsEnabled=c.IsChecked==true||selected.Count<4);
-   pin.Checked+=(_,_)=>{if(!selected.Contains(action.Id))selected.Add(action.Id);Refresh();};pin.Unchecked+=(_,_)=>{selected.Remove(action.Id);Refresh();};
-   var btnInner=new DockPanel();
-   var badge=HomeTileBadge(HomeActionIcon(action.Id),action.Accent);badge.Width=30;badge.Height=30;badge.CornerRadius=new CornerRadius(7);badge.Margin=new Thickness(0,0,10,0);
-   DockPanel.SetDock(badge,Dock.Left);btnInner.Children.Add(badge);
-   var copy=new StackPanel{VerticalAlignment=VerticalAlignment.Center};
-   copy.Children.Add(new TextBlock{Text=action.Caption,FontWeight=FontWeights.SemiBold,FontSize=13});
-   var d=new TextBlock{Text=action.Description,FontSize=11.5};d.SetResourceReference(TextBlock.ForegroundProperty,"OrbitMuted");copy.Children.Add(d);
-   btnInner.Children.Add(copy);
-   var button=Command(row,"",()=>{dialog.Close();Guard(action.Run);});button.Content=btnInner;AutomationProperties.SetName(button,action.Caption);button.IsEnabled=!action.NeedsProject||document!=null;button.HorizontalContentAlignment=HorizontalAlignment.Stretch;button.Padding=new Thickness(10,6,10,6);button.Margin=new Thickness(0);
-   list.Children.Add(row);
+   var button=Command(list,"",()=>{dialog.Close();Guard(action.Run);});
+   button.Content=HomeActionSummary(action);
+   button.HorizontalContentAlignment=HorizontalAlignment.Stretch;
+   button.IsEnabled=!action.NeedsProject||document!=null;
+   AutomationProperties.SetName(button,action.Caption);
   }
-  foreach(var check in checks)check.IsEnabled=check.IsChecked==true||selected.Count<4;
-  Command(foot,"Отмена",dialog.Close);
-  var save=Command(foot,"Сохранить",()=>Guard(()=>{
-   Directory.CreateDirectory(System.IO.Path.GetDirectoryName(HomeActionsPath));File.WriteAllText(HomeActionsPath,JsonSerializer.Serialize(selected));dialog.Close();Navigate(StudioPage.Home);
-  }));save.SetResourceReference(StyleProperty,"OrbitPrimaryButton");dialog.ShowDialog();
+  dialog.ShowDialog();
+ }
+ void OpenHomeActions() {
+  var dialog=CatalogWindow("Закреплённые команды",626,616);StudioTheme.Apply(dialog);
+  dialog.MinWidth=460;dialog.MinHeight=320;
+  var root=new DockPanel();dialog.Content=new Border{Child=root,Padding=new Thickness(20)};
+  var header=new DockPanel{Margin=new Thickness(0,0,0,8)};
+  DockPanel.SetDock(header,Dock.Top);root.Children.Add(header);
+  var count=new TextBlock{Name="PinnedCount",FontWeight=FontWeights.SemiBold,FontSize=15,VerticalAlignment=VerticalAlignment.Center};
+  count.SetResourceReference(TextBlock.ForegroundProperty,"OrbitFocus");
+  AutomationProperties.SetLiveSetting(count,AutomationLiveSetting.Polite);
+  DockPanel.SetDock(count,Dock.Right);header.Children.Add(count);
+  header.Children.Add(new TextBlock{Text="Команды на Главной",FontSize=20,FontWeight=FontWeights.SemiBold});
+  var hint=new TextBlock{FontSize=13,TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,0,0,12)};
+  hint.SetResourceReference(TextBlock.ForegroundProperty,"OrbitMuted");
+  DockPanel.SetDock(hint,Dock.Top);root.Children.Add(hint);
+  var foot=new DockPanel{Margin=new Thickness(0,12,0,0),LastChildFill=false};DockPanel.SetDock(foot,Dock.Bottom);root.Children.Add(foot);
+  var list=new StackPanel();root.Children.Add(InspectorScroll(list));
+  var selected=ReadHomeActions();
+  var catalog=HomeActionCatalog();
+  void Move(string id,int delta) {
+   int index=selected.IndexOf(id);
+   if(index<0||index+delta<0||index+delta>=selected.Count)return;
+   selected.RemoveAt(index);selected.Insert(index+delta,id);Refresh(id);
+  }
+  void Refresh(string focusId=null) {
+   count.Text=$"{selected.Count} из {PinLimit}";
+   hint.Text=(selected.Count==PinLimit?"Снимите отметку, чтобы добавить другую команду.":
+    "Отметьте до четырёх команд. Можно снять все отметки.")+" Порядок меняют стрелки или Alt + ↑ / ↓.";
+   list.Children.Clear();
+   CheckBox focus=null;
+   foreach(var action in catalog.OrderBy(a=>selected.Contains(a.Id)?selected.IndexOf(a.Id):PinLimit)) {
+    int index=selected.IndexOf(action.Id);
+    var row=new DockPanel{Margin=new Thickness(0,2,0,2)};
+    var pin=new CheckBox{IsChecked=index>=0,Content="Закрепить",VerticalAlignment=VerticalAlignment.Center,
+     IsEnabled=index>=0||selected.Count<PinLimit,Margin=new Thickness(8,0,4,0)};
+    AutomationProperties.SetName(pin,"Закрепить · "+action.Caption);
+    StudioTheme.UseSwitch(pin);
+    DockPanel.SetDock(pin,Dock.Right);row.Children.Add(pin);
+    if(focusId==action.Id)focus=pin;
+    void PinChanged(object sender,RoutedEventArgs args) {
+     if(pin.IsChecked==true&&selected.Count<PinLimit)selected.Add(action.Id);
+     else selected.Remove(action.Id);
+     Refresh(action.Id);
+    }
+    pin.Checked+=PinChanged;pin.Unchecked+=PinChanged;
+    if(index>=0) {
+     void Arrow(string icon,int delta,string label) {
+      var button=Command(row,icon,()=>Move(action.Id,delta));
+      button.IsEnabled=index+delta>=0&&index+delta<selected.Count;
+      button.Margin=new Thickness(3,0,0,0);button.Padding=new Thickness(8,2,8,2);
+      button.VerticalAlignment=VerticalAlignment.Center;
+      button.ToolTip=label+" · "+action.Caption;
+      AutomationProperties.SetName(button,(string)button.ToolTip);
+      DockPanel.SetDock(button,Dock.Right);
+     }
+     Arrow("↓",1,"Ниже");Arrow("↑",-1,"Выше");
+     row.PreviewKeyDown+=(_,e)=>{
+      var key=e.Key==Key.System?e.SystemKey:e.Key;
+      if(Keyboard.Modifiers!=ModifierKeys.Alt||key is not (Key.Up or Key.Down))return;
+      e.Handled=true;Move(action.Id,key==Key.Up?-1:1);
+     };
+    }
+    row.Children.Add(HomeActionSummary(action));
+    var card=Card(row,index>=0?"OrbitControl":"OrbitSurface");
+    card.Padding=new Thickness(10,4,10,4);card.Margin=new Thickness(0,0,4,5);list.Children.Add(card);
+   }
+   if(focus!=null){focus.Focus();focus.BringIntoView();}
+  }
+  Refresh();
+  var reset=Command(foot,"По умолчанию",()=>{selected=DefaultHomeActions();Refresh();});
+  DockPanel.SetDock(reset,Dock.Left);
+  var save=Command(foot,"Сохранить",()=>{
+   try {
+    Directory.CreateDirectory(System.IO.Path.GetDirectoryName(HomeActionsPath));
+    WorkspaceDocument.WriteAtomic(HomeActionsPath,JsonSerializer.SerializeToNode(selected));
+   } catch(Exception e)when(e is IOException or UnauthorizedAccessException) {
+    hint.Text="Сохранение не удалось. "+e.Message;return;
+   }
+   dialog.Close();Navigate(StudioPage.Home);
+  });
+  DockPanel.SetDock(save,Dock.Right);save.SetResourceReference(StyleProperty,"OrbitPrimaryButton");
+  var cancel=Command(foot,"Отмена",dialog.Close);cancel.IsCancel=true;DockPanel.SetDock(cancel,Dock.Right);
+  dialog.ShowDialog();
  }
  Border launchShortcutSection;
  Button launchShortcutButton;
@@ -303,6 +396,7 @@ public sealed partial class StudioWindow {
   note.SetResourceReference(TextBlock.ForegroundProperty,"OrbitMuted");panel.Children.Add(note);
   var help=new WrapPanel{Margin=new Thickness(0,8,0,0)};panel.Children.Add(help);
   Command(help,"Показать сочетания клавиш",OpenShortcutReference);
+  Command(help,"Таблица конфликтов клавиш…",ShowHotkeyConflictsDialog);
   launchShortcutSection=Card(panel,"OrbitSurface");launchShortcutSection.Margin=new Thickness(0,0,0,18);RefreshLaunchShortcut();return launchShortcutSection;
  }
  void RefreshLaunchShortcut() {

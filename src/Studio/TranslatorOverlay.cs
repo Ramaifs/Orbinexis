@@ -150,6 +150,7 @@ internal sealed class TranslatorOverlay : Window {
      DragMove();
      manuallyDragged=true;
      topCaret.Visibility=bottomCaret.Visibility=Visibility.Collapsed;
+     ClampWindowToCurrentMonitor();
     }catch{}
    }
   };
@@ -524,13 +525,17 @@ internal sealed class TranslatorOverlay : Window {
      chip.Margin=new(0,2,5,2);
      chip.Background=Brush(currentLight?"#EFE8FF":"#272340");
      chip.Foreground=Brush(currentLight?"#322366":"#E9E2FF");
-     chip.ToolTip=$"Выбрать и скопировать «{termCopy}»";
+     chip.ToolTip=$"Выбрать вариант «{termCopy}» (буфер обмена не меняется; копирование — «Скопировать», замена — Tab)";
      chip.Click+=(_,_)=>{
       result.Text=termCopy;
       VariantChosen?.Invoke(termCopy);
       isSavedWord=TranslationLibrary.IsSavedQuick(source.Text,termCopy);
       ApplySaveWordStyle();
-      CopyText(termCopy);
+      foreach(var b in synonymPanel.Children.OfType<Button>()) {
+       bool active=ReferenceEquals(b,chip);
+       b.BorderBrush=Brush(active?(currentLight?"#6841C7":"#C4B2FF"):(currentLight?"#D6D8E8":"#383D54"));
+       b.BorderThickness=new Thickness(active?1.5:1);
+      }
      };
      synonymPanel.Children.Add(chip);
      count++;
@@ -910,38 +915,40 @@ internal sealed class TranslatorOverlay : Window {
   var template=new ControlTemplate(typeof(Button)){VisualTree=border};
   var hover=new Trigger{Property=IsMouseOverProperty,Value=true};
   hover.Setters.Add(new Setter(OpacityProperty,.84));
+  var focused=new Trigger{Property=IsKeyboardFocusedProperty,Value=true};
+  focused.Setters.Add(new Setter(Border.BorderBrushProperty,Brush("#C4B2FF")));
+  focused.Setters.Add(new Setter(Border.BorderThicknessProperty,new Thickness(1.5)));
   var disabled=new Trigger{Property=IsEnabledProperty,Value=false};
   disabled.Setters.Add(new Setter(OpacityProperty,.4));
-  template.Triggers.Add(hover);template.Triggers.Add(disabled);
+  template.Triggers.Add(hover);template.Triggers.Add(focused);template.Triggers.Add(disabled);
   button.Template=template;
   return button;
+ }
+ void ClampWindowToCurrentMonitor() {
+  if(!GetWindowRect(handle,out var actual))return;
+  int cx=(actual.Left+actual.Right)/2;
+  int cy=(actual.Top+actual.Bottom)/2;
+  if(!ScreenWorkArea.TryGetWorkAreaForPoint(cx,cy,out var work,out double _))return;
+  var clamped=ScreenWorkArea.ClampDragPosition(work,actual.Left,actual.Top,actual.Right-actual.Left,actual.Bottom-actual.Top);
+  SetWindowPos(handle,new IntPtr(-1),clamped.Left,clamped.Top,clamped.Width,clamped.Height,0x0010);
  }
  void Position(Rect anchor,bool compact) {
   var point=anchor.IsEmpty?new NativePoint():new NativePoint((int)anchor.Left,(int)anchor.Bottom);
   if(anchor.IsEmpty)GetCursorPos(out point);
-  var monitor=MonitorFromPoint(point,2);
-  var info=new MonitorInfo{Size=Marshal.SizeOf<MonitorInfo>()};
-  if(!GetMonitorInfo(monitor,ref info)||!GetWindowRect(handle,out var actual))return;
-  var area=info.Work;
-  int width=Math.Min(actual.Right-actual.Left,area.Right-area.Left);
-  int height=Math.Min(actual.Bottom-actual.Top,area.Bottom-area.Top);
-  int above=anchor.IsEmpty?point.Y:(int)anchor.Top;
-  bool placeAbove=above-height-6>=area.Top;
-  int y=placeAbove?above-height-6:point.Y+6;
-  int x=Math.Clamp(point.X-24,area.Left,area.Right-width);
-  y=Math.Clamp(y,area.Top,area.Bottom-height);
+  if(!ScreenWorkArea.TryGetWorkAreaForPoint(point.X,point.Y,out var work,out double dpiScaleX)||!GetWindowRect(handle,out var actual))return;
+  var anchorPx=anchor.IsEmpty
+   ?new PixelRect(point.X,point.Y,point.X,point.Y)
+   :new PixelRect((int)anchor.Left,(int)anchor.Top,(int)anchor.Right,(int)anchor.Bottom);
+  var placed=ScreenWorkArea.ClampPopup(work,anchorPx,actual.Right-actual.Left,actual.Bottom-actual.Top,dpiScaleX,preferAbove:true,gapPx:6,horizontalOffsetPx:-24);
   if(compact||anchor.IsEmpty) {
    topCaret.Visibility=bottomCaret.Visibility=Visibility.Collapsed;
   }else {
-   var dpi=VisualTreeHelper.GetDpi(this);
-   int anchorTargetX=(int)Math.Round(anchor.Left+Math.Min(anchor.Width/2.0,64));
-   double caretLeftDip=Math.Clamp((anchorTargetX-x)/dpi.DpiScaleX-8,24,Math.Max(24,ActualWidth-40));
-   topCaret.Visibility=placeAbove?Visibility.Collapsed:Visibility.Visible;
-   bottomCaret.Visibility=placeAbove?Visibility.Visible:Visibility.Collapsed;
-   topCaret.Margin=new(caretLeftDip,1,0,0);
-   bottomCaret.Margin=new(caretLeftDip,0,0,1);
+   topCaret.Visibility=placed.PlacedAbove?Visibility.Collapsed:Visibility.Visible;
+   bottomCaret.Visibility=placed.PlacedAbove?Visibility.Visible:Visibility.Collapsed;
+   topCaret.Margin=new(placed.CaretLeftDip,1,0,0);
+   bottomCaret.Margin=new(placed.CaretLeftDip,0,0,1);
   }
-  SetWindowPos(handle,new IntPtr(-1),x,y,width,height,0x0010);
+  SetWindowPos(handle,new IntPtr(-1),placed.X,placed.Y,placed.Width,placed.Height,0x0010);
  }
  static SolidColorBrush Brush(string color) {
   var brush=new SolidColorBrush((Color)ColorConverter.ConvertFromString(color));

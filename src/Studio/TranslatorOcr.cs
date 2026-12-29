@@ -13,7 +13,13 @@ namespace Studio;
 
 internal sealed record TranslatorOcrResult(string Text,string DetectedLanguage,string[] AvailableLanguages);
 internal sealed record TranslatorOcrBlock(double X,double Y,double Width,double Height,string Text) { internal double LineHeight {get;init;} }
-internal sealed record TranslatorOcrLayoutResult(TranslatorOcrBlock[] Blocks,string DetectedLanguage,string[] AvailableLanguages,int ImageWidth,int ImageHeight) { internal TranslatorOcrBlock[] Words {get;init;}=[]; }
+internal sealed record TranslatorOcrLayoutResult(TranslatorOcrBlock[] Blocks,string DetectedLanguage,string[] AvailableLanguages,int ImageWidth,int ImageHeight) {
+ internal TranslatorOcrBlock[] Words {get;init;}=[];
+ internal string EngineUsed {get;init;}="Windows";
+ internal string FallbackReason {get;init;}="";
+ internal string[] CloseCandidates {get;init;}=[];
+}
+internal sealed record BlockBatchResult(string[] Translations,int[] MissingIndices);
 internal sealed record ScreenCaptureResult(BitmapSource Bitmap,byte[] PngBytes,Rect MonitorDipRect,int PixelWidth,int PixelHeight,int Left=0,int Top=0,int CursorX=0,int CursorY=0) {
  public ScreenCaptureResult(BitmapSource bitmap,byte[] png,Rect rect,int width,int height):this(bitmap,png,rect,width,height,0,0,0,0){}
 }
@@ -792,6 +798,45 @@ while ($true) {
   var lines=(translated??"").Split(['\r','\n'],StringSplitOptions.RemoveEmptyEntries);
   for(int i=0;i<expectedCount;i++)result[i]=i<lines.Length?lines[i].Trim():"";
   return result;
+ }
+
+ internal static BlockBatchResult UnpackBatchStrict(string translated,int expectedCount) {
+  if(expectedCount<=0)return new([],[]);
+  if(expectedCount==1) {
+   string single=(translated??"").Trim();
+   return string.IsNullOrWhiteSpace(single)?new([""],[0]):new([single],[]);
+  }
+  var result=new string[expectedCount];
+  var matches=Regex.Matches(translated??"",@"(?:^|\s)\s*\[\s*(\d+)\s*\]\s*");
+  if(matches.Count>0) {
+   for(int i=0;i<matches.Count;i++) {
+    if(!int.TryParse(matches[i].Groups[1].Value,out int idx)||idx<1||idx>expectedCount)continue;
+    int start=matches[i].Index+matches[i].Length;
+    int end=i+1<matches.Count?matches[i+1].Index:(translated?.Length??start);
+    if(end>=start) {
+     string piece=(translated??"")[start..end].Trim();
+     if(!string.IsNullOrWhiteSpace(piece))result[idx-1]=piece;
+    }
+   }
+  } else {
+   var paras=Regex.Split((translated??"").Trim(),@"\r?\n\s*\r?\n").Where(p=>!string.IsNullOrWhiteSpace(p)).ToArray();
+   if(paras.Length==expectedCount) {
+    for(int i=0;i<expectedCount;i++)result[i]=paras[i].Trim();
+   } else {
+    var lines=(translated??"").Split(['\r','\n'],StringSplitOptions.RemoveEmptyEntries);
+    if(lines.Length==expectedCount) {
+     for(int i=0;i<expectedCount;i++)result[i]=lines[i].Trim();
+    }
+   }
+  }
+  var missing=new List<int>();
+  for(int i=0;i<expectedCount;i++) {
+   if(string.IsNullOrWhiteSpace(result[i])) {
+    result[i]="";
+    missing.Add(i);
+   }
+  }
+  return new(result,missing.ToArray());
  }
 
  [StructLayout(LayoutKind.Sequential)]struct NativePoint{public int X,Y;}

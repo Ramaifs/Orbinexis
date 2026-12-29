@@ -103,14 +103,25 @@ public sealed partial class StudioWindow {
     status.Text=msg;
    });
    string installerExe=await dist.DownloadInstallerAsync(update,progress,cts.Token);
+   cts.Token.ThrowIfCancellationRequested();
+   string projectPath=document?.FilePath;
+   string summary=$"Версия {update.CurrentVersion} → {update.LatestVersion} · {new FileInfo(installerExe).Length/1048576d:F1} МиБ\n"+
+    $"Проект · {projectPath??"не открыт"}\n\nStudio сохранит изменения перед закрытием. Активное меню будет остановлено после проверки пакета. После обновления его можно запустить на Главной.";
+   if(MessageBox.Show(this,summary,"Установить обновление?",MessageBoxButton.YesNo,MessageBoxImage.Question,MessageBoxResult.No)!=MessageBoxResult.Yes) {
+    if(feedbackText!=null)feedbackText.Text="Установка отменена. Studio продолжает работу.";
+    return;
+   }
+   cts.Token.ThrowIfCancellationRequested();
+   if(projectPath!=document?.FilePath)throw new IOException("Открытый проект изменился. Повторите обновление.");
    if(feedbackText!=null)feedbackText.Text="Запуск установщика обновления…";
-   dist.LaunchDownloadedInstallerAndExit(installerExe,()=>{
-    if(runtime.IsRunning)runtime.Stop();
-    if(dirty&&document!=null){try{Save();}catch{}}
-   });
+   if(actionRunning)throw new InvalidOperationException("Сначала завершите выполнение действия.");
+   ReleaseWorkspace(true);
+   if(dirty&&document!=null)Save();
+   dist.LaunchDownloadedInstallerAndExit(installerExe,null,projectPath);
    Close();
-  } catch(OperationCanceledException)when(cts.IsCancellationRequested) {
-   if(feedbackText!=null)feedbackText.Text="Загрузка обновления отменена.";
+  } catch(OperationCanceledException e) {
+   status.Text=cts.IsCancellationRequested?"Загрузка обновления отменена.":"Обновление отменено. "+e.Message;
+   if(feedbackText!=null)feedbackText.Text=status.Text;
   } catch(Exception error) {
    string msg="Не удалось выполнить автоматическое обновление: "+error.Message;
    if(feedbackText!=null)feedbackText.Text=msg;
@@ -695,6 +706,49 @@ public sealed partial class StudioWindow {
    sumCard.Padding=new Thickness(16,14,16,14);
    sumCard.CornerRadius=new CornerRadius(12);
    panel.Children.Add(sumCard);
+
+   // First-run concrete action step («Открыть тестовое меню» / «Перевести тестовую фразу») + hotkey reminder chip
+   var tryStack=new StackPanel();
+   tryStack.Children.Add(new TextBlock{Text="Попробуйте первое действие прямо сейчас",FontWeight=FontWeights.SemiBold,FontSize=14.5,Margin=new Thickness(0,0,0,4)});
+   var tryFeedback=new TextBlock{Text="Безопасная проверка до закрытия мастера: можно открыть симуляцию меню или посмотреть пример перевода.",FontSize=12,TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,0,0,8)};
+   tryFeedback.SetResourceReference(TextBlock.ForegroundProperty,"OrbitMuted");
+   tryStack.Children.Add(tryFeedback);
+   var tryBtns=new WrapPanel();
+   var tryMenuBtn=Command(tryBtns,"Открыть тестовое меню",()=>{
+    var previewDoc=profileChoice=="clean"
+     ?StarterProfiles.CreateCleanProject(hotkey:selectedHotkey)
+     :StarterProfiles.CreateStandardStarterProject(primaryHotkey:selectedHotkey);
+    var firstKey=SettingsDocument.Array(SettingsDocument.Array(previewDoc.Settings,"appProfiles")[0],"pieKeys")[0].AsObject();
+    var firstMenu=SettingsDocument.Array(firstKey,"pieMenus")[0].AsObject();
+    new MenuTestWindow(previewDoc.Settings,firstKey,firstMenu,System.IO.Path.GetDirectoryName(previewDoc.FilePath),true){Owner=dialog}.ShowDialog();
+    tryFeedback.Text=$"✓ Тестовое меню проверено! В работе открывайте его сочетанием {HotkeyText.Display(selectedHotkey)}.";
+    tryFeedback.SetResourceReference(TextBlock.ForegroundProperty,"OrbitHomeStatusOk");
+   });
+   tryMenuBtn.IsEnabled=profileChoice!="none";
+   AutomationProperties.SetName(tryMenuBtn,"Открыть тестовое радиальное меню");
+   var tryPhraseBtn=Command(tryBtns,"Перевести фразу",()=>{
+    string sample=translatorDirection=="en-ru"?"Good morning, Orbinexis! → Доброе утро, Orbinexis!":
+     "Hello, Orbinexis! → Привет, Orbinexis!";
+    tryFeedback.Text=$"✓ Пример перевода ({sample}). В любой программе выделите текст и нажмите Ctrl + E (Tab — заменить).";
+    tryFeedback.SetResourceReference(TextBlock.ForegroundProperty,"OrbitHomeStatusOk");
+   });
+   tryPhraseBtn.IsEnabled=enableTranslator;
+   AutomationProperties.SetName(tryPhraseBtn,"Проверить перевод тестовой фразы");
+   tryStack.Children.Add(tryBtns);
+
+   var reminderRow=new WrapPanel{Margin=new Thickness(0,8,0,0),VerticalAlignment=VerticalAlignment.Center};
+   var remLabel=new TextBlock{Text="Запомните сочетание для повтора:",FontSize=12,VerticalAlignment=VerticalAlignment.Center,Margin=new Thickness(0,0,8,0)};
+   remLabel.SetResourceReference(TextBlock.ForegroundProperty,"OrbitMuted");
+   reminderRow.Children.Add(remLabel);
+   if(profileChoice is "standard" or "clean")reminderRow.Children.Add(ShortcutKeys(HotkeyText.Display(selectedHotkey)));
+   if(enableTranslator)reminderRow.Children.Add(ShortcutKeys("Ctrl + E"));
+   tryStack.Children.Add(reminderRow);
+
+   var tryCard=Card(tryStack,"OrbitCanvas");
+   tryCard.Padding=new Thickness(14,12,14,12);
+   tryCard.CornerRadius=new CornerRadius(12);
+   tryCard.Margin=new Thickness(0,12,0,0);
+   panel.Children.Add(tryCard);
    return panel;
   }
 
@@ -773,9 +827,11 @@ public sealed partial class StudioWindow {
    if(targetDoc!=null&&openMenusAfterFinish)Navigate(StudioPage.Menus);
    else if(!enableTranslator||targetDoc!=null)Navigate(StudioPage.Home);
    else Navigate(StudioPage.Modules);
+   string menuKeyReminder=targetDoc!=null?$" Сочетание меню: {HotkeyText.Display(selectedHotkey)}.":"";
+   string trKeyReminder=enableTranslator?" Переводчик: Ctrl + E.":"";
    status.Text=targetDoc!=null
-    ?"Первоначальная настройка завершена. Нажмите «Запустить меню» сверху справа для активации горячих клавиш."
-    :"Первоначальная настройка завершена.";
+    ?$"Первоначальная настройка завершена.{menuKeyReminder}{trKeyReminder} Нажмите «Запустить меню» сверху справа."
+    :$"Первоначальная настройка завершена.{trKeyReminder}";
   }
 
   backBtn.Click+=(_,_)=>{if(step>0){step--;RenderStep();}};

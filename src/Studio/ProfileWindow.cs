@@ -25,7 +25,9 @@ public sealed class ProfileWindow : WorkspaceEditorWindow {
  readonly TextBox simExe=new(){Text="notepad.exe"},simTitle=new();
  readonly ComboBox simManual=new(){DisplayMemberPath="Name"};
  readonly TextBlock simResult=new(){TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,2,0,0)},simSkipDetails=new(){TextWrapping=TextWrapping.Wrap,FontSize=12};
+ readonly StackPanel simSkipActions=new(){Margin=new Thickness(0,6,0,2)};
  readonly Expander liveExpander=new(){Header="Ручной выбор в запущенном Runtime и журнал",IsExpanded=false};
+ Button editConditionBtn;
  string loadedHandles;
  JsonObject selected;bool loading;
  public JsonArray Result {get;private set;}
@@ -134,7 +136,10 @@ public sealed class ProfileWindow : WorkspaceEditorWindow {
   simPanel.Children.Add(spotCard);
   simSkipDetails.SetResourceReference(TextBlock.ForegroundProperty,"OrbitMuted");
   simSkipDetails.Margin=new Thickness(4,6,0,2);
-  simPanel.Children.Add(new Expander{Header="Причины пропуска остальных профилей",Content=simSkipDetails,IsExpanded=false,Margin=new Thickness(0,8,0,0)});
+  var simSkipContainer=new StackPanel();
+  simSkipContainer.Children.Add(simSkipDetails);
+  simSkipContainer.Children.Add(simSkipActions);
+  simPanel.Children.Add(new Expander{Header="Причины пропуска остальных профилей",Content=simSkipContainer,IsExpanded=false,Margin=new Thickness(0,8,0,0)});
   var simNote=new TextBlock{Text="Симуляция не переключает активное окно и профиль Runtime.",FontSize=12,TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,4,0,0)};
   simNote.SetResourceReference(TextBlock.ForegroundProperty,"OrbitMuted");
   simPanel.Children.Add(simNote);
@@ -180,6 +185,7 @@ public sealed class ProfileWindow : WorkspaceEditorWindow {
    Metadata(selected)["when"]=condition.Result.DeepClone();
    RefreshConditionSummary();
   });
+  editConditionBtn=ruleTools.Children.OfType<Button>().Last();
   Button(ruleTools,"Убрать условие",()=>{selected?["studioProfile"]?.AsObject().Remove("when");RefreshConditionSummary();});
   var ahk=new StackPanel{Margin=new Thickness(10,4,0,6)};
   rulesCard.Children.Add(ahk);advancedRules.Content=rulesCard;
@@ -298,57 +304,110 @@ public sealed class ProfileWindow : WorkspaceEditorWindow {
    Metadata(selected)["parentId"]=choice.Id;
  }
  void Refresh(int index){loading=true;profiles.ItemsSource=Items.Select((p,i)=>new Choice(i,ProfileRules.Id(p,i),$"{p["name"]}  ·  #{ProfileRules.Priority(p)}"+(ProfileRules.Enabled(p)?"":" · выкл"))).ToList();simManual.ItemsSource=new[]{new Choice(-1,"","Авто")}.Concat(Items.Select((p,i)=>new Choice(i,ProfileRules.Id(p,i),p["name"]?.ToString()))).ToList();if(simManual.SelectedIndex<0)simManual.SelectedIndex=0;profiles.SelectedIndex=index;loading=false;Select();}
- void RunProfileSimulation() {
-  Commit();
-  string exe=simExe.Text.Trim();
-  string title=simTitle.Text.Trim();
-  int manualChoice=(simManual.SelectedItem as Choice)?.Index??-1;
-  var skipLines=new List<string>();
-  if(manualChoice>=0&&manualChoice<Items.Count) {
-   string mName=Items[manualChoice]["name"]?.ToString()??"Профиль";
-   simResult.Text=$"Результат: {mName}\nПричина: Ручной выбор имеет приоритет над правилами приложений и приоритетом.";
-   for(int i=0;i<Items.Count;i++) {
+ public enum ProfileSkipKind { Disabled, AppRuleMismatch, ConditionMismatch, LowerPriority, FallbackUnused, ManualOverride }
+ public sealed record ProfileSkipEntry(int Index,string Name,ProfileSkipKind Kind,string Reason);
+ public sealed record ProfileSimulationReport(int WinnerIndex,string WinnerName,string Summary,IReadOnlyList<ProfileSkipEntry> Skipped);
+
+ public static ProfileSimulationReport EvaluateSimulation(JsonArray items,string exe,string title,int manualChoice) {
+  exe=(exe??"").Trim();title=(title??"").Trim();
+  var skipped=new List<ProfileSkipEntry>();
+  if(manualChoice>=0&&manualChoice<items.Count) {
+   string mName=items[manualChoice]["name"]?.ToString()??"Профиль";
+   for(int i=0;i<items.Count;i++) {
     if(i==manualChoice)continue;
-    string pName=Items[i]["name"]?.ToString()??$"Профиль {i+1}";
-    skipLines.Add($"• {pName}: уступил ручному выбору");
+    string pName=items[i]["name"]?.ToString()??$"Профиль {i+1}";
+    skipped.Add(new(i,pName,ProfileSkipKind.ManualOverride,"уступил ручному выбору"));
    }
-   simSkipDetails.Text=skipLines.Count==0?"Других профилей нет.":string.Join("\n",skipLines);
-   return;
+   return new(manualChoice,mName,$"Результат: {mName}\nПричина: Ручной выбор имеет приоритет над правилами приложений, условиями и приоритетом.",skipped);
   }
   var ctx=new SectorContext(Exe:exe,Title:title);
-  var candidates=new List<(int Index,string Name,bool IsFallback,int Priority,string Note)>();
-  var preReasons=new Dictionary<int,string>();
-  for(int i=0;i<Items.Count;i++) {
-   var p=Items[i];string pName=p["name"]?.ToString()??$"Профиль {i+1}";
-   if(!ProfileRules.Enabled(p)){preReasons[i]="отключён";continue;}
+  var candidates=new List<(int Index,string Name,bool IsFallback,int Priority,string Note,bool HasCondition)>();
+  var preReasons=new Dictionary<int,(ProfileSkipKind Kind,string Text)>();
+  for(int i=0;i<items.Count;i++) {
+   var p=items[i];string pName=p["name"]?.ToString()??$"Профиль {i+1}";
+   if(!ProfileRules.Enabled(p)){preReasons[i]=(ProfileSkipKind.Disabled,"отключён");continue;}
    var rules=SettingsDocument.Array(p,"ahkHandles").Select(h=>ProfileRules.Handle(h.ToString())).ToArray();
    bool isFallback=rules.Contains("ahk_group regApps",StringComparer.OrdinalIgnoreCase);
    bool matchedApp=!isFallback&&rules.Any(r=>
     r.StartsWith("ahk_exe ",StringComparison.OrdinalIgnoreCase)&&string.Equals(r[8..].Trim(),exe,StringComparison.OrdinalIgnoreCase));
-   if(!isFallback&&!matchedApp){preReasons[i]=$"нет совпадения правила для {exe}";continue;}
-   bool extraOk=p["studioProfile"]?["when"] is not JsonNode cond||Phase6Features.Matches(cond,ctx);
-   if(!extraOk){preReasons[i]="дополнительное условие не выполнено";continue;}
-   candidates.Add((i,pName,isFallback,ProfileRules.Priority(p),isFallback?"Запасной профиль (ahk_group regApps)":"Совпало правило "+exe));
+   if(!isFallback&&!matchedApp){preReasons[i]=(ProfileSkipKind.AppRuleMismatch,$"нет совпадения правила для {exe}");continue;}
+   bool hasCond=p["studioProfile"]?["when"] is JsonNode;
+   bool extraOk=!hasCond||Phase6Features.Matches(p["studioProfile"]["when"],ctx);
+   if(!extraOk){preReasons[i]=(ProfileSkipKind.ConditionMismatch,"дополнительное условие не выполнено");continue;}
+   candidates.Add((i,pName,isFallback,ProfileRules.Priority(p),isFallback?"Запасной профиль (ahk_group regApps)":"Совпало правило "+exe,hasCond));
   }
   var specific=candidates.Where(c=>!c.IsFallback).OrderByDescending(c=>c.Priority).ThenBy(c=>c.Index).FirstOrDefault();
   var chosen=candidates.Any(c=>!c.IsFallback)?specific:candidates.OrderByDescending(c=>c.Priority).ThenBy(c=>c.Index).FirstOrDefault();
-  for(int i=0;i<Items.Count;i++) {
+  for(int i=0;i<items.Count;i++) {
    if(chosen.Name!=null&&i==chosen.Index)continue;
-   string pName=Items[i]["name"]?.ToString()??$"Профиль {i+1}";
-   if(preReasons.TryGetValue(i,out var r))skipLines.Add($"• {pName}: {r}");
+   string pName=items[i]["name"]?.ToString()??$"Профиль {i+1}";
+   if(preReasons.TryGetValue(i,out var r))skipped.Add(new(i,pName,r.Kind,r.Text));
    else {
     var cand=candidates.First(c=>c.Index==i);
-    string why=cand.IsFallback&&!chosen.IsFallback?"запасной профиль не потребовался":$"уступил по приоритету (#{cand.Priority}) или порядку";
-    skipLines.Add($"• {pName}: {why}");
+    if(cand.IsFallback&&!chosen.IsFallback)
+     skipped.Add(new(i,pName,ProfileSkipKind.FallbackUnused,"запасной профиль не потребовался"));
+    else {
+     string why=cand.Priority<chosen.Priority
+      ?$"уступил по приоритету (#{cand.Priority} против #{chosen.Priority})"
+      :$"одинаковый приоритет (#{cand.Priority}), но стоит ниже в списке (№{cand.Index+1} против №{chosen.Index+1})";
+     skipped.Add(new(i,pName,ProfileSkipKind.LowerPriority,why));
+    }
    }
   }
-  simSkipDetails.Text=skipLines.Count==0?"Других профилей нет.":string.Join("\n",skipLines);
-  if(chosen.Name==null){simResult.Text=$"Результат: нет совпадений для «{exe}».";return;}
+  if(chosen.Name==null)
+   return new(-1,null,$"Результат: нет совпадений для «{exe}».",skipped);
   int samePriorityCount=candidates.Count(c=>!c.IsFallback&&c.Priority==chosen.Priority);
+  string condNote=chosen.HasCondition?" · доп. условие выполнено":"";
   string reason=chosen.IsFallback?"Совпавших правил приложений нет, применён запасной профиль.":
-   samePriorityCount>1?$"Одинаковый приоритет ({chosen.Priority}): выбран первый по порядку списка ({chosen.Note}).":
-   $"Наибольший приоритет ({chosen.Priority}): {chosen.Note}.";
-  simResult.Text=$"Результат: {chosen.Name}\nПричина: {reason}";
+   samePriorityCount>1?$"Одинаковый приоритет (#{chosen.Priority}): выбран первый по порядку списка (№{chosen.Index+1}, {chosen.Note}{condNote}).":
+   $"Наибольший приоритет (#{chosen.Priority}, позиция №{chosen.Index+1}): {chosen.Note}{condNote}.";
+  return new(chosen.Index,chosen.Name,$"Результат: {chosen.Name}\nПричина: {reason}",skipped);
+ }
+
+ void JumpToProfileIssue(int profileIndex,ProfileSkipKind kind) {
+  if(kind==ProfileSkipKind.ManualOverride){simManual.SelectedIndex=0;RunProfileSimulation();return;}
+  if(profileIndex<0||profileIndex>=Items.Count)return;
+  profiles.SelectedIndex=profileIndex;
+  advancedRules.IsExpanded=true;
+  Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Loaded,new Action(()=>{
+   switch(kind) {
+    case ProfileSkipKind.Disabled:enabled.Focus();enabled.BringIntoView();break;
+    case ProfileSkipKind.AppRuleMismatch:handles.Focus();handles.BringIntoView();break;
+    case ProfileSkipKind.ConditionMismatch:editConditionBtn?.Focus();conditionSummary.BringIntoView();break;
+    case ProfileSkipKind.LowerPriority:priority.Focus();priority.SelectAll();priority.BringIntoView();break;
+    default:handles.Focus();handles.BringIntoView();break;
+   }
+  }));
+ }
+
+ void RunProfileSimulation() {
+  Commit();
+  int manualChoice=(simManual.SelectedItem as Choice)?.Index??-1;
+  var sim=EvaluateSimulation(Items,simExe.Text,simTitle.Text,manualChoice);
+  simResult.Text=sim.Summary;
+  simSkipDetails.Text=sim.Skipped.Count==0?"Других профилей нет.":string.Join("\n",sim.Skipped.Select(s=>$"• {s.Name}: {s.Reason}"));
+  simSkipActions.Children.Clear();
+  foreach(var skip in sim.Skipped) {
+   var row=new DockPanel{Margin=new Thickness(0,4,0,0)};
+   string btnCaption=skip.Kind switch {
+    ProfileSkipKind.Disabled=>"Включить",
+    ProfileSkipKind.AppRuleMismatch=>"К правилу",
+    ProfileSkipKind.ConditionMismatch=>"К условию",
+    ProfileSkipKind.LowerPriority=>"К приоритету",
+    ProfileSkipKind.ManualOverride=>"В Авто",
+    _=>"Открыть"
+   };
+   int idx=skip.Index;var k=skip.Kind;
+   var jump=new Button{Content=btnCaption,Padding=new Thickness(8,3,8,3),MinHeight=26,Margin=new Thickness(8,0,0,0),VerticalAlignment=VerticalAlignment.Center};
+   jump.SetResourceReference(StyleProperty,"OrbitGhostButton");
+   AutomationProperties.SetName(jump,$"{btnCaption} · {skip.Name}");
+   jump.Click+=(_,_)=>JumpToProfileIssue(idx,k);
+   DockPanel.SetDock(jump,Dock.Right);row.Children.Add(jump);
+   var desc=new TextBlock{Text=$"{skip.Name} — {skip.Reason}",FontSize=11.5,TextWrapping=TextWrapping.Wrap,VerticalAlignment=VerticalAlignment.Center};
+   desc.SetResourceReference(TextBlock.ForegroundProperty,"OrbitMuted");
+   row.Children.Add(desc);
+   simSkipActions.Children.Add(row);
+  }
  }
  void RefreshProfileMenuSummary() {
   profileMenusV31.Children.Clear();if(selected==null)return;

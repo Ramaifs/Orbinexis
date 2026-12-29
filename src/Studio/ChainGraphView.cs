@@ -348,9 +348,13 @@ public sealed partial class ChainWindow {
  void UpdateGraphStyles() {
   cardByNode.TryGetValue(selectedId ?? "", out string selected);
   cardByNode.TryGetValue(executingId ?? "", out string executing);
+  var activePath = ChainGraph.ActivePathTo(Nodes, Chain?["entry"]?.ToString(), selectedId);
+  var activeCards = new HashSet<string>(activePath.Select(id => cardByNode.TryGetValue(id, out string c) ? c : id), StringComparer.Ordinal);
   foreach (var (id, card) in cards) {
-   card.Visual.SetResourceReference(Border.BackgroundProperty, id == executing || id==selected ? "OrbitSelection" : "OrbitControl");
-   card.Visual.SetResourceReference(Border.BorderBrushProperty, id == selected || card.Visual.IsKeyboardFocused ? "OrbitFocus" : "OrbitStroke");
+   bool onPath = activeCards.Contains(id);
+   card.Visual.SetResourceReference(Border.BackgroundProperty, id == executing || id == selected ? "OrbitSelection" : "OrbitControl");
+   card.Visual.SetResourceReference(Border.BorderBrushProperty, id == selected || card.Visual.IsKeyboardFocused ? "OrbitFocus" : onPath ? "OrbitAccent" : "OrbitStroke");
+   card.Visual.BorderThickness = new Thickness(id == selected ? 2.0 : onPath ? 1.7 : 1.5);
    if (card.Visual.Child is Panel panel) {
     foreach (var step in panel.Children.OfType<Button>().Where(button => button.Tag is string)) {
      step.SetResourceReference(Control.BackgroundProperty,
@@ -364,6 +368,8 @@ public sealed partial class ChainWindow {
 
  void DrawLinks() {
   links.Children.Clear();
+  var activePath = ChainGraph.ActivePathTo(Nodes, Chain?["entry"]?.ToString(), selectedId);
+  var activeCards = new HashSet<string>(activePath.Select(id => cardByNode.TryGetValue(id, out string c) ? c : id), StringComparer.Ordinal);
   foreach (var link in graphLinks) {
    var source = cards[link.Source];
    var target = cards[link.Target];
@@ -381,11 +387,12 @@ public sealed partial class ChainWindow {
    Point second = backward ? new Point(first.X, end.Y - 45) : new Point(end.X, end.Y - 35);
    var curve = new PathFigure { StartPoint = start };
    curve.Segments.Add(new BezierSegment(first, second, end, true));
-   var color = StudioTheme.Brush(link.Edge.Port == "onError" ? "#E78E8E" : "#7778D6");
-   links.Children.Add(new Path { Data = new PathGeometry(new[] { curve }), Stroke = color, StrokeThickness = 1.6 });
+   bool onActivePath = activeCards.Count > 1 && activeCards.Contains(link.Source) && activeCards.Contains(link.Target);
+   var color = link.Edge.Port == "onError" ? StudioTheme.Brush("#E78E8E") : onActivePath ? StudioTheme.Brush(StudioTheme.Palette.Accent) : StudioTheme.Brush("#7778D6");
+   links.Children.Add(new Path { Data = new PathGeometry(new[] { curve }), Stroke = color, StrokeThickness = onActivePath ? 2.6 : 1.6 });
    if ((!compactGraph&&!groupedView) || link.Edge.Port != "next" || link.Label != "Далее") {
     var label = new TextBlock { Text = link.Label, FontSize = 10, MaxWidth = 140, TextTrimming = TextTrimming.CharacterEllipsis };
-    label.SetResourceReference(TextBlock.ForegroundProperty, "OrbitMuted");
+    label.SetResourceReference(TextBlock.ForegroundProperty, onActivePath ? "OrbitFocus" : "OrbitMuted");
     Canvas.SetLeft(label, backward ? (start.X + 3 * first.X) / 4 : (start.X + end.X) / 2 + 5);
     Canvas.SetTop(label, (start.Y + end.Y) / 2);
     links.Children.Add(label);

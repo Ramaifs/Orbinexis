@@ -11,14 +11,14 @@ using System.Text.Json.Nodes;
 namespace Studio;
 
 public sealed partial class StudioWindow {
- TextBlock homeRuntimeState,homeHeroState,homeHeroSaveState,homeSystemBadgeText,homeProjectState,homeRuntimeRevision;
- Border homeHeroSaveBadge,homeSystemBadge;
+ TextBlock homeIntro,homeRuntimeState,homeHeroState,homeHeroSaveState,homeRuntimeDetail,homeProjectState,homeRuntimeRevision;
+ Border homeHeroSaveBadge;
  (string Path,DateTime Modified,long Length) observedProject;
  string observedProjectRevision;
  Ellipse homeHeroDot;
  OrbitalRuntimeVisualization homeOrbit;
  OrbitalRuntimeState homeOrbitState;
- Button homeRuntimeCommand,homePauseCommand;
+ Button homeStartCommand;
  StackPanel homeTilesHost;
  UniformGrid homeCountsGrid;
  readonly Dictionary<string,Button> homeTileButtons=new(StringComparer.Ordinal);
@@ -51,7 +51,7 @@ public sealed partial class StudioWindow {
   scroll.HorizontalScrollBarVisibility=ScrollBarVisibility.Disabled;
   scroll.HorizontalContentAlignment=HorizontalAlignment.Stretch;
   page.HorizontalAlignment=HorizontalAlignment.Stretch;
-  var hero=BuildHomeHero(scroll,out var illustrationColumn,out var copy,out var illustration);
+  var hero=BuildHomeHero(scroll,out var illustrationColumn,out var copy,out var illustration,out var adaptHomeHero);
   hero.Margin=new Thickness(0,0,0,14);page.Children.Add(hero);
   homeTilesHost=new StackPanel{Margin=new Thickness(0,0,0,6)};
   page.Children.Add(homeTilesHost);
@@ -71,13 +71,29 @@ public sealed partial class StudioWindow {
   homeRoot.Children.Add(scroll);
 
   void Adapt(double width) {
-   bool sideBySide=width>=610;
-   illustrationColumn.Width=sideBySide?new GridLength(1,GridUnitType.Star):new GridLength(0);
+   bool shortPage=homeRoot.ActualHeight is >0 and <560;
+   bool compact=width<880||shortPage;
+   bool inScroll=shortPage||width<760;
+   if(inScroll&&homeRoot.Children.Contains(quickActions)) {
+    homeRoot.Children.Remove(quickActions);
+    page.Children.Insert(2,quickActions);
+   } else if(!inScroll&&page.Children.Contains(quickActions)) {
+    page.Children.Remove(quickActions);
+    homeRoot.Children.Insert(0,quickActions);
+   }
+   ((FrameworkElement)quickActions).Margin=inScroll?new Thickness(0,0,0,12):new Thickness(0,10,7,0);
+   headerTop.MinHeight=compact?54:85;
+   ((TextBlock)headerTitles.Children[0]).FontSize=compact?20:27;
+   breadcrumb.Visibility=compact?Visibility.Collapsed:Visibility.Visible;
+   adaptHomeHero(compact);
+   bool sideBySide=width>=470;
+   illustrationColumn.Width=sideBySide?new GridLength(compact?.48:1,GridUnitType.Star):new GridLength(0);
    Grid.SetColumnSpan(copy,sideBySide?1:2);
    Grid.SetRow(illustration,sideBySide?0:1);
    Grid.SetColumn(illustration,sideBySide?1:0);
    Grid.SetColumnSpan(illustration,sideBySide?1:2);
-   illustration.Height=sideBySide?252:168;
+   illustration.Height=compact?142:252;
+   illustration.VerticalAlignment=VerticalAlignment.Center;
    illustration.Margin=sideBySide?new Thickness(0,0,8,0):new Thickness(12,0,12,12);
    bool wide=width>=720;
    if(homeCountsGrid!=null) {
@@ -89,12 +105,14 @@ public sealed partial class StudioWindow {
    Grid.SetColumn(system,wide?1:0);Grid.SetRow(system,wide?0:1);Grid.SetColumnSpan(system,wide?1:2);
   }
   page.SizeChanged+=(_,eventArgs)=>Adapt(eventArgs.NewSize.Width);
+  homeRoot.SizeChanged+=(_,_)=>Adapt(page.ActualWidth);
   Adapt(0);
-  RenderHomeRuntime(ReadRuntimeState());
+  var state=ReadRuntimeState();
+  RenderRailRuntime(state);RenderHomeRuntime(state);
   return homeRoot;
  }
 
- Border BuildHomeHero(ScrollViewer scroll,out ColumnDefinition illustrationColumn,out StackPanel copy,out OrbitalRuntimeVisualization illustration) {
+ Border BuildHomeHero(ScrollViewer scroll,out ColumnDefinition illustrationColumn,out StackPanel copy,out OrbitalRuntimeVisualization illustration,out Action<bool> adaptHomeHero) {
   var layout=new Grid{MinHeight=264,ClipToBounds=true};
   layout.SizeChanged+=(_,e)=>layout.Clip=new RectangleGeometry(new Rect(0,0,e.NewSize.Width,e.NewSize.Height),16,16);
   layout.ColumnDefinitions.Add(new(){Width=new GridLength(1.15,GridUnitType.Star)});
@@ -124,15 +142,24 @@ public sealed partial class StudioWindow {
   homeHeroSaveBadge.SetResourceReference(Border.BorderBrushProperty,"OrbitStroke");
   badges.Children.Add(homeHeroSaveBadge);
 
-  var heroTitle=new TextBlock{Text=document==null?"Твоё рабочее пространство":menus.Current?.Key?["name"]?.ToString()??"Главное меню",FontSize=32,FontWeight=FontWeights.SemiBold,TextWrapping=TextWrapping.Wrap};
+  var heroTitle=new TextBlock{Name="HomeMenuTitle",Text=document==null?"Твоё рабочее пространство":menus.Current?.Key?["name"]?.ToString()??"Главное меню",FontSize=32,FontWeight=FontWeights.SemiBold,TextWrapping=TextWrapping.Wrap};
   copy.Children.Add(heroTitle);
   string shortcut=HotkeyText.Display(menus.Current?.Key?["hotkey"]?.ToString()??"");
-  var projectName=new TextBlock{
-   Text=document==null?"Откройте проект, чтобы настроить меню, или используйте встроенные модули.":"Откройте меню сочетанием "+shortcut+" или проверьте его секторы в тестовом режиме.",
+  var projectName=homeIntro=new TextBlock{
+   Text=document==null?"Откройте проект, чтобы настроить меню, или используйте встроенные модули.":"Откройте редактор, чтобы настроить меню.",
    FontSize=16,LineHeight=25,TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,12,0,0)
   };
   projectName.SetResourceReference(TextBlock.ForegroundProperty,"OrbitMuted");copy.Children.Add(projectName);
 
+  var conflict=document==null?null:ProfileRules.Conflicts(document.Settings,HotkeyText.Display).FirstOrDefault(s=>s.StartsWith("Ошибка:"));
+  if(conflict!=null) {
+   var warning=new TextBlock{Name="HomeHotkeyConflict",Text="Конфликт · "+conflict["Ошибка:".Length..].Trim(),
+    ToolTip=conflict,TextWrapping=TextWrapping.Wrap,TextTrimming=TextTrimming.CharacterEllipsis,
+    FontSize=13,LineHeight=18,MaxHeight=38,Margin=new Thickness(0,5,0,0)};
+   warning.SetResourceReference(TextBlock.ForegroundProperty,"OrbitError");
+   AutomationProperties.SetLiveSetting(warning,AutomationLiveSetting.Polite);
+   copy.Children.Add(warning);
+  }
   var actions=new WrapPanel{Margin=new Thickness(0,16,0,0)};copy.Children.Add(actions);
   bool hasMenu=document!=null&&menus.Current!=null;
   if(document==null) {
@@ -161,7 +188,7 @@ public sealed partial class StudioWindow {
 
   illustration=homeOrbit=new OrbitalRuntimeVisualization(scroll);
   homeOrbit.OrbitClicked+=id=>Guard(()=>{
-   if(id=="runtime")ToggleRuntimeFromStudio();
+   if(id=="runtime")OpenSettingsTab(1);
    else if(BuildHomeTileCatalog().TryGetValue(id,out var tile)&&(!tile.RequiresProject||document!=null))Navigate(tile.Page);
   });
   layout.Children.Add(illustration);
@@ -187,18 +214,33 @@ public sealed partial class StudioWindow {
     btn.BorderThickness=new Thickness(lit?1.8:1);
    }
   };
+  var heroCopy=copy;var saveBadge=homeHeroSaveBadge;
+  string intro=projectName.Text;
   string activeHotkey=menus.Current?.Key?["hotkey"]?.ToString();
   if(!string.IsNullOrWhiteSpace(activeHotkey)) {
    var hkBadge=new Button {
-    Content=ShortcutKeys(HotkeyText.Display(activeHotkey)),Padding=new Thickness(8,4,8,4),MinHeight=31,
-    HorizontalAlignment=HorizontalAlignment.Right,VerticalAlignment=VerticalAlignment.Bottom,Margin=new Thickness(0,0,14,14),
-    ToolTip="Изменить сочетание запуска Runtime"
+    Name="HomeHotkey",Content=ShortcutKeys(shortcut),Padding=new Thickness(8,3,8,3),MinHeight=27,
+    VerticalAlignment=VerticalAlignment.Center,Margin=new Thickness(6,0,0,4),
+    ToolTip="Изменить сочетание запуска Runtime · "+shortcut
    };
    hkBadge.SetResourceReference(BackgroundProperty,"OrbitCanvas");
    AutomationProperties.SetName(hkBadge,"Изменить сочетание запуска Runtime");
    hkBadge.Click+=(_,_)=>Guard(OpenLaunchHotkeySettings);
-   Grid.SetColumn(hkBadge,1);layout.Children.Add(hkBadge);
+   hkBadge.Margin=new Thickness(0,0,8,4);badges.Children.Insert(1,hkBadge);
   }
+  adaptHomeHero=compact=>{
+   layout.MinHeight=compact?164:264;
+   heroCopy.Margin=compact?new Thickness(16,12,4,8):new Thickness(32,26,12,26);
+   badges.Margin=new Thickness(0,0,0,compact?3:10);
+   heroTitle.FontSize=compact?21:32;
+   heroTitle.TextTrimming=TextTrimming.CharacterEllipsis;
+   heroTitle.TextWrapping=compact?TextWrapping.NoWrap:TextWrapping.Wrap;
+   heroTitle.ToolTip=heroTitle.Text;
+   saveBadge.Visibility=compact&&!dirty?Visibility.Collapsed:Visibility.Visible;
+   if(document==null)projectName.Text=compact?"Откройте или создайте проект.":intro;
+   projectName.Visibility=compact&&document!=null?Visibility.Collapsed:Visibility.Visible;
+   actions.Margin=new Thickness(0,compact?8:16,0,0);
+  };
   var card=Card(layout,"OrbitHomeBanner");
   card.CornerRadius=new CornerRadius(16);
   return card;
@@ -253,7 +295,7 @@ public sealed partial class StudioWindow {
   editToggle.Click+=(_,_)=>{homeEditTiles=!homeEditTiles;RebuildHomeTiles();};
   DockPanel.SetDock(editToggle,Dock.Right);header.Children.Add(editToggle);
   var headerNote=new TextBlock{
-   Text=homeEditTiles?"Настройка плиток":"Быстрый доступ",
+   Text=homeEditTiles?"Настройка плиток":"Разделы",
    FontSize=18,FontWeight=FontWeights.SemiBold,VerticalAlignment=VerticalAlignment.Center,TextWrapping=TextWrapping.Wrap
   };
   headerNote.SetResourceReference(TextBlock.ForegroundProperty,"OrbitText");
@@ -319,6 +361,14 @@ public sealed partial class StudioWindow {
      Content=tileGrid,MinHeight=94,Margin=new Thickness(6,0,6,8),Padding=new Thickness(16,14,16,14),
      HorizontalContentAlignment=HorizontalAlignment.Stretch,VerticalContentAlignment=VerticalAlignment.Stretch,
      IsEnabled=canClick,ToolTip=tile.Title,Opacity=tile.Enabled?1:.48
+    };
+    button.SizeChanged+=(_,e)=>{
+     bool small=e.NewSize.Width<170;
+     button.Padding=small?new Thickness(8,9,8,9):new Thickness(16,14,16,14);
+     badge.Width=badge.Height=small?28:36;
+     badge.Margin=new Thickness(0,0,small?6:10,0);
+     captionText.FontSize=small?11.5:12.5;
+     chevron.Visibility=small?Visibility.Collapsed:Visibility.Visible;
     };
     button.SetResourceReference(BackgroundProperty,"OrbitSurface");
     button.SetResourceReference(BorderBrushProperty,tile.Enabled?"OrbitStroke":"OrbitMuted");
@@ -482,14 +532,18 @@ public sealed partial class StudioWindow {
   var diagnostics=ReadRuntimeDiagnostics();
   bool? Flag(string name)=>diagnostics?[name]?.ToString() switch {"1" or "true"=>true,"0" or "false"=>false,_=>null};
   var error=diagnostics?["error"] is JsonValue errorNode&&errorNode.TryGetValue<string>(out string message)?message:null;
-  return new(true,Flag("hotkeysPaused"),diagnostics?["name"]?.ToString(),Flag("chainActive")==true,error,Flag("hookActive"));
+  bool same=runtime.IsRunningFor(document);
+  string saved=same&&runtime.LoadedRevision!=null?ReadSavedRuntimeRevision():null;
+  return new(true,Flag("hotkeysPaused"),diagnostics?["name"]?.ToString(),Flag("chainActive")==true,error,
+   Flag("hookActive"),saved==null?null:runtime.LoadedRevision==saved,
+   document!=null&&runtime.ProjectPath!=null&&!same,runtime.WithoutMenus);
  }
  void RefreshRuntimePresentation() {
   ReconnectRuntime();
   var snapshot=ReadRuntimeState();
   RenderRailRuntime(snapshot);
   if(currentPage==StudioPage.Home&&homeRuntimeState!=null){RenderHomeRuntime(snapshot);RefreshHomeResources();}
-  if(settingsRuntimeCommand?.IsVisible==true)RefreshSettingsRuntimeCommand();
+  if(currentPage==StudioPage.Settings)RenderSettingsRuntimeCommand(snapshot);
   if(launchShortcutValue?.IsVisible==true)RefreshLaunchShortcut();
   if(settingsStartup?.IsVisible==true)RefreshStartupSettings();
  }
@@ -514,61 +568,51 @@ public sealed partial class StudioWindow {
  }
  void RenderHomeRuntime(RuntimeState snapshot) {
   homeOrbitState=snapshot.OrbitalState;
-  string label=homeOrbitState switch {
-   OrbitalRuntimeState.Unknown=>"Состояние Runtime недоступно",
-   OrbitalRuntimeState.Chain=>"Выполняется цепочка действий",
-   OrbitalRuntimeState.Error=>"Ошибка Runtime",
-   OrbitalRuntimeState.Paused=>"Runtime приостановлен",
-   _=>snapshot.Description
-  };
+  string label=snapshot.Description;
   if(homeHeroState.Text!=label) {
    homeHeroState.Text=label;
    UIElementAutomationPeer.FromElement(homeHeroState)?.RaiseAutomationEvent(AutomationEvents.LiveRegionChanged);
   }
   homeHeroState.ToolTip=homeOrbitState==OrbitalRuntimeState.Error?snapshot.Error:null;
+  if(document!=null)homeIntro.Text=menus.Current==null?"Сначала добавьте меню в проект.":
+   homeOrbitState switch {
+    OrbitalRuntimeState.Error=>"Откройте диагностику, чтобы узнать причину ошибки.",
+    OrbitalRuntimeState.Paused=>"Возобновить сочетания можно через значок Runtime в трее.",
+    OrbitalRuntimeState.Stopped=>"Запустите Runtime для работы сочетаний или проверьте меню в тестовом режиме.",
+    _ when snapshot.WithoutMenus=>"Сессия работает без радиальных меню.",
+    OrbitalRuntimeState.Unknown when snapshot.HookActive==false=>"Проверьте доступность сочетаний в диагностике.",
+    OrbitalRuntimeState.Unknown=>"Ожидаем данные от запущенного меню. Можно открыть редактор или проверить секторы.",
+    _ when snapshot.OtherProject=>"Runtime использует другой проект. Замену нужно подтвердить.",
+    _ when snapshot.Synced==false=>"В Runtime осталась прежняя версия. Для применения изменений перезапустите меню.",
+    _ when dirty=>"В Runtime работает сохранённая версия. Правки пока видны только в редакторе.",
+    _=>"Проверьте секторы в тестовом режиме или откройте меню его сочетанием."
+   };
   if(homeHeroSaveState!=null) {
    homeHeroSaveState.Text=document==null?"Без проекта":dirty?"Есть правки":"Всё сохранено";
    homeHeroSaveState.SetResourceReference(TextBlock.ForegroundProperty,document==null?"OrbitMuted":dirty?"OrbitHomeStatusWarning":"OrbitHomeStatusOk");
   }
-  if(homeSystemBadgeText!=null) {
-   homeSystemBadgeText.Text=label;
-   homeSystemBadgeText.SetResourceReference(TextBlock.ForegroundProperty,homeOrbitState switch {
-    OrbitalRuntimeState.Active or OrbitalRuntimeState.Chain=>"OrbitHomeStatusOk",
-    OrbitalRuntimeState.Paused=>"OrbitHomeStatusWarning",
-    OrbitalRuntimeState.Error=>"OrbitError",
-    _=>"OrbitMuted"
-   });
-  }
+  homeRuntimeDetail.Text=homeOrbitState==OrbitalRuntimeState.Error?snapshot.Error:
+   snapshot.Synced==false?"Загрузите сохранённые изменения повторным запуском меню.":"";
+  homeRuntimeDetail.Visibility=string.IsNullOrWhiteSpace(homeRuntimeDetail.Text)?Visibility.Collapsed:Visibility.Visible;
   RefreshHomeOrbit();
-  if(homeActiveProfile!=null)homeActiveProfile.Text=snapshot.Running?"Профиль текущей сессии":"Нет активной сессии";
-  if(homeProfileButton!=null)homeProfileButton.Content=snapshot.Profile??menus.Current?.ProfileName??"Профили";
-  homeRuntimeState.Text=homeOrbitState switch {
-   OrbitalRuntimeState.Active or OrbitalRuntimeState.Chain=>"Меню готово к запуску",
-   OrbitalRuntimeState.Paused=>snapshot.Description,
-   _=>"Запустите Runtime для работы меню"
-  };
-  homeRuntimeState.SetResourceReference(TextBlock.ForegroundProperty,homeOrbitState switch {
-   OrbitalRuntimeState.Active or OrbitalRuntimeState.Chain=>"OrbitHomeStatusOk",
-   OrbitalRuntimeState.Paused=>"OrbitHomeStatusWarning",
-   OrbitalRuntimeState.Error=>"OrbitError",
-   _=>"OrbitMuted"
-  });
+  if(homeActiveProfile!=null)homeActiveProfile.Text=!snapshot.Running?"Нет активной сессии":string.IsNullOrEmpty(snapshot.Profile)?"Нет данных о профиле":"Профиль текущей сессии";
+  if(homeProfileButton!=null)homeProfileButton.Content=(snapshot.Running?snapshot.Profile:menus.Current?.ProfileName)??"Профили";
+  homeHeroDot.SetResourceReference(Shape.FillProperty,snapshot.ColorKey);
+  homeRuntimeState.Text=label;
+  homeRuntimeState.SetResourceReference(TextBlock.ForegroundProperty,snapshot.ColorKey);
   homeRuntimeState.ToolTip=homeOrbitState==OrbitalRuntimeState.Error?snapshot.Error:
    string.IsNullOrWhiteSpace(snapshot.Profile)?null:"Активный профиль · "+snapshot.Profile;
   homeProjectState.Text=document==null?"Проект не открыт":dirty?"Есть изменения":"Сохранено";
   homeProjectState.SetResourceReference(TextBlock.ForegroundProperty,document==null?"OrbitMuted":dirty?"OrbitHomeStatusWarning":"OrbitHomeStatusOk");
   bool sameProject=runtime.IsRunningFor(document);
   homeRuntimeRevision.Visibility=Visibility.Visible;
-  string revision=sameProject&&runtime.LoadedRevision!=null?ReadSavedRuntimeRevision():null;
-  bool known=revision!=null&&string.IsNullOrEmpty(snapshot.Error)&&snapshot.HookActive==true;
-  bool applied=known&&runtime.LoadedRevision==revision;
+  bool known=snapshot.Synced.HasValue&&string.IsNullOrEmpty(snapshot.Error)&&snapshot.HookActive==true;
+  bool applied=known&&snapshot.Synced==true;
   homeRuntimeRevision.Text=!sameProject?(snapshot.Running?"Открыт другой проект Runtime":"Будет загружена при запуске"):runtime.WithoutMenus?"Runtime запущен без радиального меню":!known?"Загруженная версия меню неизвестна":applied?"Сохранённое меню загружено в Runtime":
    "Сохранённые изменения ждут перезапуска Runtime";
   homeRuntimeRevision.SetResourceReference(TextBlock.ForegroundProperty,!known?"OrbitMuted":applied?"OrbitHomeStatusOk":"OrbitHomeStatusWarning");
-  homeRuntimeCommand.Content=snapshot.Running?"Остановить Runtime":"Запустить Runtime";
-  homeRuntimeCommand.IsEnabled=snapshot.Running||document!=null;
-  homePauseCommand.Visibility=snapshot.Paused.HasValue?Visibility.Visible:Visibility.Collapsed;
-  homePauseCommand.Content=snapshot.Paused==true?"Возобновить сочетания":"Приостановить сочетания";
+  homeStartCommand.Visibility=snapshot.Running||document==null?Visibility.Collapsed:Visibility.Visible;
+  homeStartCommand.IsEnabled=!snapshot.Running&&document!=null;
  }
  void RefreshHomeOrbit() {
   if(homeOrbit==null)return;
@@ -581,7 +625,6 @@ public sealed partial class StudioWindow {
   string[] flyOffs=pendingFlyOffIds.Count>0?pendingFlyOffIds.ToArray():null;
   pendingFlyOffIds.Clear();
   homeOrbit.UpdateOrbits(StudioTheme.Palette,homeOrbitState,prefs.AnimateRuntime,specs,flyOffs);
-  homeHeroDot.Fill=homeOrbit.Marker;
  }
  void ToggleRuntimeFromStudio() {
   if(!runtime.IsRunning){Run();return;}
@@ -589,12 +632,32 @@ public sealed partial class StudioWindow {
   status.Text="Runtime остановлен.";
   RefreshRuntimePresentation();
  }
- readonly record struct RuntimeState(bool Running,bool? Paused,string Profile,bool ChainActive=false,string Error=null,bool? HookActive=null) {
-  public string Description=>!Running?"Runtime остановлен":Paused==true?"Runtime активен · сочетания на паузе":"Runtime активен";
+ readonly record struct RuntimeState(bool Running,bool? Paused,string Profile,bool ChainActive=false,string Error=null,
+  bool? HookActive=null,bool? Synced=null,bool OtherProject=false,bool WithoutMenus=false) {
   public OrbitalRuntimeState OrbitalState=>!Running?OrbitalRuntimeState.Stopped:
    !string.IsNullOrWhiteSpace(Error)?OrbitalRuntimeState.Error:
-   ChainActive?OrbitalRuntimeState.Chain:
    Paused==true?OrbitalRuntimeState.Paused:
-   Paused==false&&HookActive!=false?OrbitalRuntimeState.Active:OrbitalRuntimeState.Unknown;
+   WithoutMenus||Paused==null||HookActive!=true?OrbitalRuntimeState.Unknown:
+   ChainActive?OrbitalRuntimeState.Chain:OrbitalRuntimeState.Active;
+  public string Description=>OrbitalState switch {
+   OrbitalRuntimeState.Stopped=>"Runtime остановлен",
+   OrbitalRuntimeState.Error=>"Ошибка Runtime",
+   OrbitalRuntimeState.Paused=>"Сочетания на паузе",
+   OrbitalRuntimeState.Unknown when WithoutMenus=>"Runtime без меню",
+   OrbitalRuntimeState.Unknown when HookActive==false=>"Сочетания отключены",
+   OrbitalRuntimeState.Unknown=>"Ожидание диагностики",
+   OrbitalRuntimeState.Chain=>"Выполняется цепочка",
+   _ when OtherProject=>"Запущен другой проект",
+   _ when Synced==false=>"Меню требует обновления",
+   _=>"Runtime активен"
+  };
+  public string ColorKey=>OrbitalState switch {
+   OrbitalRuntimeState.Error=>"OrbitError",
+   OrbitalRuntimeState.Paused=>"OrbitRuntimePaused",
+   OrbitalRuntimeState.Unknown=>"OrbitHomeStatusWarning",
+   OrbitalRuntimeState.Stopped=>"OrbitMuted",
+   _ when Synced==false||OtherProject=>"OrbitHomeStatusWarning",
+   _=>"OrbitRuntimeActive"
+  };
  }
 }

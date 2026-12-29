@@ -129,4 +129,37 @@ internal static class ChainGraph {
   }
   return layers;
  }
+
+ internal static HashSet<string> ActivePathTo(JsonArray nodes,string entryId,string targetId) {
+  var path=new HashSet<string>(StringComparer.Ordinal);
+  if(nodes==null||string.IsNullOrEmpty(targetId))return path;
+  var byId=nodes.OfType<JsonObject>().ToDictionary(NodeId,StringComparer.Ordinal);
+  if(!byId.ContainsKey(targetId))return path;
+  if(string.IsNullOrEmpty(entryId)||!byId.ContainsKey(entryId))
+   entryId=byId.Values.FirstOrDefault(n=>NodeType(n)=="Trigger") is {} tr?NodeId(tr):byId.Keys.FirstOrDefault();
+  if(string.IsNullOrEmpty(entryId)){path.Add(targetId);return path;}
+  if(entryId==targetId){path.Add(targetId);return path;}
+  var parent=new Dictionary<string,string>(StringComparer.Ordinal);
+  var queue=new Queue<string>();
+  var seen=new HashSet<string>(StringComparer.Ordinal){entryId};
+  queue.Enqueue(entryId);
+  bool found=false;
+  while(queue.Count>0) {
+   string cur=queue.Dequeue();
+   if(!byId.TryGetValue(cur,out var node))continue;
+   foreach(var edge in AutomationModel.Connections(node)) {
+    if(string.IsNullOrEmpty(edge.Target)||!byId.ContainsKey(edge.Target)||!seen.Add(edge.Target))continue;
+    parent[edge.Target]=cur;
+    if(edge.Target==targetId){found=true;break;}
+    queue.Enqueue(edge.Target);
+   }
+   if(found)break;
+  }
+  path.Add(targetId);
+  if(found) {
+   for(string cursor=targetId;parent.TryGetValue(cursor,out string prev);cursor=prev)
+    path.Add(prev);
+  }
+  return path;
+ }
 }

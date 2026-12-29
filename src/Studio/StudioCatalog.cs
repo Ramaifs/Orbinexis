@@ -209,8 +209,20 @@ public sealed partial class StudioWindow {
   panel.Children.Add(contentLabel);
   var sourceText=new TextBlock{TextWrapping=TextWrapping.Wrap,Margin=new Thickness(10,8,10,8)};
   var sourceBox=Card(sourceText,"OrbitCanvas");panel.Children.Add(sourceBox);
-  var previewLabel=new TextBlock{Text="Как будет выглядеть ответ",FontWeight=FontWeights.SemiBold,Margin=new Thickness(0,14,0,4)};
+  var previewLabel=new TextBlock{Text="Как будет выглядеть ответ (тестовые значения)",FontWeight=FontWeights.SemiBold,Margin=new Thickness(0,14,0,4)};
   panel.Children.Add(previewLabel);
+  var sampleClipRow=new DockPanel{Margin=new Thickness(0,2,0,8)};
+  var checkLiveClipBtn=Command(sampleClipRow,"Проверить с реальным буфером…",null);
+  checkLiveClipBtn.SetResourceReference(StyleProperty,"OrbitGhostButton");
+  checkLiveClipBtn.Margin=new Thickness(8,0,0,0);checkLiveClipBtn.Visibility=Visibility.Collapsed;
+  DockPanel.SetDock(checkLiveClipBtn,Dock.Right);
+  var sampleClipLabel=new TextBlock{Text="Тест {{clipboard}}:",FontSize=12,VerticalAlignment=VerticalAlignment.Center,Margin=new Thickness(0,0,8,0)};
+  sampleClipLabel.SetResourceReference(TextBlock.ForegroundProperty,"OrbitMuted");
+  DockPanel.SetDock(sampleClipLabel,Dock.Left);sampleClipRow.Children.Add(sampleClipLabel);
+  var sampleClipInput=new TextBox{Text="[содержимое буфера обмена]",MinWidth=120};
+  System.Windows.Automation.AutomationProperties.SetName(sampleClipInput,"Тестовое значение буфера обмена");
+  sampleClipRow.Children.Add(sampleClipInput);
+  panel.Children.Add(sampleClipRow);
   var previewText=new TextBlock{TextWrapping=TextWrapping.Wrap};
   var previewBox=new Border{Child=previewText,CornerRadius=new CornerRadius(8),BorderThickness=new Thickness(1),Padding=new Thickness(16)};
   previewBox.SetResourceReference(Border.BackgroundProperty,"OrbitCanvas");
@@ -227,8 +239,10 @@ public sealed partial class StudioWindow {
   void UpdateTemplateExtras() {
    string raw=text.Text??"";
    sourceText.Text=raw.Length==0?"Шаблон пуст":raw;
-   var now=DateTime.Now;
-   string resolved=raw.Replace("{{date}}",now.ToString("dd.MM.yyyy")).Replace("{{time}}",now.ToString("HH:mm")).Replace("{{clipboard}}","[содержимое буфера обмена]");
+   bool usesClip=SnippetPreview.UsesClipboard(raw);
+   sampleClipRow.Visibility=selected!=null&&usesClip?Visibility.Visible:Visibility.Collapsed;
+   checkLiveClipBtn.Visibility=selected!=null&&usesClip?Visibility.Visible:Visibility.Collapsed;
+   string resolved=SnippetPreview.Render(raw,new SnippetSampleValues(DateTime.Now,string.IsNullOrEmpty(sampleClipInput.Text)?"[содержимое буфера обмена]":sampleClipInput.Text));
    previewText.Text=string.IsNullOrEmpty(resolved)?"Шаблон пуст":resolved;
    usesHost.Children.Clear();
    int count=0;
@@ -261,6 +275,31 @@ public sealed partial class StudioWindow {
    }
   }
   text.TextChanged+=(_,_)=>{if(!loadingFields)UpdateTemplateExtras();};
+  sampleClipInput.TextChanged+=(_,_)=>UpdateTemplateExtras();
+  checkLiveClipBtn.Click+=(_,_)=>{
+   string raw=text.Text??"";
+   if(!SnippetPreview.UsesClipboard(raw))return;
+   if(MessageBox.Show(embedded?this:dialog,
+      "Прочитать текущее содержимое системного буфера обмена для предпросмотра подстановки?\nДанные останутся только на экране и не будут изменены.",
+      "Подтверждение чтения буфера обмена",MessageBoxButton.YesNo,MessageBoxImage.Question,MessageBoxResult.No)!=MessageBoxResult.Yes)
+    return;
+   string liveClip="";
+   try {liveClip=Clipboard.ContainsText()?Clipboard.GetText():"[в буфере нет текста]";}
+   catch {liveClip="[не удалось прочитать буфер]";}
+   if(liveClip.Length>2000)liveClip=liveClip[..2000]+"…";
+   string rendered=SnippetPreview.Render(raw,new SnippetSampleValues(DateTime.Now,liveClip));
+   var dlg=CatalogWindow("Предпросмотр с текущим буфером",560,360);
+   StudioTheme.Apply(dlg);
+   var p=new DockPanel{Margin=new Thickness(18)};dlg.Content=p;
+   var h=new TextBlock{Text="Итоговый текст при вставке сейчас:",FontWeight=FontWeights.SemiBold,FontSize=15,Margin=new Thickness(0,0,0,10)};
+   DockPanel.SetDock(h,Dock.Top);p.Children.Add(h);
+   var foot=new WrapPanel{HorizontalAlignment=HorizontalAlignment.Right,Margin=new Thickness(0,12,0,0)};
+   DockPanel.SetDock(foot,Dock.Bottom);p.Children.Add(foot);
+   Command(foot,"Копировать результат",()=>{try{Clipboard.SetText(rendered);message.Text="Готовый текст скопирован в буфер.";}catch{}dlg.Close();}).SetResourceReference(StyleProperty,"OrbitPrimaryButton");
+   Command(foot,"Закрыть",dlg.Close).IsCancel=true;
+   p.Children.Add(new TextBox{Text=rendered,IsReadOnly=true,TextWrapping=TextWrapping.Wrap,VerticalScrollBarVisibility=ScrollBarVisibility.Auto});
+   dlg.ShowDialog();
+  };
   void UpdateMode() {
    bool hasSelection=selected!=null;
    Visibility Show(bool value)=>value?Visibility.Visible:Visibility.Collapsed;
