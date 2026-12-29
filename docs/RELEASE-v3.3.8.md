@@ -3,15 +3,17 @@
 Быстрый прямой HTTP-перевод без ключа и фонового браузера для **Microsoft Translator** и **Яндекс Переводчика**, а также встроенные рекомендации по скорости способов перевода для каждого сервиса.
 
 ### 🌐 Новые быстрые HTTP-переводчики без API-ключа
-- **Microsoft Translator · HTTP (`microsoft-http`)** — новый способ **«HTTP + резерв»** по умолчанию (`~115–166 мс` в тёплом режиме, пакетный перевод и автоопределение языка) через `edge.microsoft.com/translate/translatetext` с защитой текстов с HTML-тегами, автоматическим резервом на Bing HTTP (`bing.com/ttranslatev3` с общей сессией TTS) и откатом на фоновый браузер `microsoft-web`.
-- **Яндекс Переводчик · HTTP (`yandex-http`)** — новый способ **«HTTP + резерв»** по умолчанию (`~99–138 мс` в тёплом режиме, пакетный POST-перевод и автоопределение языка без капчи) через Яндекс Браузер API с автоматическим откатом на фоновый браузер `yandex-web` при сбоях или ограничениях.
+- **Microsoft Translator · HTTP (`microsoft-http`)** — новый способ **«HTTP + резерв»** по умолчанию (`~115–170 мс` для обычных переводов, пакетный перевод и автоопределение языка) через `edge.microsoft.com/translate/translatetext` с защитой текстов с HTML-тегами:
+  - **Выбор вариантов перевода** — для отдельных слов и коротких выражений автоматически подгружаются кликабельные словарные варианты по частям речи (`гл.`, `сущ.`, `прил.`) через `bing.com/tlookupv3`.
+  - **3 стиля речи по чистому HTTP** — режимы **Обычный**, **Разговорный** (`tone=casual`) и **Деловой** (`tone=formal`) работают через `bing.com/ttranslatev3` (общая 12-минутная сессия с озвучиванием Microsoft) с автоматическим резервом на фоновый браузер `microsoft-web` при любых сбоях HTTP.
+- **Яндекс Переводчик · HTTP (`yandex-http`)** — новый способ **«HTTP + резерв»** по умолчанию (`~80–140 мс` в тёплом режиме, пакетный POST-перевод и автоопределение языка без капчи) через Яндекс Браузер API с автоматическим откатом на фоновый браузер `yandex-web` при сбоях или ограничениях.
 - Обобщён механизм резервного фонового браузера и подписи статуса в всплывающем окне перевода для всех трёх прямых HTTP-провайдеров (`Google`, `Microsoft`, `Яндекс`).
 
 ### ⚡ Рекомендации по скорости способов перевода
 - В карточке сервиса на странице **Переводчик**, внутри диалога **«Способ перевода»** и в **Справке** добавлено наглядное ранжирование способов перевода для каждого сервиса:
   - **Google Translate** — 1) **HTTP + резерв** (по умолчанию, `~60–150 мс`, синонимы), 2) **Через API** (`~150–300 мс`, стабильные квоты), 3) **В фоне** / **В моём браузере**.
-  - **Microsoft Translator** — 1) **HTTP + резерв** (по умолчанию, `~130–650 мс`), 2) **Через API** (Azure, `~150–350 мс`), 3) **В фоне** (медленнее, но 3 стиля речи без ключа).
-  - **Яндекс Переводчик** — 1) **HTTP + резерв** (по умолчанию, `~125–380 мс`, без капчи), 2) **Через API** (`~150–350 мс`), 3) **В фоне**.
+  - **Microsoft Translator** — 1) **HTTP + резерв** (по умолчанию, `~115–170 мс`, варианты слов + 3 стиля речи через Bing HTTP + резерв браузера), 2) **Через API** (Azure, `~150–350 мс`), 3) **В фоне** (запасной без ключа).
+  - **Яндекс Переводчик** — 1) **HTTP + резерв** (по умолчанию, `~80–140 мс`, без капчи), 2) **Через API** (`~150–350 мс`), 3) **В фоне**.
   - **DeepL** — 1) **Через API** (`~200–400 мс`, быстрее всего, бесплатный ключ `:fx` до 500 000 симв./мес.), 2) **В фоне** (без ключа, но медленнее при старте браузера — прямого бесплатного HTTP у DeepL нет).
   - **OPUS-MT / LLM** — `OPUS-MT` быстро офлайн (`~100–400 мс`, `RU ↔ EN`), `LLM через API` / `Ollama` / `Локальная LLM` медленнее классических сервисов, но лучше для 7 режимов, стилей и сложного контекста.
 
@@ -25,15 +27,15 @@
 
 | Файл | Размер | SHA-256 |
 | --- | --- | --- |
-| [`OrbinexisStudio-v3.3.8-Setup.exe`](https://github.com/Ramaifs/Orbinexis/releases/download/v3.3.8/OrbinexisStudio-v3.3.8-Setup.exe) | 192,6 МиБ | `82D15B9E571D5649F5C0A04361B2BCBF024824C9439F5CB0A71AA2818BC7581A` |
-| [`OrbinexisStudio-v3.3.8-Portable.zip`](https://github.com/Ramaifs/Orbinexis/releases/download/v3.3.8/OrbinexisStudio-v3.3.8-Portable.zip) | 59,2 МиБ | `0FD3F550D7308E2391C8EE35B22FDE09AE643D06E311F3825C56C5994B906ABB` |
-| [`OrbinexisStudio-v3.3.8-Clean-Portable.zip`](https://github.com/Ramaifs/Orbinexis/releases/download/v3.3.8/OrbinexisStudio-v3.3.8-Clean-Portable.zip) | 59,2 МиБ | `C5CB8732F7C31F8CB22239D7E40BF52F536CA5DA54FEFA8313BABCC50F2289AE` |
+| [`OrbinexisStudio-v3.3.8-Setup.exe`](https://github.com/Ramaifs/Orbinexis/releases/download/v3.3.8/OrbinexisStudio-v3.3.8-Setup.exe) | 192,6 МиБ | `C09A43E33F751E1285A51DEC03BA3FDA4611C2AE05D24BD740AC2CDB271C93F7` |
+| [`OrbinexisStudio-v3.3.8-Portable.zip`](https://github.com/Ramaifs/Orbinexis/releases/download/v3.3.8/OrbinexisStudio-v3.3.8-Portable.zip) | 59,2 МиБ | `213FE601F32FB216F1EF77DA7B85B17BE3E7990E9CEAA5BBA4118F5D5FF810BE` |
+| [`OrbinexisStudio-v3.3.8-Clean-Portable.zip`](https://github.com/Ramaifs/Orbinexis/releases/download/v3.3.8/OrbinexisStudio-v3.3.8-Clean-Portable.zip) | 59,2 МиБ | `322838A95AFB65E9F569426BF466BB9F57F722A4B0F134183D9F082E07D7FB5A` |
 
 ### 🧪 Проверки
 
 - `StudioPages`: **274 / 274** (`0` ошибок)
 - `StudioSettings`: **123 / 123**
-- `TranslationEngine`: **38 / 38** (включая сквозную установку и офлайн-перевод `OPUS-MT` без `python.exe` в `PATH` за `131–190 мс`) + живой HTTP-прогон (`microsoft-http` `115–166 мс`, `yandex-http` `99–138 мс`, кэш `0 мс`)
+- `TranslationEngine`: **35 / 35** + живой HTTP-прогон (`google-http` `53 мс`, `microsoft-http` `122 мс`, `yandex-http` `79–86 мс`, кэш `0 мс`), живая проверка вариантов (`tlookupv3`) и 3 стилей (`casual`/`formal`) в `microsoft-http`, а также сквозная установка и офлайн-перевод `OPUS-MT` без `python.exe` в `PATH` (`131–190 мс`)
 - `StudioSafety`: **30 / 30**
 - `StudioV337`: **24 / 24**
 - Проверены `SHA-256`, CRC обеих ZIP-сборок и версии исполняемых файлов (`Studio.exe`, `PieMenu.exe`, `Setup.exe` — `3.3.8.0`).

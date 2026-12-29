@@ -52,7 +52,7 @@ internal static class TranslatorLanguages {
 
  internal static TranslatorTone[] SupportedTones(string provider) => provider switch {
   "local-llm" or "cloud-llm" => AllTones,
-  "deepl" or FirefoxDesktopTranslator.MicrosoftWebProvider => FormalityTones,
+  "deepl" or "microsoft-http" or FirefoxDesktopTranslator.MicrosoftWebProvider => FormalityTones,
   _ => SingleTone
  };
 

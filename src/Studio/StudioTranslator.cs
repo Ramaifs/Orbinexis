@@ -536,7 +536,7 @@ public sealed partial class StudioWindow {
 
   provider.ItemsSource=new TranslatorProviderChoice[] {
    new("google","Google Translate","HTTP (~60–150 мс), браузер или API",TranslatorIcons.GeometryOf("globe")),
-   new("microsoft","Microsoft Translator","HTTP (~130–650 мс), в фоне (3 стиля) или API",TranslatorIcons.GeometryOf("globe")),
+   new("microsoft","Microsoft Translator","HTTP (~115–170 мс, 3 стиля и варианты), в фоне или API",TranslatorIcons.GeometryOf("globe")),
    new("deepl","DeepL","API (быстрее всего, :fx бесплатно) или в фоне",TranslatorIcons.GeometryOf("globe")),
    new("yandex","Яндекс Переводчик","HTTP (~125–380 мс), в фоне или API",TranslatorIcons.GeometryOf("globe")),
    new("cloud-llm","LLM через API","Облачная модель · 7 режимов",TranslatorIcons.GeometryOf("globe")),
@@ -648,7 +648,7 @@ public sealed partial class StudioWindow {
   toneHintRow.Children.Add(toneHint);
   var quickStyleSwitches=new WrapPanel{Margin=new(0,7,0,0)};
   var switchToBing=TranslatorSurface.Button("Microsoft Translator (3 стиля без ключа)",()=>{
-   microsoftMethod=FirefoxDesktopTranslator.MicrosoftWebProvider;
+   microsoftMethod="microsoft-http";
    provider.SelectedValue="microsoft";
   });
   switchToBing.Padding=new(9,4,9,4);switchToBing.FontSize=12;switchToBing.Margin=new(0,0,6,5);

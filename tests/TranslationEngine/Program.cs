@@ -56,6 +56,18 @@ if(args.Contains("--languages")){
  }
  return;
 }
+if(args.Contains("--ms-variants")){
+ var ms=new TranslatorPreferences{Provider="microsoft-http"};
+ var word=await TranslatorService.Translate(ms,"run",pair,TranslatorTone.Neutral,default);
+ Check(word.Synonyms is {Length:>0},"microsoft-http returns dictionary variant groups for 'run'");
+ Console.WriteLine("MS_WORD: "+word.Text+" | "+string.Join(" ; ",word.Synonyms.Select(g=>g.PartOfSpeech+": "+string.Join(", ",g.Terms))));
+ var casual=await TranslatorService.Translate(ms,"How are you doing today, friend?",pair,TranslatorTone.Conversational,default);
+ var formal=await TranslatorService.Translate(ms,"How are you doing today, friend?",pair,TranslatorTone.Business,default);
+ Check(!string.IsNullOrWhiteSpace(casual.Text)&&!string.IsNullOrWhiteSpace(formal.Text)&&casual.Text!=formal.Text,"microsoft-http casual and business tones differ");
+ Console.WriteLine("MS_CASUAL: "+casual.Text);
+ Console.WriteLine("MS_FORMAL: "+formal.Text);
+ return;
+}
 if(args.Contains("--services")){
  foreach(var id in new[]{"google-http","microsoft-http","yandex-http","microsoft-web","deepl-web",FirefoxDesktopTranslator.Provider,"yandex-web"}){
   if(args.Contains("--quick")&&id is not ("microsoft-http" or "yandex-http" or "google-http"))continue;
@@ -96,6 +108,8 @@ try{
 Check(TranslatorService.ParseBatch("microsoft",JsonNode.Parse("""[{"translations":[{"text":"a"}]},{"translations":[{"text":"b"}]}]"""),pair,2)[1].Text=="b","ordered batch");
 var msHttp=TranslatorService.ParseBatch("microsoft-http",JsonNode.Parse("""[{"detectedLanguage":{"language":"fr"},"translations":[{"text":"привет"}]},{"detectedLanguage":{"language":"fr"},"translations":[{"text":"пока"}]}]"""),new(null,"ru"),2);
 Check(msHttp.Length==2&&msHttp[0].Text=="привет"&&msHttp[0].SourceLanguage=="fr"&&msHttp[1].Text=="пока","microsoft-http batch + detect");
+var bingSyns=TranslatorService.ParseBingLookup(JsonNode.Parse("""[{"translations":[{"displayTarget":"бежать","posTag":"VERB","confidence":0.2},{"displayTarget":"запустить","posTag":"VERB","confidence":0.6},{"displayTarget":"пробежка","posTag":"NOUN","confidence":0.4}]}]"""));
+Check(bingSyns is {Length:2}&&bingSyns[0].PartOfSpeech=="гл."&&bingSyns[0].Terms[0]=="запустить"&&bingSyns[0].Terms[1]=="бежать"&&bingSyns[1].PartOfSpeech=="сущ.","microsoft-http Bing lookup variants");
 var yaHttp=TranslatorService.ParseBatch("yandex-http",JsonNode.Parse("""{"code":200,"lang":"ja-ru","text":["доброе утро","пока"]}"""),new(null,"ru"),2);
 Check(yaHttp.Length==2&&yaHttp[0].Text=="доброе утро"&&yaHttp[0].SourceLanguage=="ja"&&yaHttp[1].Text=="пока","yandex-http batch + detect");
 try{

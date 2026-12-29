@@ -92,7 +92,7 @@ internal static class TranslatorService {
  }
  internal static string Hint(string provider)=>provider switch {
   "google-http"=>DirectAllowed?"Быстрее всего по умолчанию (~60–150 мс): прямой HTTP без ключа, пакетный перевод и синонимы. При сбое автоматически используется фоновый браузер.":"Используется фоновый браузер без ключа. Прямой HTTP отключён параметром среды.",
-  "microsoft-http"=>DirectAllowed?"Быстрее всего по умолчанию (~130–650 мс): прямой HTTP без ключа через Edge (пакетный перевод), с автоматическим резервом Bing HTTP и фонового браузера. Для стилей речи выберите «В фоне» или Azure API.":"Используется фоновый браузер без ключа. Прямой HTTP отключён параметром среды.",
+  "microsoft-http"=>DirectAllowed?"Быстрее всего по умолчанию (~115–170 мс): прямой HTTP без ключа через Edge, варианты слов (словарь Bing), 3 стиля речи через Bing HTTP и автоматический резерв фонового браузера.":"Используется фоновый браузер без ключа. Прямой HTTP отключён параметром среды.",
   "yandex-http"=>DirectAllowed?"Быстрее всего по умолчанию (~125–380 мс): прямой HTTP без ключа и капчи через Яндекс Браузер API (пакетный перевод). При сбое или ограничении автоматически используется фоновый браузер.":"Используется фоновый браузер без ключа. Прямой HTTP отключён параметром среды.",
   "opus"=>"Перевод RU ↔ EN на CPU офлайн (~100–400 мс). Загрузите языковые пакеты в разделе локальных моделей.",
   "gemma"=>"Локальный перевод через Ollama (~1–4 с). Модель освобождается после 90 секунд простоя.",
@@ -151,7 +151,7 @@ internal static class TranslatorService {
     return await SendGoogleHttpBatch(texts,from,to,pair,cancel).ConfigureAwait(false);
    case "microsoft-http":
     if(!DirectAllowed)throw new HttpRequestException("Прямой HTTP отключён параметром среды.");
-    return await SendMicrosoftHttpBatch(texts,from,to,pair,cancel).ConfigureAwait(false);
+    return await SendMicrosoftHttpBatch(texts,from,to,pair,style,cancel).ConfigureAwait(false);
    case "yandex-http":
     if(!DirectAllowed)throw new HttpRequestException("Прямой HTTP отключён параметром среды.");
     return await SendYandexHttpBatch(texts,from,to,pair,cancel).ConfigureAwait(false);
@@ -205,14 +205,39 @@ internal static class TranslatorService {
  }
  internal static bool DirectAllowed=>Env("ORBINEXIS_GOOGLE_HTTP_AUTHORIZED")!="0";
  const string EdgeUserAgent="Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36 Edg/131.0.0.0";
- static async Task<TranslatorResult[]> SendMicrosoftHttpBatch(string[] texts,string from,string to,TranslatorPair pair,CancellationToken cancel) {
+ static async Task<TranslatorResult[]> SendMicrosoftHttpBatch(string[] texts,string from,string to,TranslatorPair pair,TranslatorTone style,CancellationToken cancel) {
+  bool needsTone=style is TranslatorTone.Conversational or TranslatorTone.Business;
   bool hasHtmlLike=texts.Any(t=>t.Contains('<')&&t.Contains('>'));
-  if(!hasHtmlLike) {
-   try {
-    return await SendEdgeHttpBatch(texts,from,to,pair,cancel).ConfigureAwait(false);
-   }catch(Exception ex)when(!cancel.IsCancellationRequested&&ex is not InvalidDataException) {}
+  bool canLookup=texts.Length==1&&texts[0].Trim().Length is >0 and <=60&&!texts[0].Contains('\n')&&!texts[0].Contains('\r');
+
+  Task<TranslatorSynonymGroup[]> parallelLookup=null;
+  if(canLookup&&from!=null&&!needsTone) {
+   parallelLookup=TryLookupBingSynonymsAsync(texts[0].Trim(),from,to,cancel);
   }
-  return await SendBingHttpBatch(texts,from,to,pair,cancel).ConfigureAwait(false);
+
+  TranslatorResult[] results;
+  if(!needsTone&&!hasHtmlLike) {
+   try {
+    results=await SendEdgeHttpBatch(texts,from,to,pair,cancel).ConfigureAwait(false);
+   }catch(Exception ex)when(!cancel.IsCancellationRequested&&ex is not InvalidDataException) {
+    results=await SendBingHttpBatch(texts,from,to,pair,style,cancel).ConfigureAwait(false);
+   }
+  } else {
+   results=await SendBingHttpBatch(texts,from,to,pair,style,cancel).ConfigureAwait(false);
+  }
+
+  if(canLookup&&results.Length==1) {
+   TranslatorSynonymGroup[] synonyms=null;
+   if(parallelLookup!=null) {
+    synonyms=await parallelLookup.ConfigureAwait(false);
+   } else {
+    string effectiveFrom=from??TranslatorLanguages.ProviderCode("microsoft-http",results[0].SourceLanguage,false);
+    if(!string.IsNullOrWhiteSpace(effectiveFrom)&&!string.Equals(effectiveFrom,to,StringComparison.OrdinalIgnoreCase))
+     synonyms=await TryLookupBingSynonymsAsync(texts[0].Trim(),effectiveFrom,to,cancel).ConfigureAwait(false);
+   }
+   if(synonyms is {Length:>0})results[0]=results[0] with {Synonyms=synonyms};
+  }
+  return results;
  }
  static async Task<TranslatorResult[]> SendEdgeHttpBatch(string[] texts,string from,string to,TranslatorPair pair,CancellationToken cancel) {
   string endpoint=$"https://edge.microsoft.com/translate/translatetext?to={Uri.EscapeDataString(to)}&isEnterpriseClient=false";
@@ -227,18 +252,25 @@ internal static class TranslatorService {
   var body=JsonNode.Parse(await response.Content.ReadAsStringAsync(cancel).ConfigureAwait(false));
   return ParseBatch("microsoft-http",body,pair,texts.Length);
  }
- static async Task<TranslatorResult[]> SendBingHttpBatch(string[] texts,string from,string to,TranslatorPair pair,CancellationToken cancel) {
+ static async Task<TranslatorResult[]> SendBingHttpBatch(string[] texts,string from,string to,TranslatorPair pair,TranslatorTone style,CancellationToken cancel) {
   var results=new TranslatorResult[texts.Length];
   string fromLang=from??"auto-detect";
+  string bingTone=style switch {
+   TranslatorTone.Conversational=>"casual",
+   TranslatorTone.Business=>"formal",
+   _=>null
+  };
   for(int i=0;i<texts.Length;i++) {
    TranslatorResult translated=null;
    for(int attempt=0;attempt<2;attempt++) {
     var session=await TranslatorSpeech.GetBingSessionAsync(attempt>0,cancel).ConfigureAwait(false);
     string url=$"https://www.bing.com/ttranslatev3?isVertical=1&IG={Uri.EscapeDataString(session.Ig)}&IID={Uri.EscapeDataString(session.Iid)}.1";
+    var form=new Dictionary<string,string> {
+     ["fromLang"]=fromLang,["to"]=to,["text"]=texts[i],["token"]=session.Token,["key"]=session.Key
+    };
+    if(bingTone!=null)form["tone"]=bingTone;
     using var request=new HttpRequestMessage(HttpMethod.Post,url) {
-     Content=new FormUrlEncodedContent(new Dictionary<string,string> {
-      ["fromLang"]=fromLang,["to"]=to,["text"]=texts[i],["token"]=session.Token,["key"]=session.Key
-     })
+     Content=new FormUrlEncodedContent(form)
     };
     request.Headers.TryAddWithoutValidation("Referer","https://www.bing.com/translator");
     request.Headers.TryAddWithoutValidation("Origin","https://www.bing.com");
@@ -257,6 +289,57 @@ internal static class TranslatorService {
    results[i]=translated??throw new IOException("Bing HTTP не вернул перевод.");
   }
   return results;
+ }
+ static async Task<TranslatorSynonymGroup[]> TryLookupBingSynonymsAsync(string text,string from,string to,CancellationToken cancel) {
+  try {
+   using var timeout=CancellationTokenSource.CreateLinkedTokenSource(cancel);
+   timeout.CancelAfter(TimeSpan.FromMilliseconds(2200));
+   var ct=timeout.Token;
+   for(int attempt=0;attempt<2;attempt++) {
+    var session=await TranslatorSpeech.GetBingSessionAsync(attempt>0,ct).ConfigureAwait(false);
+    string url=$"https://www.bing.com/tlookupv3?isVertical=1&IG={Uri.EscapeDataString(session.Ig)}&IID={Uri.EscapeDataString(session.Iid)}.1";
+    using var request=new HttpRequestMessage(HttpMethod.Post,url) {
+     Content=new FormUrlEncodedContent(new Dictionary<string,string> {
+      ["from"]=from,["to"]=to,["text"]=text,["token"]=session.Token,["key"]=session.Key
+     })
+    };
+    request.Headers.TryAddWithoutValidation("Referer","https://www.bing.com/translator");
+    request.Headers.TryAddWithoutValidation("Origin","https://www.bing.com");
+    if(!string.IsNullOrEmpty(session.Cookie))request.Headers.TryAddWithoutValidation("Cookie",session.Cookie);
+    using var response=await client.SendAsync(request,ct).ConfigureAwait(false);
+    if(!response.IsSuccessStatusCode)continue;
+    var body=JsonNode.Parse(await response.Content.ReadAsStringAsync(ct).ConfigureAwait(false));
+    if(body is JsonArray)return ParseBingLookup(body);
+   }
+  } catch {}
+  return null;
+ }
+ internal static TranslatorSynonymGroup[] ParseBingLookup(JsonNode body) {
+  if(body is not JsonArray entries||entries.Count==0)return null;
+  var translations=entries[0]?["translations"] as JsonArray;
+  if(translations==null||translations.Count==0)return null;
+  var byPos=new Dictionary<string,List<(string Term,double Confidence)>>(StringComparer.OrdinalIgnoreCase);
+  var posOrder=new List<string>();
+  foreach(var item in translations.OfType<JsonObject>()) {
+   string term=item["displayTarget"]?.ToString()?.Trim();
+   if(string.IsNullOrWhiteSpace(term)||term.Length>120)continue;
+   string pos=TranslatePos(item["posTag"]?.ToString()?.Trim()??"");
+   if(string.IsNullOrWhiteSpace(pos))pos="варианты";
+   double conf=0;
+   try{conf=item["confidence"]?.GetValue<double>()??0;}catch{}
+   if(!byPos.TryGetValue(pos,out var list)) {
+    byPos[pos]=list=new List<(string,double)>();
+    posOrder.Add(pos);
+   }
+   list.Add((term,conf));
+  }
+  var groups=new List<TranslatorSynonymGroup>();
+  foreach(string pos in posOrder) {
+   var terms=byPos[pos].OrderByDescending(x=>x.Confidence).Select(x=>x.Term)
+    .Distinct(StringComparer.OrdinalIgnoreCase).Take(6).ToArray();
+   if(terms.Length>0)groups.Add(new TranslatorSynonymGroup(pos,terms));
+  }
+  return groups.Count>0?groups.ToArray():null;
  }
  static async Task<TranslatorResult[]> SendYandexHttpBatch(string[] texts,string from,string to,TranslatorPair pair,CancellationToken cancel) {
   string lang=from!=null?$"{from}-{to}":to;
@@ -325,14 +408,16 @@ internal static class TranslatorService {
  static string TranslatePos(string pos)=>pos?.ToLowerInvariant() switch {
   "noun"=>"сущ.",
   "verb"=>"гл.",
-  "adjective"=>"прил.",
-  "adverb"=>"нареч.",
-  "pronoun"=>"мест.",
-  "preposition"=>"предл.",
-  "conjunction"=>"союз",
+  "adjective" or "adj"=>"прил.",
+  "adverb" or "adv"=>"нареч.",
+  "pronoun" or "pron"=>"мест.",
+  "preposition" or "prep"=>"предл.",
+  "conjunction" or "conj"=>"союз",
   "interjection"=>"межд.",
   "exclamation"=>"воскл.",
   "abbreviation"=>"сокр.",
+  "det"=>"опред.",
+  "other"=>"другое",
   _=>pos??""
  };
  static void CheckStatus(HttpResponseMessage response) {

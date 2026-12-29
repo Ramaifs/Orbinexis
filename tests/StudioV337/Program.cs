@@ -346,7 +346,8 @@ Check("v3.3.8 Microsoft/Yandex HTTP providers, fallback mapping, and speed guida
   Assert(!string.IsNullOrWhiteSpace(heading)&&ranking.Length>0,"SpeedGuide missing for "+prov);
  }
  var msCap=TranslatorDiagnostics.DescribeCapabilities(new TranslatorPreferences{Provider="microsoft-http"},(_,__)=>false);
- Assert(msCap.Methods.Contains("HTTP + резерв")&&!msCap.NeedsApiKey,"microsoft-http must be keyless HTTP + reserve");
+ Assert(msCap.Methods.Any(m=>m.StartsWith("HTTP + резерв"))&&!msCap.NeedsApiKey&&msCap.SupportsStyles,"microsoft-http must be keyless HTTP + reserve with 3 styles");
+ Assert(TranslatorLanguages.SupportedTones("microsoft-http").Length==3,"microsoft-http must expose Neutral/Conversational/Business styles");
  var yaCap=TranslatorDiagnostics.DescribeCapabilities(new TranslatorPreferences{Provider="yandex-http"},(_,__)=>false);
  Assert(yaCap.Methods.Contains("HTTP + резерв")&&!yaCap.NeedsApiKey,"yandex-http must be keyless HTTP + reserve");
 });
