@@ -1,4 +1,4 @@
-# Справка · Orbinexis Studio v3.3.8
+# Справка · Orbinexis Studio v3.3.9
 
 ## Быстрый старт
 

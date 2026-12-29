@@ -1,8 +1,8 @@
 ﻿param(
     [string]$SourcePackage = "dist\OrbinexisStudio-V3.1-Translation",
-    [string]$ReleaseOutput = "dist\Release-v3.3.8",
+    [string]$ReleaseOutput = "dist\Release-v3.3.9",
     [string]$PersonalInstallDir = "",
-    [string]$Version = "3.3.8",
+    [string]$Version = "3.3.9",
     [string]$RepoUrl = "https://github.com/Ramaifs/Orbinexis",
     [switch]$SkipInstall
 )
@@ -12,10 +12,10 @@ $root = Resolve-Path (Join-Path $PSScriptRoot "..")
 Set-Location $root
 
 $srcPkg = Resolve-Path $SourcePackage
-$buildRoot = Join-Path $root "build\release-v338"
+$buildRoot = Join-Path $root "build\release-v339"
 $studioPub = Join-Path $buildRoot "studio-publish"
 $baseTree = Join-Path $buildRoot "base-tree"
-$stagingDir = Join-Path $root "build\installer-staging-v338"
+$stagingDir = Join-Path $root "build\installer-staging-v339"
 $releaseDir = Join-Path $root $ReleaseOutput
 
 if (Test-Path $buildRoot) { Remove-Item $buildRoot -Recurse -Force }

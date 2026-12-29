@@ -10,7 +10,7 @@ out=root/'build/modern-runtime'
 out.mkdir(parents=True,exist_ok=True)
 shutil.copytree(source/'lib',out/'lib',dirs_exist_ok=True)
 entry=(source/'PieMenu.ahk').read_text(encoding='utf-8-sig')
-entry=';@Ahk2Exe-SetName Orbinexis Runtime\n;@Ahk2Exe-SetDescription Orbinexis Runtime\n;@Ahk2Exe-SetProductName Orbinexis\n;@Ahk2Exe-SetCompanyName Orbinexis\n;@Ahk2Exe-SetVersion 3.3.8.0\n'+entry
+entry=';@Ahk2Exe-SetName Orbinexis Runtime\n;@Ahk2Exe-SetDescription Orbinexis Runtime\n;@Ahk2Exe-SetProductName Orbinexis\n;@Ahk2Exe-SetCompanyName Orbinexis\n;@Ahk2Exe-SetVersion 3.3.9.0\n'+entry
 entry=entry.replace('AutoHotPie Settings, openSettings','Настройки AutoHotPie, openSettings')
 entry=entry.replace('Default , AutoHotPie Settings','Default , Настройки AutoHotPie')
 entry=entry.replace('Restart, Rel','Перезапустить меню, Rel')

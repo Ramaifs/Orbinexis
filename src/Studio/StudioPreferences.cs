@@ -43,6 +43,8 @@ public sealed class StudioPreferences {
  public string UpdateSourceUrl=>values["updateSourceUrl"]?.ToString();
  public string DismissedUpdateVersion=>values["dismissedUpdateVersion"]?.ToString();
  public string LastProjectPath=>values["lastProjectPath"]?.ToString();
+ public string BackgroundImage=>values["backgroundImage"]?.ToString();
+ public double BackgroundOpacity=>values["backgroundOpacity"] is JsonValue bv&&bv.TryGetValue<double>(out double bo)?Math.Clamp(bo,0.08,0.85):0.30;
  internal static readonly string[] DefaultHomeTiles=["menus","profiles","macros","templates","translator"];
  internal static readonly HashSet<string> AllowedHomeTiles=new(StringComparer.Ordinal){"menus","profiles","chains","templates","translator","diagnostics","settings","macros","icons"};
  public string[] HomeTiles {
@@ -107,6 +109,8 @@ public sealed class StudioPreferences {
    if(tilesNode is not JsonArray tilesArray||tilesArray.Any(item=>item is not JsonValue v||!v.TryGetValue<string>(out _)))
     throw new InvalidDataException("Некорректный список плиток главной страницы.");
   }
+  if(values["backgroundOpacity"] is JsonNode bgOp&&(bgOp is not JsonValue bvo||!bvo.TryGetValue<double>(out double opVal)||opVal<0.05||opVal>1.0))
+   throw new InvalidDataException("Некорректная прозрачность фона Studio.");
   return values["customPalette"] is JsonNode palette?StudioPalette.Parse(palette):null;
  }
  public void Update(string theme=null,string accent=null,bool? showRuntimeStatus=null,bool resetAccent=false,bool? animateRuntime=null,
@@ -123,11 +127,14 @@ public sealed class StudioPreferences {
  public int RecordLaunch(){Write(null,null,null,false,null,null,incrementLaunch:true);return LaunchCount;}
  public void UpdateUpdater(bool? autoCheck=null,string sourceUrl=null,string dismissedVersion=null)
   =>Write(null,null,null,false,null,null,autoCheckUpdates:autoCheck,updateSourceUrl:sourceUrl,dismissedUpdateVersion:dismissedVersion);
+ public void UpdateBackground(string imagePath=null,double? opacity=null)
+  =>Write(null,null,null,false,null,null,backgroundImage:imagePath,backgroundOpacity:opacity);
  void Write(string theme,string accent,bool? showRuntimeStatus,bool resetAccent,JsonObject custom,bool? animateRuntime,
   TranslatorPreferences translator=null,bool? translatorEnabled=null,string[] homeTiles=null,
   bool? reduceBackgroundUsage=null,bool? autoTrimIconCache=null,bool? lightweightRuntimeOverlay=null,bool? lowPowerWindowPolling=null,
   string translatorOptSpeed=null,double? translatorOptIdle=null,bool? translatorOptAuto=null,bool? translatorOptFreeze=null,
-  bool? onboardingCompleted=null,bool incrementLaunch=false,bool? autoCheckUpdates=null,string updateSourceUrl=null,string dismissedUpdateVersion=null,string lastProjectPath=null) {
+  bool? onboardingCompleted=null,bool incrementLaunch=false,bool? autoCheckUpdates=null,string updateSourceUrl=null,string dismissedUpdateVersion=null,string lastProjectPath=null,
+  string backgroundImage=null,double? backgroundOpacity=null) {
   // The same preferences file can be open in multiple Studio processes.
   string key=Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(path.ToUpperInvariant())));
   using var writeLock=new Mutex(false,@"Global\Orbinexis.Studio.Preferences."+key);
@@ -156,6 +163,8 @@ public sealed class StudioPreferences {
    if(updateSourceUrl!=null){if(string.IsNullOrWhiteSpace(updateSourceUrl))next.Remove("updateSourceUrl");else next["updateSourceUrl"]=updateSourceUrl.Trim();}
    if(dismissedUpdateVersion!=null){if(string.IsNullOrWhiteSpace(dismissedUpdateVersion))next.Remove("dismissedUpdateVersion");else next["dismissedUpdateVersion"]=dismissedUpdateVersion.Trim();}
    if(lastProjectPath!=null){if(string.IsNullOrWhiteSpace(lastProjectPath))next.Remove("lastProjectPath");else next["lastProjectPath"]=lastProjectPath;}
+   if(backgroundImage!=null){if(string.IsNullOrWhiteSpace(backgroundImage))next.Remove("backgroundImage");else next["backgroundImage"]=backgroundImage.Trim();}
+   if(backgroundOpacity.HasValue)next["backgroundOpacity"]=Math.Round(Math.Clamp(backgroundOpacity.Value,0.08,0.85),2);
    if(homeTiles!=null) {
     var cleanTiles=homeTiles.Where(id=>!string.IsNullOrEmpty(id)&&AllowedHomeTiles.Contains(id)).Distinct(StringComparer.Ordinal).ToArray();
     var array=new JsonArray();foreach(var tile in cleanTiles.Length>0?cleanTiles:DefaultHomeTiles)array.Add(tile);

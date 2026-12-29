@@ -171,26 +171,30 @@ internal sealed class TranslatorSetupWizard : Window {
      "Включает живой перевод поверх экрана, WGC и режим без клавиатурного хука (системный RegisterHotKey).",
      gamingMode==2,()=>{gamingMode=2;RenderStep();});
     break;
-   case 1:
+   case 1: {
+    string trKey=string.IsNullOrWhiteSpace(initial.TranslateKey)?"Ctrl + E":initial.TranslateKey;
     stepTitle.Text="Нужен автоперевод после паузы ввода?";
-    stepSubtitle.Text="Перевод выделенного текста и ручной ввод по Ctrl + E работают всегда. Автопоказ удобен для переписки.";
+    stepSubtitle.Text=$"Перевод выделенного текста и ручной ввод по {trKey} работают всегда.\nАвтопоказ удобен для переписки.";
     AddChoice("keys","Только по горячей клавише (рекомендуется)",
-     "Выделенный текст переводится по Ctrl + E, а без выделения сразу открывается пустое окно для ввода своего слова.",
+     $"Выделенный текст переводится по {trKey}, а без выделения сразу открывается пустое окно для ввода своего слова.",
      typingMode==0,()=>{typingMode=0;RenderStep();});
     AddChoice("chat","Да, автоматически после паузы во всех программах",
      "Включает автопоказ при наборе текста везде, кроме защищённого чёрного списка (пароли, терминалы и ваши исключения).",
      typingMode==1,()=>{typingMode=1;RenderStep();});
     break;
-   case 2:
+   }
+   case 2: {
+    string lkKey=string.IsNullOrWhiteSpace(initial.WordLookupKey)?"Ctrl + Alt + D":initial.WordLookupKey;
     stepTitle.Text="Изучаете иностранный язык?";
     stepSubtitle.Text="Если словарь и карточки Anki не нужны, уберём их из интерфейса, чтобы ничего не мешало.";
     AddChoice("launch","Нет, нужен только быстрый перевод",
      "Минималистичный интерфейс: никаких кнопок импорта словарей, CSV и Anki на главном экране.",
      learningMode==0,()=>{learningMode=0;RenderStep();});
     AddChoice("book","Да — слово под курсором, личный словарь и Anki",
-     "Включает перевод слова под курсором (Ctrl + Alt + D), сохранение в «Мои слова» и экспорт в Anki / CSV.",
+     $"Включает перевод слова под курсором ({lkKey}), сохранение в «Мои слова» и экспорт в Anki / CSV.",
      learningMode==1,()=>{learningMode=1;RenderStep();});
     break;
+   }
    case 3:
     stepTitle.Text="Что важнее: скорость, офлайн или стили ИИ?";
     stepSubtitle.Text="Способ перевода и API-ключи можно изменить в любой момент на вкладке «Перевод».";
@@ -247,10 +251,12 @@ internal sealed class TranslatorSetupWizard : Window {
  }
 
  void UpdateSummary() {
+  string trKey=string.IsNullOrWhiteSpace(initial.TranslateKey)?"Ctrl + E":initial.TranslateKey;
+  string lkKey=string.IsNullOrWhiteSpace(initial.WordLookupKey)?"Ctrl + Alt + D":initial.WordLookupKey;
   var items=new List<string> {
    gamingMode switch {1=>"Игры: пауза кадра + WGC",2=>"Игры: Live + без хука (античит)",_=>"Программы и сайты"},
-   typingMode==1?"Автопоказ: все приложения + Blacklist":"Вызов: Ctrl + E (+ пустое окно)",
-   learningMode==1?"Словарь: Ctrl + Alt + D + Anki":"Без лишних кнопок словаря",
+   typingMode==1?"Автопоказ: все приложения + Blacklist":$"Вызов: {trKey} (+ пустое окно)",
+   learningMode==1?$"Словарь: {lkKey} + Anki":"Без лишних кнопок словаря",
    engineMode switch {1=>"Движок: OPUS-MT (офлайн)",2=>"Движок: Локальная LLM",_=>"Движок: Google HTTP (~60–120 мс)"}
   };
   summaryText.Text="Итоговая конфигурация: "+string.Join("  ·  ",items);

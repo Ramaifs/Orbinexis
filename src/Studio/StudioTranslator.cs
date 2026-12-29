@@ -49,6 +49,8 @@ internal sealed record TranslatorPreferences {
  public string CustomInstruction {get;init;}="";
  public int TextSize {get;init;}=20;
  public string OverlayTheme {get;init;}="dark";
+ public string OverlayBackgroundImage {get;init;}="";
+ public double OverlayBackgroundOpacity {get;init;}=0.32;
  public bool ShowOriginal {get;init;}=true;
  public string Provider {get;init;}=FirefoxDesktopTranslator.Provider;
  public string GoogleMethod {get;init;}
@@ -66,20 +68,76 @@ internal sealed record TranslatorPreferences {
 }
 
 internal readonly record struct TranslatorChord(uint Modifiers,uint Key) {
+ static readonly (string Name,uint Vk)[] NamedKeys=[
+  ("SPACE",0x20),("INSERT",0x2D),("DELETE",0x2E),("HOME",0x24),("END",0x23),("PGUP",0x21),("PGDN",0x22),
+  ("F1",0x70),("F2",0x71),("F3",0x72),("F4",0x73),("F5",0x74),("F6",0x75),
+  ("F7",0x76),("F8",0x77),("F9",0x78),("F10",0x79),("F11",0x7A),("F12",0x7B)
+ ];
+ internal static readonly string[] AllKeyNames=
+  Enumerable.Range('A',26).Select(c=>((char)c).ToString())
+  .Concat(Enumerable.Range('0',10).Select(c=>((char)c).ToString()))
+  .Concat(NamedKeys.Select(k=>FormatKeyName(k.Vk))).ToArray();
+
+ static string FormatKeyName(uint vk)=>vk switch {
+  >=0x41 and <=0x5A=>((char)vk).ToString(),
+  >=0x30 and <=0x39=>((char)vk).ToString(),
+  >=0x70 and <=0x7B=>"F"+(vk-0x6F),
+  0x20=>"Space",0x21=>"PageUp",0x22=>"PageDown",0x23=>"End",0x24=>"Home",0x2D=>"Insert",0x2E=>"Delete",
+  _=>((char)vk).ToString()
+ };
+
+ static bool TryParseKeyName(string raw,out uint vk) {
+  vk=0;
+  if(string.IsNullOrWhiteSpace(raw))return false;
+  string up=raw.Trim().ToUpperInvariant().Replace(" ","");
+  if(up.Length==1&&(up[0] is >='A' and <='Z' or >='0' and <='9')){vk=up[0];return true;}
+  if(up is "PAGEUP" or "PGUP"){vk=0x21;return true;}
+  if(up is "PAGEDOWN" or "PGDN"){vk=0x22;return true;}
+  foreach(var item in NamedKeys)if(item.Name==up){vk=item.Vk;return true;}
+  return false;
+ }
+
  internal static TranslatorChord Parse(string text) {
   uint modifiers=0;
   var parts=(text??"").ToUpperInvariant().Split('+',StringSplitOptions.TrimEntries);
-  if(parts.Length<2||parts[^1].Length!=1||parts[^1][0] is <'A' or >'Z')throw new InvalidDataException("Сочетание должно содержать Ctrl или Alt и букву A–Z.");
+  if(parts.Length<2||!TryParseKeyName(parts[^1],out uint key))
+   throw new InvalidDataException("Сочетание должно содержать Ctrl или Alt и клавишу (A–Z, 0–9, F1–F12, Space и др.).");
   foreach(var part in parts[..^1]) {
    uint flag=part switch {"ALT"=>1,"CTRL"=>2,"SHIFT"=>4,_=>0};
    if(flag==0||(modifiers&flag)!=0)throw new InvalidDataException("Допустимы Ctrl, Alt и Shift без повторов.");
    modifiers|=flag;
   }
   if((modifiers&3)==0)throw new InvalidDataException("Добавьте Ctrl или Alt.");
-  return new(modifiers,parts[^1][0]);
+  return new(modifiers,key);
  }
+
+ internal static bool TryFromKeyEvent(System.Windows.Input.KeyEventArgs e,out TranslatorChord chord,out string error) {
+  chord=default;error=null;
+  var key=e.Key==System.Windows.Input.Key.System?e.SystemKey:e.Key;
+  if(key is System.Windows.Input.Key.LeftCtrl or System.Windows.Input.Key.RightCtrl
+     or System.Windows.Input.Key.LeftAlt or System.Windows.Input.Key.RightAlt
+     or System.Windows.Input.Key.LeftShift or System.Windows.Input.Key.RightShift
+     or System.Windows.Input.Key.LWin or System.Windows.Input.Key.RWin) {
+   return false;
+  }
+  var mods=System.Windows.Input.Keyboard.Modifiers;
+  uint m=0;
+  if((mods&System.Windows.Input.ModifierKeys.Alt)!=0)m|=1;
+  if((mods&System.Windows.Input.ModifierKeys.Control)!=0)m|=2;
+  if((mods&System.Windows.Input.ModifierKeys.Shift)!=0)m|=4;
+  if((m&3)==0){error="Добавьте Ctrl или Alt к выбранной клавише.";return false;}
+  int vk=System.Windows.Input.KeyInterop.VirtualKeyFromKey(key);
+  if(vk is >=0x41 and <=0x5A or >=0x30 and <=0x39 or >=0x70 and <=0x7B
+     or 0x20 or 0x21 or 0x22 or 0x23 or 0x24 or 0x2D or 0x2E) {
+   chord=new(m,(uint)vk);
+   return true;
+  }
+  error="Эта клавиша не поддерживается — выберите букву, цифру, F1–F12 или Space.";
+  return false;
+ }
+
  public override string ToString()=>string.Join(" + ",new[]{
-  (Modifiers&2)!=0?"Ctrl":null,(Modifiers&1)!=0?"Alt":null,(Modifiers&4)!=0?"Shift":null,((char)Key).ToString()
+  (Modifiers&2)!=0?"Ctrl":null,(Modifiers&1)!=0?"Alt":null,(Modifiers&4)!=0?"Shift":null,FormatKeyName(Key)
  }.Where(value=>value!=null));
 }
 
@@ -87,11 +145,41 @@ public sealed partial class StudioWindow {
  UIElement BuildModulesPage() {
   var preferences=StudioPreferences.Load(StudioPreferences.DefaultPath).Translator;
   string themeValue=preferences.OverlayTheme;
+  string overlayBgImage=preferences.OverlayBackgroundImage??"";
+  double overlayBgOpacity=Math.Clamp(preferences.OverlayBackgroundOpacity<=0?0.32:preferences.OverlayBackgroundOpacity,0.08,0.85);
   Action markDraft=()=>{};
   var root=new StackPanel{MaxWidth=1310,Margin=new(12,2,12,10)};
   root.Resources.MergedDictionaries.Add(new ResourceDictionary{Source=new Uri("pack://application:,,,/Studio;component/TranslatorPrototypeTheme.xaml")});
-  TranslatorSurface.Apply(root,preferences.OverlayTheme=="light");
-  root.SetResourceReference(Panel.BackgroundProperty,"OrbitCanvas");
+  TextBlock studioThemeValueLabel=null;
+  void SyncModuleTheme() {
+   TranslatorSurface.Apply(root,StudioTheme.IsLight);
+   var p=StudioTheme.Palette;
+   if(p!=null) {
+    root.Resources["OrbitAccent"]=StudioTheme.Brush(p.Accent);
+    root.Resources["OrbitFocus"]=StudioTheme.Brush(p.Accent);
+    root.Resources["OrbitControlFocus"]=StudioTheme.Brush(p.Accent);
+    root.Resources["OrbitAccentText"]=StudioTheme.Brush(StudioColor.OnAccent(p.Accent));
+    root.Resources["OrbitSurface"]=StudioTheme.Brush(p.Surface);
+    root.Resources["OrbitControl"]=StudioTheme.Brush(p.Control);
+    root.Resources["OrbitStroke"]=StudioTheme.Brush(p.Border);
+    root.Resources["OrbitControlStroke"]=StudioTheme.Brush(p.Border);
+    root.Resources["OrbitText"]=StudioTheme.Brush(p.Text);
+    root.Resources["OrbitMuted"]=StudioTheme.Brush(p.Muted);
+    root.Resources["OrbitCanvas"]=StudioTheme.Brush(p.Canvas);
+    root.Resources["TranslatorWell"]=StudioTheme.Brush(StudioColor.Mix(p.Canvas,p.Surface,.45));
+   }
+   bool hasAppBg=!string.IsNullOrWhiteSpace(StudioPreferences.Current.BackgroundImage)&&File.Exists(StudioPreferences.Current.BackgroundImage);
+   if(hasAppBg)root.Background=Brushes.Transparent;
+   else root.SetResourceReference(Panel.BackgroundProperty,"OrbitCanvas");
+   if(studioThemeValueLabel!=null) {
+    studioThemeValueLabel.Text=StudioPreferences.Current.Theme switch {
+     "light"=>"Светлая","dark"=>"Тёмная","midnight"=>"Полуночная","custom"=>"Своя палитра",_=>"Классическая"
+    };
+   }
+  }
+  SyncModuleTheme();
+  root.Loaded+=(_,_)=>{StudioTheme.Changed+=SyncModuleTheme;SyncModuleTheme();};
+  root.Unloaded+=(_,_)=>StudioTheme.Changed-=SyncModuleTheme;
   var page=new StackPanel{Margin=new(0,0,0,12)};
   var header=new Grid{Margin=new(0,0,0,17)};
   header.RowDefinitions.Add(new RowDefinition{Height=GridLength.Auto});
@@ -333,26 +421,103 @@ public sealed partial class StudioWindow {
   void BindShortcut(Button button,int kind) {
    string current=kind switch {0=>translateKey,1=>speechKey,2=>imageKey,3=>screenKey,_=>wordLookupKey};
    string title=kind switch {0=>"Перевод выделения",1=>"Озвучивание выделения",2=>"Перевод картинки",3=>"Игровой перевод экрана",_=>"Слово под курсором"};
-   var dialog=ModuleDialog(title,390);
-   var panel=new StackPanel{Margin=new(16)};
+   var dialog=ModuleDialog(title,430);
+   var panel=new StackPanel{Margin=new(18)};
+   panel.Children.Add(TranslatorSurface.Text("Нажмите нужное сочетание клавиш на клавиатуре.\nМожно также выбрать модификатор и клавишу вручную ниже.",12.5,false,"OrbitMuted"));
+
+   string capturedValue=current;
+   var captureKeyText=new TextBlock{Text=current,FontSize=20,FontWeight=FontWeights.Bold,HorizontalAlignment=HorizontalAlignment.Center,Margin=new(0,2,0,4)};
+   captureKeyText.SetResourceReference(TextBlock.ForegroundProperty,"OrbitAccent");
+   var captureSub=TranslatorSurface.Text("Кликните сюда и нажмите комбинацию (например, Ctrl + Q или Alt + F2)",11.5,false,"OrbitMuted");
+   captureSub.HorizontalAlignment=HorizontalAlignment.Center;
+   var captureInner=new StackPanel{HorizontalAlignment=HorizontalAlignment.Center};
+   captureInner.Children.Add(captureKeyText);
+   captureInner.Children.Add(captureSub);
+   var captureBox=new Border {
+    CornerRadius=new(11),BorderThickness=new(1.5),Padding=new(14,14,14,14),Margin=new(0,10,0,12),
+    Child=captureInner,Focusable=true,Cursor=System.Windows.Input.Cursors.Hand
+   };
+   captureBox.SetResourceReference(Border.BackgroundProperty,"TranslatorWell");
+   captureBox.SetResourceReference(Border.BorderBrushProperty,"OrbitAccent");
+   AutomationProperties.SetName(captureBox,"Поле захвата сочетания клавиш");
+   panel.Children.Add(captureBox);
+
    var mod=new ComboBox{ItemsSource=new[]{"Ctrl","Alt","Ctrl + Alt","Ctrl + Shift","Alt + Shift","Ctrl + Alt + Shift"}};
-   var letter=new ComboBox{ItemsSource=Enumerable.Range('A',26).Select(code=>((char)code).ToString()).ToArray()};
-   var parts=current.Split(" + ",StringSplitOptions.TrimEntries);
-   mod.SelectedItem=string.Join(" + ",parts.SkipLast(1));letter.SelectedItem=parts.LastOrDefault();
-   if(mod.SelectedIndex<0)mod.SelectedIndex=0;
-   if(letter.SelectedIndex<0)letter.SelectedIndex=0;
-   Field(panel,"Модификатор",mod);Field(panel,"Буква",letter);
-   var conflict=TranslatorSurface.Text("",13);
+   var letter=new ComboBox{ItemsSource=TranslatorChord.AllKeyNames};
+   bool syncingBoxes=false;
+   void SyncBoxesFromString(string raw) {
+    syncingBoxes=true;
+    try {
+     var parts=raw.Split(" + ",StringSplitOptions.TrimEntries);
+     mod.SelectedItem=string.Join(" + ",parts.SkipLast(1));
+     letter.SelectedItem=parts.LastOrDefault();
+     if(mod.SelectedIndex<0)mod.SelectedIndex=0;
+     if(letter.SelectedIndex<0)letter.SelectedIndex=0;
+    } finally {syncingBoxes=false;}
+   }
+   SyncBoxesFromString(current);
+   var conflict=TranslatorSurface.Text("",12.5);
+   conflict.Margin=new(0,6,0,0);
+
+   bool IsTaken(string value)=>
+    (kind!=0&&value==translateKey)||(kind!=1&&value==speechKey)||(kind!=2&&value==imageKey)||
+    (kind!=3&&value==screenKey)||(kind!=4&&value==wordLookupKey);
+
+   void ApplyCandidate(string value) {
+    capturedValue=value;
+    captureKeyText.Text=value;
+    SyncBoxesFromString(value);
+    if(IsTaken(value)) {
+     conflict.Text="Сочетание уже назначено другому действию переводчика.";
+     conflict.SetResourceReference(TextBlock.ForegroundProperty,"OrbitError");
+    } else {
+     conflict.Text="✓ Сочетание свободно — нажмите «Назначить».";
+     conflict.SetResourceReference(TextBlock.ForegroundProperty,"TranslatorMint");
+    }
+   }
+
+   captureBox.MouseLeftButtonDown+=(_,_)=>captureBox.Focus();
+   captureBox.GotKeyboardFocus+=(_,_)=>captureSub.Text="Ожидание нажатия… (нажмите Ctrl/Alt + клавиша, Esc — отмена)";
+   captureBox.LostKeyboardFocus+=(_,_)=>captureSub.Text="Кликните сюда и нажмите комбинацию (например, Ctrl + Q или Alt + F2)";
+   captureBox.PreviewKeyDown+=(_,e)=>{
+    var k=e.Key==System.Windows.Input.Key.System?e.SystemKey:e.Key;
+    if(k==System.Windows.Input.Key.Escape){dialog.Close();e.Handled=true;return;}
+    if(k==System.Windows.Input.Key.Tab)return;
+    e.Handled=true;
+    if(TranslatorChord.TryFromKeyEvent(e,out var chord,out string err)) {
+     ApplyCandidate(chord.ToString());
+    } else if(!string.IsNullOrEmpty(err)) {
+     conflict.Text=err;
+     conflict.SetResourceReference(TextBlock.ForegroundProperty,"OrbitError");
+    }
+   };
+
+   var manualGrid=new Grid();
+   manualGrid.ColumnDefinitions.Add(new(){Width=new GridLength(1.2,GridUnitType.Star)});
+   manualGrid.ColumnDefinitions.Add(new(){Width=new GridLength(10)});
+   manualGrid.ColumnDefinitions.Add(new(){Width=new GridLength(1,GridUnitType.Star)});
+   var modWrap=new StackPanel();Field(modWrap,"Модификатор",mod);Grid.SetColumn(modWrap,0);manualGrid.Children.Add(modWrap);
+   var keyWrap=new StackPanel();Field(keyWrap,"Клавиша",letter);Grid.SetColumn(keyWrap,2);manualGrid.Children.Add(keyWrap);
+   panel.Children.Add(manualGrid);
+   mod.SelectionChanged+=(_,_)=>{if(!syncingBoxes&&mod.SelectedItem!=null&&letter.SelectedItem!=null)ApplyCandidate(TranslatorChord.Parse(mod.SelectedItem+" + "+letter.SelectedItem).ToString());};
+   letter.SelectionChanged+=(_,_)=>{if(!syncingBoxes&&mod.SelectedItem!=null&&letter.SelectedItem!=null)ApplyCandidate(TranslatorChord.Parse(mod.SelectedItem+" + "+letter.SelectedItem).ToString());};
+
    panel.Children.Add(conflict);
+   var footerBtns=new WrapPanel{HorizontalAlignment=HorizontalAlignment.Right,Margin=new(0,12,0,0)};
+   var cancelBtn=TranslatorSurface.Button("Отмена",()=>dialog.Close());cancelBtn.IsCancel=true;cancelBtn.Margin=new(0,0,8,0);
    var confirm=TranslatorSurface.Button("Назначить",()=>{
-    string value=TranslatorChord.Parse(mod.SelectedItem+" + "+letter.SelectedItem).ToString();
-    bool taken=(kind!=0&&value==translateKey)||(kind!=1&&value==speechKey)||(kind!=2&&value==imageKey)||(kind!=3&&value==screenKey)||(kind!=4&&value==wordLookupKey);
-    if(taken){conflict.Text="Сочетание уже назначено другому действию.";return;}
+    string value=TranslatorChord.Parse(capturedValue).ToString();
+    if(IsTaken(value)){conflict.Text="Сочетание уже назначено другому действию переводчика.";conflict.SetResourceReference(TextBlock.ForegroundProperty,"OrbitError");return;}
     if(kind==0)translateKey=value;else if(kind==1)speechKey=value;else if(kind==2)imageKey=value;else if(kind==3)screenKey=value;else wordLookupKey=value;
     button.Content=value;markDraft();dialog.Close();
    },true);
-   confirm.Margin=new(0,9,0,0);confirm.HorizontalAlignment=HorizontalAlignment.Right;panel.Children.Add(confirm);
-   dialog.Content=panel;dialog.ShowDialog();
+   confirm.Margin=new(0);
+   footerBtns.Children.Add(cancelBtn);
+   footerBtns.Children.Add(confirm);
+   panel.Children.Add(footerBtns);
+   dialog.Content=panel;
+   dialog.Loaded+=(_,_)=>captureBox.Focus();
+   dialog.ShowDialog();
   }
   Shortcut(section,"Перевести выделенное",translateKey,button=>BindShortcut(button,0));
   Shortcut(section,"Перевести картинку",imageKey,button=>BindShortcut(button,2));
@@ -392,7 +557,7 @@ public sealed partial class StudioWindow {
   advHeaderInner.Children.Add(advChevron);
   var advTitleStack=new StackPanel();
   advTitleStack.Children.Add(TranslatorSurface.Text("Расширенные параметры и компоненты",14,true));
-  advTitleStack.Children.Add(TranslatorSurface.Text("Захват игр (GDI / WGC / DXGI), OCR, режим без хука и установка модулей",12,false,"OrbitMuted"));
+  advTitleStack.Children.Add(TranslatorSurface.Text("Кэш переводов, языковые пакеты OCR, захват игр (GDI / WGC / DXGI), режим без хука и модули",12,false,"OrbitMuted"));
   advHeaderInner.Children.Add(advTitleStack);
   var advancedToggle=new Button {
    Content=advHeaderInner,HorizontalContentAlignment=HorizontalAlignment.Stretch,
@@ -401,11 +566,15 @@ public sealed partial class StudioWindow {
   advancedToggle.SetResourceReference(BackgroundProperty,"TranslatorWell");
   advancedToggle.SetResourceReference(BorderBrushProperty,"OrbitStroke");
   AutomationProperties.SetName(advancedToggle,"Расширенные параметры и компоненты");
-  advancedToggle.Click+=(_,_)=>{
-   advancedExpanded=!advancedExpanded;
+  void SetAdvancedExpanded(bool open) {
+   advancedExpanded=open;
    advancedBody.Visibility=advancedExpanded?Visibility.Visible:Visibility.Collapsed;
-   advChevron.Child=TranslatorIcons.Create(advancedExpanded?"chevron-down":"chevron-right",14,colorResource:"OrbitAccent").Child;
-  };
+   var nextIcon=TranslatorIcons.Create(advancedExpanded?"chevron-down":"chevron-right",14,colorResource:"OrbitAccent");
+   var inner=nextIcon.Child;
+   nextIcon.Child=null;
+   advChevron.Child=inner;
+  }
+  advancedToggle.Click+=(_,_)=>SetAdvancedExpanded(!advancedExpanded);
   section.Children.Add(advancedToggle);
   section.Children.Add(advancedBody);
 
@@ -425,9 +594,9 @@ public sealed partial class StudioWindow {
   Field(advancedBody,"Захват монитора",captureEngine);
   var ocrEngine=new ComboBox{ItemsSource=new[]{"Auto","Windows","Local","PaddleOCR","Tesseract"},SelectedItem=string.IsNullOrWhiteSpace(preferences.OcrEngine)?"Windows":preferences.OcrEngine};
   Field(advancedBody,"Распознавание текста (движок OCR)",ocrEngine);
-  advancedBody.Children.Add(TranslatorSurface.Text("Auto выбирает локальные пакеты при их наличии с резервом на Windows OCR. Явный выбор (Windows / Local / PaddleOCR / Tesseract) фиксирует движок для файлов, буфера и экрана.",11.5,false,"OrbitMuted"));
+  advancedBody.Children.Add(TranslatorSurface.Text("Auto выбирает локальные пакеты при их наличии с резервом на Windows OCR.\nЯвный выбор (Windows / Local / PaddleOCR / Tesseract) фиксирует движок для файлов, буфера и экрана.",11.5,false,"OrbitMuted"));
   TranslationLibrary.AddComponentInstallControls(advancedBody);
-  var screenHint=TranslatorSurface.Text("Для полноэкранных игр используйте режим «Окно без рамок» (Borderless). В открытом оверлее можно выделить нужную область мышью.",12.5,false,"OrbitMuted");
+  var screenHint=TranslatorSurface.Text("Для полноэкранных игр используйте режим «Окно без рамок» (Borderless).\nВ открытом оверлее можно выделить нужную область мышью.",12.5,false,"OrbitMuted");
   screenHint.Margin=new(0,6,0,4);
   advancedBody.Children.Add(screenHint);
 
@@ -606,7 +775,15 @@ public sealed partial class StudioWindow {
   var controlCheckStatus=TranslatorSurface.Text("",12,false,"OrbitMuted");
   controlCheckStatus.Margin=new(0,5,0,0);
   var controlCheckBtn=TranslatorSurface.ActionButton("play","Контрольный перевод",()=>{},tip:"Проверить ключ API, сеть и защиту от капчи",iconSize:13);
+  controlCheckBtn.Margin=new(0,0,8,0);
   controlCheckRow.Children.Add(controlCheckBtn);
+  var openStorageBtn=TranslatorSurface.ActionButton("sliders","Кэш и пакеты OCR",()=>{
+   tabs.SelectedIndex=3;
+   SetAdvancedExpanded(true);
+   Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Loaded,new Action(()=>advancedBody.BringIntoView()));
+  },tip:"Открыть очистку кэша переводов и загрузку пакетов OCR",iconSize:13);
+  openStorageBtn.Margin=new(0);
+  controlCheckRow.Children.Add(openStorageBtn);
   capabilityCardBody.Children.Add(capabilitySummaryText);
   capabilityCardBody.Children.Add(capabilitySpeedText);
   capabilityCardBody.Children.Add(capabilityKeyBadge);
@@ -681,9 +858,9 @@ public sealed partial class StudioWindow {
    customInstructionPanel.Visibility=TranslatorLanguages.SupportsCustomInstruction(SelectedProvider())&&effective==TranslatorTone.Custom
     ?Visibility.Visible:Visibility.Collapsed;
    toneHint.Text=many
-    ?TranslatorLanguages.ToneDescription(effective)+" Режим можно менять прямо в окне перевода."
+    ?TranslatorLanguages.ToneDescription(effective)+"\nРежим можно менять прямо в окне перевода."
     :three
-     ?TranslatorLanguages.ToneDescription(effective)+" Стили Обычный, Разговорный и Деловой можно переключать прямо в окне перевода."
+     ?TranslatorLanguages.ToneDescription(effective)+"\nСтили Обычный, Разговорный и Деловой можно переключать прямо в окне перевода."
      :"Выбранный сервис возвращает один вариант. Чтобы выбирать стили без API-ключа, переключитесь на Microsoft Translator (в фоне) или Локальную LLM.";
   }
 
@@ -1310,20 +1487,22 @@ public sealed partial class StudioWindow {
   layoutHint.Margin=new(0,8,0,0);section.Children.Add(layoutHint);
   section.Children.Add(TranslatorSurface.Rule());
 
-  // Independent Studio theme vs Popup Overlay theme side-by-side + live mini overlay preview
-  section.Children.Add(TranslatorSurface.Text("Темы интерфейса и окна перевода",15,true));
+  // Studio theme (module follows automatically) vs Popup Overlay theme side-by-side + live mini overlay preview
+  section.Children.Add(TranslatorSurface.Text("Темы интерфейса и всплывающего окна",15,true));
   var themesGrid=new Grid{Margin=new(0,8,0,6)};
   themesGrid.ColumnDefinitions.Add(new(){Width=new GridLength(1,GridUnitType.Star)});
   themesGrid.ColumnDefinitions.Add(new(){Width=new GridLength(10)});
   themesGrid.ColumnDefinitions.Add(new(){Width=new GridLength(1.15,GridUnitType.Star)});
   var studioThemeBox=new StackPanel();
-  studioThemeBox.Children.Add(TranslatorSurface.Text("Тема Studio",12,true,"OrbitMuted"));
+  studioThemeBox.Children.Add(TranslatorSurface.Text("Тема приложения и модуля",12,true,"OrbitMuted"));
   string studioThemeLabel=StudioPreferences.Current.Theme switch {
    "light"=>"Светлая","dark"=>"Тёмная","midnight"=>"Полуночная","custom"=>"Своя палитра",_=>"Классическая"
   };
-  studioThemeBox.Children.Add(TranslatorSurface.Text(studioThemeLabel,13.5,true));
+  studioThemeValueLabel=TranslatorSurface.Text(studioThemeLabel,13.5,true);
+  studioThemeBox.Children.Add(studioThemeValueLabel);
+  studioThemeBox.Children.Add(TranslatorSurface.Text("Модуль «Переводчик» автоматически подстраивается под тему Studio.",11.5,false,"OrbitMuted"));
   var openStudioThemeBtn=TranslatorSurface.Button("Настройки темы Studio…",()=>OpenSettingsTab(0));
-  openStudioThemeBtn.Margin=new(0,6,0,0);openStudioThemeBtn.Padding=new(9,4,9,4);openStudioThemeBtn.FontSize=12;
+  openStudioThemeBtn.Margin=new(0,8,0,0);openStudioThemeBtn.Padding=new(9,4,9,4);openStudioThemeBtn.FontSize=12;
   studioThemeBox.Children.Add(openStudioThemeBtn);
   var studioThemeCard=new Border{CornerRadius=new(10),BorderThickness=new(1),Padding=new(11,9,11,9),Child=studioThemeBox};
   studioThemeCard.SetResourceReference(Border.BackgroundProperty,"TranslatorWell");
@@ -1334,11 +1513,15 @@ public sealed partial class StudioWindow {
   overlayThemeStack.Children.Add(TranslatorSurface.Text("Тема всплывающего окна",12,true,"OrbitMuted"));
   var overlayThemeSegments=Segments(overlayThemeStack,"Тема всплывающего окна переводчика",themeValue,("dark","Тёмная"),("light","Светлая"));
   var miniOverlayTitle=new TextBlock{Text="EN → RU · Google",FontSize=10.5,FontWeight=FontWeights.SemiBold};
-  var miniOverlaySrc=new TextBlock{Text="Good morning",FontSize=11,Opacity=.75,Margin=new(0,3,0,2)};
+  var miniOverlaySrc=new TextBlock{Text="Good morning",FontSize=11,Opacity=.78,Margin=new(0,3,0,2)};
   var miniOverlayRes=new TextBlock{Text="Доброе утро",FontSize=13,FontWeight=FontWeights.SemiBold};
-  var miniOverlayContent=new StackPanel();
+  var miniOverlayContent=new StackPanel{Margin=new(10,7,10,7)};
   miniOverlayContent.Children.Add(miniOverlayTitle);miniOverlayContent.Children.Add(miniOverlaySrc);miniOverlayContent.Children.Add(miniOverlayRes);
-  var miniOverlayCard=new Border{CornerRadius=new(9),BorderThickness=new(1),Padding=new(10,7,10,7),Margin=new(0,8,0,0),Child=miniOverlayContent};
+  var miniOverlayBgLayer=new Border{CornerRadius=new(8),IsHitTestVisible=false,Visibility=Visibility.Collapsed};
+  var miniOverlayInner=new Grid();
+  miniOverlayInner.Children.Add(miniOverlayBgLayer);
+  miniOverlayInner.Children.Add(miniOverlayContent);
+  var miniOverlayCard=new Border{CornerRadius=new(9),BorderThickness=new(1),Margin=new(0,8,0,0),Child=miniOverlayInner};
   overlayThemeStack.Children.Add(miniOverlayCard);
   var overlayThemeCard=new Border{CornerRadius=new(10),BorderThickness=new(1),Padding=new(11,9,11,9),Child=overlayThemeStack};
   overlayThemeCard.SetResourceReference(Border.BackgroundProperty,"TranslatorWell");
@@ -1346,6 +1529,16 @@ public sealed partial class StudioWindow {
   Grid.SetColumn(overlayThemeCard,2);themesGrid.Children.Add(overlayThemeCard);
   section.Children.Add(themesGrid);
 
+  // Custom background image card for Translator popup overlay
+  var overlayBgStack=new StackPanel();
+  overlayBgStack.Children.Add(TranslatorSurface.Text("Фон плашки переводчика",13.5,true));
+  var overlayBgStatus=TranslatorSurface.Text("",12,false,"OrbitMuted");
+  overlayBgStatus.Margin=new(0,3,0,8);
+  overlayBgStack.Children.Add(overlayBgStatus);
+  var overlayBgBtns=new WrapPanel();
+  Button overlayBgClearBtn=null;
+  Slider overlayBgOpacityBox=null;
+  TextBlock overlayBgOpacityVal=null;
   void RefreshMiniOverlayTheme() {
    bool light=themeValue=="light";
    miniOverlayCard.Background=TranslatorSurface.Color(light?"#FFFFFF":"#181A24");
@@ -1353,7 +1546,58 @@ public sealed partial class StudioWindow {
    miniOverlayTitle.Foreground=TranslatorSurface.Color(light?"#6841C7":"#C4B2FF");
    miniOverlaySrc.Foreground=TranslatorSurface.Color(light?"#60647A":"#A4A9BD");
    miniOverlayRes.Foreground=TranslatorSurface.Color(light?"#202133":"#F4F4FB");
+   var bmp=ImageCropWindow.LoadImageNoLock(overlayBgImage);
+   bool hasImg=bmp!=null;
+   if(hasImg) {
+    var brush=new ImageBrush(bmp){Stretch=Stretch.UniformToFill};
+    brush.Freeze();
+    miniOverlayBgLayer.Background=brush;
+    miniOverlayBgLayer.Opacity=overlayBgOpacity;
+    miniOverlayBgLayer.Visibility=Visibility.Visible;
+   } else {
+    miniOverlayBgLayer.Background=null;
+    miniOverlayBgLayer.Visibility=Visibility.Collapsed;
+   }
+   overlayBgStatus.Text=hasImg
+    ?"Своё изображение настроено для всплывающего окна перевода.\nНажмите «Выбрать и обрезать…», чтобы заменить картинку."
+    :"Собственное изображение не задано.\nМожно загрузить картинку и обрезать её прямо в приложении.";
+   if(overlayBgClearBtn!=null)overlayBgClearBtn.IsEnabled=hasImg;
+   if(overlayBgOpacityBox!=null)overlayBgOpacityBox.IsEnabled=hasImg;
+   if(overlayBgOpacityVal!=null)overlayBgOpacityVal.Text=$"{(int)Math.Round(overlayBgOpacity*100)}%";
   }
+  var overlayBgPickBtn=TranslatorSurface.Button("Выбрать и обрезать…",()=>Guard(()=>{
+   string saved=ImageCropWindow.PickCropAndSave(this,"Обрезка фона плашки переводчика","translator-bg.png",16.0/10.0,1280);
+   if(saved==null)return;
+   overlayBgImage=saved;
+   RefreshMiniOverlayTheme();
+   markDraft();
+  }),tip:"Выбрать фон плашки переводчика");
+  overlayBgClearBtn=TranslatorSurface.Button("Убрать фон",()=>{
+   overlayBgImage="";
+   RefreshMiniOverlayTheme();
+   markDraft();
+  },tip:"Убрать фон плашки переводчика");
+  overlayBgBtns.Children.Add(overlayBgPickBtn);
+  overlayBgBtns.Children.Add(overlayBgClearBtn);
+  overlayBgStack.Children.Add(overlayBgBtns);
+  var overlayBgOpHead=new DockPanel{Margin=new(0,10,0,0)};
+  overlayBgOpacityVal=TranslatorSurface.Text("",12.5,true,"OrbitAccent");
+  DockPanel.SetDock(overlayBgOpacityVal,Dock.Right);
+  overlayBgOpHead.Children.Add(overlayBgOpacityVal);
+  overlayBgOpHead.Children.Add(TranslatorSurface.Text("Яркость фона плашки",12.5));
+  overlayBgStack.Children.Add(overlayBgOpHead);
+  overlayBgOpacityBox=new Slider{Minimum=10,Maximum=85,TickFrequency=5,IsSnapToTickEnabled=true,Value=Math.Clamp((int)Math.Round(overlayBgOpacity*100),10,85),Margin=new(0,4,0,0)};
+  AutomationProperties.SetName(overlayBgOpacityBox,"Яркость фона плашки переводчика");
+  overlayBgOpacityBox.ValueChanged+=(_,_)=>{
+   overlayBgOpacity=Math.Round(overlayBgOpacityBox.Value/100.0,2);
+   RefreshMiniOverlayTheme();
+   markDraft();
+  };
+  overlayBgStack.Children.Add(overlayBgOpacityBox);
+  var overlayBgCard=new Border{CornerRadius=new(10),BorderThickness=new(1),Padding=new(11,9,11,9),Margin=new(0,8,0,0),Child=overlayBgStack};
+  overlayBgCard.SetResourceReference(Border.BackgroundProperty,"TranslatorWell");
+  overlayBgCard.SetResourceReference(Border.BorderBrushProperty,"OrbitStroke");
+  section.Children.Add(overlayBgCard);
   RefreshMiniOverlayTheme();
   section.Children.Add(TranslatorSurface.Rule());
   var textSizeBox=new Slider{Minimum=14,Maximum=32,TickFrequency=1,IsSnapToTickEnabled=true,Value=Math.Clamp(preferences.TextSize,14,32)};
@@ -1386,7 +1630,7 @@ public sealed partial class StudioWindow {
   var screenPreventOverlap=Flag("Смещать блоки, чтобы они не перекрывали друг друга",preferences.ScreenPreventOverlap);
   section.Children.Add(TranslatorSurface.Rule());
   section.Children.Add(TranslatorSurface.Text("Закрытие окна",15,true));
-  section.Children.Add(TranslatorSurface.Text("Окно не закрывается от случайных кликов и закрывается по Esc, кнопке × или после замены. Заменить текст можно, пока выделение сохраняется.",13,false,"OrbitMuted"));
+  section.Children.Add(TranslatorSurface.Text("Окно не закрывается от случайных кликов и закрывается по Esc, кнопке × или после замены.\nЗаменить текст можно, пока выделение сохраняется.",13,false,"OrbitMuted"));
   var preview=new TranslatorStudioPreview(value=>layout.SelectedValue=value,()=>tabs.SelectedIndex=2,
    ()=>{tabs.SelectedIndex=0;OpenConnection();},()=>enabled.IsChecked=true);
   cards.Children.Add(preview);
@@ -1423,7 +1667,7 @@ public sealed partial class StudioWindow {
    lookupKeyButton.IsEnabled=lookup.IsChecked==true;
    emptyModePanel.Visibility=openOnEmpty.IsChecked==true?Visibility.Visible:Visibility.Collapsed;
    emptyModeHint.Text=string.Equals(emptyModeSegments.SelectedValue as string,"double",StringComparison.OrdinalIgnoreCase)
-    ?$"Одиночное {translateKey} без выделения не мешает браузеру и Word. Быстрое двойное нажатие открывает ручной ввод."
+    ?$"Одиночное {translateKey} без выделения не мешает браузеру и Word.\nБыстрое двойное нажатие открывает ручной ввод."
     :$"Если текст не выделен, {translateKey} сразу откроет окно ввода для своего слова или вставки (Ctrl + V).";
    bool auto=automatic.IsChecked==true&&(IsBlacklistMode()||allowedApps.Count>0)&&
     (!TranslatorService.IsCloud(SelectedProvider())||cloud.IsChecked==true);
@@ -1465,7 +1709,7 @@ public sealed partial class StudioWindow {
    var capSnapshot=TranslatorDiagnostics.DescribeCapabilities(preferences with {Provider=SelectedProvider(),CloudEndpoint=cloudEndpoint.Text.Trim()});
    capabilitySummaryText.Text=$"Способы: {string.Join(" · ",capSnapshot.Methods)}\nЯзыки: {capSnapshot.LanguageSupport} · Стили: {(capSnapshot.SupportsStyles?"поддерживаются":"1 вариант")}";
    string speedSummary=TranslatorDiagnostics.SpeedSummary(SelectedProvider());
-   capabilitySpeedText.Text=string.IsNullOrEmpty(speedSummary)?"":"⚡ Скорость: "+speedSummary;
+   capabilitySpeedText.Text=string.IsNullOrEmpty(speedSummary)?"":"⚡ Скорость:\n"+speedSummary;
    capabilitySpeedText.Visibility=string.IsNullOrEmpty(speedSummary)?Visibility.Collapsed:Visibility.Visible;
    capabilityKeyBadge.Text=!capSnapshot.NeedsApiKey?"✓ API-ключ не требуется":capSnapshot.ApiKeyConfigured?"✓ API-ключ настроен":"⚠ Требуется API-ключ (нажмите «Способ перевода»)";
    capabilityKeyBadge.SetResourceReference(TextBlock.ForegroundProperty,!capSnapshot.NeedsApiKey||capSnapshot.ApiKeyConfigured?"TranslatorMint":"OrbitError");
@@ -1547,7 +1791,8 @@ public sealed partial class StudioWindow {
   var setupForMe=TranslatorSurface.ActionButton("sparkles","Настроить под меня",()=>{
    var wizard=new TranslatorSetupWizard(this,preferences with {
     Enabled=enabled.IsChecked==true,Automatic=automatic.IsChecked==true,AutomaticCloud=cloud.IsChecked==true,
-    Provider=SelectedProvider(),WordLookup=lookup.IsChecked==true,WordLookupKey=wordLookupKey,
+    Provider=SelectedProvider(),TranslateKey=translateKey,SpeakKey=speechKey,ImageKey=imageKey,ScreenKey=screenKey,
+    WordLookup=lookup.IsChecked==true,WordLookupKey=wordLookupKey,
     LiveScreen=live.IsChecked==true,WindowOnly=windowOnly.IsChecked==true,NoHook=noHook.IsChecked==true,
     CaptureEngine=captureEngine.SelectedItem as string??"GDI",OcrEngine=ocrEngine.SelectedItem as string??"Windows",
     ScreenFreezeFrame=screenFreeze.IsChecked==true
@@ -1561,15 +1806,12 @@ public sealed partial class StudioWindow {
   },tip:"Настроить под меня",iconSize:14);
   setupForMe.SetResourceReference(BackgroundProperty,"OrbitSelection");
   setupForMe.SetResourceReference(BorderBrushProperty,"OrbitAccent");
-  Button themeButton=null;
   bool syncingOverlayTheme=false;
   void SetOverlayThemeValue(string next) {
    if(syncingOverlayTheme||string.IsNullOrWhiteSpace(next))return;
    syncingOverlayTheme=true;
    try {
     themeValue=next=="light"?"light":"dark";
-    TranslatorSurface.Apply(root,themeValue=="light");
-    if(themeButton!=null)themeButton.Content=TranslatorIcons.Create(themeValue=="light"?"moon":"sun",14);
     overlayThemeSegments.SelectedValue=themeValue;
     RefreshMiniOverlayTheme();
    } finally {syncingOverlayTheme=false;}
@@ -1578,8 +1820,7 @@ public sealed partial class StudioWindow {
   overlayThemeSegments.SelectionChanged+=(_,_)=>{
    if(!syncingOverlayTheme&&overlayThemeSegments.SelectedValue is string v)SetOverlayThemeValue(v);
   };
-  themeButton=TranslatorSurface.IconButton(themeValue=="light"?"moon":"sun",()=>SetOverlayThemeValue(themeValue=="light"?"dark":"light"),"Сменить тему",14);
-  actions.Children.Add(setupForMe);actions.Children.Add(themeButton);actions.Children.Add(undo);
+  actions.Children.Add(setupForMe);actions.Children.Add(undo);
   if(runtime.ConfigurationPath is string config) {
    var path=Path.Combine(Path.GetDirectoryName(config),TranslatorRuntime.StatusFile);
    if(File.Exists(path))feedback.Text=File.ReadAllText(path);
@@ -1629,6 +1870,7 @@ public sealed partial class StudioWindow {
     }:DirectionMode()==TranslatorLanguages.Legacy?"auto":preferences.Direction,
     SchemaVersion=TranslatorLanguages.Schema,DirectionMode=DirectionMode(),SourceLanguage=SourceCode(),TargetLanguage=TargetCode(),
     FavoritePairs=favoriteValues.ToArray(),Layout=(string)layout.SelectedValue,OverlayTheme=themeValue,
+    OverlayBackgroundImage=overlayBgImage,OverlayBackgroundOpacity=overlayBgOpacity,
     DefaultTone=TranslatorLanguages.CoerceTone(SelectedProvider(),selectedDefaultTone),CustomInstruction=customInstruction.Text.Trim(),
     TextSize=(int)textSizeBox.Value,ShowOriginal=showOriginal.IsChecked==true,
     LocalModel=localModel.Text.Trim(),CloudModel=cloudModel.Text.Trim(),LocalEndpoint=localEndpoint.Text.Trim(),

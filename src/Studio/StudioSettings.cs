@@ -12,8 +12,11 @@ public sealed partial class StudioWindow {
  TabControl settingsTabs;
  ComboBox settingsTheme,settingsOptTrSpeed;
  TextBox settingsAccent;
- Slider settingsOptTrIdle;
+ Slider settingsOptTrIdle,settingsBgOpacity;
  Panel settingsOptTrIdlePanel;
+ Border settingsBgThumb;
+ TextBlock settingsBgStatus,settingsBgOpacityReadout;
+ Button settingsBgClearBtn;
  CheckBox settingsLine,settingsGlow,settingsRuntimeStatus,settingsRuntimeAnimation,settingsStartup;
  CheckBox settingsOptTrayIdle,settingsOptCacheTrim,settingsOptLightOverlay,settingsOptLowPoll,settingsOptTrAuto,settingsOptTrFreeze;
  TextBlock settingsMenu,settingsStartupDetails,settingsAccentError,settingsOptTrSpeedHint,settingsOptTrIdleReadout;
@@ -85,6 +88,65 @@ public sealed partial class StudioWindow {
   optJumpRow.Children.Add(optJumpCopy);
   appearance.Children.Add(optJumpRow);
   appearance.Children.Add(new Expander{Header="Тема и дополнительные параметры Studio",Content=advancedAppearance,Margin=new Thickness(0,18,0,0)});
+
+  // Custom Studio background image card with built-in cropper
+  var bgCardInner=new StackPanel();
+  var bgTopRow=new DockPanel();
+  settingsBgThumb=new Border{Width=96,Height=54,CornerRadius=new CornerRadius(8),BorderThickness=new Thickness(1),Margin=new Thickness(0,0,14,0),VerticalAlignment=VerticalAlignment.Center};
+  settingsBgThumb.SetResourceReference(Border.BackgroundProperty,"OrbitCanvas");
+  settingsBgThumb.SetResourceReference(Border.BorderBrushProperty,"OrbitStroke");
+  DockPanel.SetDock(settingsBgThumb,Dock.Left);
+  bgTopRow.Children.Add(settingsBgThumb);
+  var bgMeta=new StackPanel{VerticalAlignment=VerticalAlignment.Center};
+  bgMeta.Children.Add(new TextBlock{Text="Фон приложения",FontSize=14,FontWeight=FontWeights.SemiBold});
+  settingsBgStatus=new TextBlock{Text="Используется стандартный фон Studio.",FontSize=12,TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,3,0,8)};
+  settingsBgStatus.SetResourceReference(TextBlock.ForegroundProperty,"OrbitMuted");
+  bgMeta.Children.Add(settingsBgStatus);
+  var bgBtns=new WrapPanel();
+  var bgPickBtn=Command(bgBtns,"Выбрать и обрезать…",()=>{
+   SettingsChange(()=>{
+    string saved=ImageCropWindow.PickCropAndSave(this,"Обрезка фона приложения","studio-bg.png",16.0/9.0,1920);
+    if(saved==null)return;
+    StudioPreferences.Current.UpdateBackground(imagePath:saved);
+    RefreshStudioBackground();
+    status.Text="Фон приложения обновлён.";
+   });
+  });
+  AutomationProperties.SetName(bgPickBtn,"Выбрать фон приложения");
+  settingsBgClearBtn=Command(bgBtns,"Убрать фон",()=>{
+   SettingsChange(()=>{
+    StudioPreferences.Current.UpdateBackground(imagePath:"");
+    RefreshStudioBackground();
+    status.Text="Собственный фон приложения убран.";
+   });
+  });
+  AutomationProperties.SetName(settingsBgClearBtn,"Убрать фон приложения");
+  bgMeta.Children.Add(bgBtns);
+  bgTopRow.Children.Add(bgMeta);
+  bgCardInner.Children.Add(bgTopRow);
+  var bgOpacityHead=new DockPanel{Margin=new Thickness(0,10,0,0)};
+  settingsBgOpacityReadout=new TextBlock{FontSize=12.5,FontWeight=FontWeights.SemiBold};
+  settingsBgOpacityReadout.SetResourceReference(TextBlock.ForegroundProperty,"OrbitAccent");
+  DockPanel.SetDock(settingsBgOpacityReadout,Dock.Right);
+  bgOpacityHead.Children.Add(settingsBgOpacityReadout);
+  bgOpacityHead.Children.Add(new TextBlock{Text="Яркость фона приложения",FontSize=12.5});
+  bgCardInner.Children.Add(bgOpacityHead);
+  settingsBgOpacity=new Slider{Minimum=10,Maximum=85,TickFrequency=5,IsSnapToTickEnabled=true,Margin=new Thickness(0,4,0,0)};
+  AutomationProperties.SetName(settingsBgOpacity,"Яркость фона приложения");
+  settingsBgOpacity.ValueChanged+=(_,_)=>{
+   if(syncingSettings)return;
+   double op=Math.Round(settingsBgOpacity.Value/100.0,2);
+   settingsBgOpacityReadout.Text=$"{(int)Math.Round(op*100)}%";
+   SettingsChange(()=>{
+    StudioPreferences.Current.UpdateBackground(opacity:op);
+    RefreshStudioBackground();
+   });
+  };
+  bgCardInner.Children.Add(settingsBgOpacity);
+  var bgCard=Card(bgCardInner,"OrbitControl");
+  bgCard.CornerRadius=new CornerRadius(12);bgCard.Padding=new Thickness(14,12,14,12);bgCard.Margin=new Thickness(0,14,0,4);
+  appearance.Children.Add(bgCard);
+
   appearance.Children.Add(BuildSettingsUpdateSection());
 
   // Tab 2: Runtime
@@ -212,7 +274,8 @@ public sealed partial class StudioWindow {
   var note=Card(syncHint,"OrbitControl");note.Padding=new Thickness(14,10,14,10);note.Margin=new Thickness(0,10,0,0);modLeft.Children.Add(note);
 
   settingsOptTrAuto=new CheckBox{Content="Показывать после паузы ввода",MinHeight=44};
-  settingsOptTrFreeze=new CheckBox{Content="Замораживать кадр игры (Ctrl + Shift + Y)",MinHeight=44};
+  string initScreenKey=string.IsNullOrWhiteSpace(StudioPreferences.Current.Translator.ScreenKey)?"Ctrl + Shift + Y":StudioPreferences.Current.Translator.ScreenKey;
+  settingsOptTrFreeze=new CheckBox{Content=$"Замораживать кадр игры ({initScreenKey})",MinHeight=44};
   AddOptRow(modRight,settingsOptTrAuto,"Автоматический перевод выделения в разрешённых приложениях.");
   AddOptRow(modRight,settingsOptTrFreeze,"Фиксирует кадр экрана при захвате вместо постоянного слежения.");
 
@@ -402,6 +465,7 @@ public sealed partial class StudioWindow {
   preview.Background=StudioTheme.DotGrid();
   RefreshHomeOrbit();
   RefreshRailRuntimeStatus();
+  RefreshStudioBackground();
   if(settingsTheme==null)return;
   RefreshSettingsRuntimeCommand();
   syncingSettings=true;
@@ -416,6 +480,29 @@ public sealed partial class StudioWindow {
    settingsOptCacheTrim.IsChecked=prefs.AutoTrimIconCache;
    settingsOptLightOverlay.IsChecked=prefs.LightweightRuntimeOverlay;
    settingsOptLowPoll.IsChecked=prefs.LowPowerWindowPolling;
+   if(settingsBgThumb!=null) {
+    var bgBmp=ImageCropWindow.LoadImageNoLock(prefs.BackgroundImage);
+    bool hasBg=bgBmp!=null;
+    if(hasBg) {
+     var brush=new ImageBrush(bgBmp){Stretch=Stretch.UniformToFill};
+     brush.Freeze();
+     settingsBgThumb.Background=brush;
+     settingsBgThumb.Child=null;
+    } else {
+     settingsBgThumb.SetResourceReference(Border.BackgroundProperty,"OrbitCanvas");
+     var emptyThumb=new TextBlock{Text="Без фото",FontSize=11,HorizontalAlignment=HorizontalAlignment.Center,VerticalAlignment=VerticalAlignment.Center};
+     emptyThumb.SetResourceReference(TextBlock.ForegroundProperty,"OrbitMuted");
+     settingsBgThumb.Child=emptyThumb;
+    }
+    settingsBgStatus.Text=hasBg
+     ?"Своё изображение настроено.\nНажмите «Выбрать и обрезать…», чтобы заменить фон."
+     :"Используется стандартный фон Studio.\nМожно загрузить свою картинку и обрезать её прямо в приложении.";
+    settingsBgClearBtn.IsEnabled=hasBg;
+    settingsBgOpacity.IsEnabled=hasBg;
+    int pct=(int)Math.Round(prefs.BackgroundOpacity*100);
+    settingsBgOpacity.Value=Math.Clamp(pct,10,85);
+    settingsBgOpacityReadout.Text=$"{pct}%";
+   }
 
    var tr=prefs.Translator;
    string speedMode=tr.BackgroundSpeedMode is FirefoxDesktopTranslator.SpeedFast or FirefoxDesktopTranslator.SpeedRelease?tr.BackgroundSpeedMode:FirefoxDesktopTranslator.SpeedNormal;
@@ -431,6 +518,8 @@ public sealed partial class StudioWindow {
    };
    settingsOptTrAuto.IsChecked=tr.Automatic;
    settingsOptTrFreeze.IsChecked=tr.ScreenFreezeFrame;
+   string curScreenKey=string.IsNullOrWhiteSpace(tr.ScreenKey)?"Ctrl + Shift + Y":tr.ScreenKey;
+   settingsOptTrFreeze.Content=$"Замораживать кадр игры ({curScreenKey})";
    settingsOptTrBadgeText.Text=tr.Enabled?"Включён":"Выключен";
    settingsOptTrBadgeText.SetResourceReference(TextBlock.ForegroundProperty,tr.Enabled?"OrbitHomeStatusOk":"OrbitMuted");
 

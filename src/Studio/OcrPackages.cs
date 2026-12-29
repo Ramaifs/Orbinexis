@@ -227,13 +227,26 @@ internal static class OcrPackages {
  }
  internal static void Controls(Panel list,TextBlock state){
   list.Children.Add(TranslatorSurface.Text("Языки OCR для картинок · Local для экрана",13,true,"OrbitMuted"));
+  var storageHeader=new DockPanel{Margin=new(0,4,0,4)};
+  var openFolderBtn=new Button{Content="Открыть папку",Padding=new(9,3,9,3),FontSize=11.5,MinHeight=26};
+  System.Windows.Automation.AutomationProperties.SetName(openFolderBtn,"Открыть папку хранилища переводчика");
+  openFolderBtn.Click+=(_,_)=>{
+   try {
+    Directory.CreateDirectory(TranslationModels.Root);
+    using var _=System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(TranslationModels.Root){UseShellExecute=true});
+   } catch(Exception ex){state.Text=ex.Message;}
+  };
+  DockPanel.SetDock(openFolderBtn,Dock.Right);
+  storageHeader.Children.Add(openFolderBtn);
+  storageHeader.Children.Add(TranslatorSurface.Text("Кэш переводов и языковые пакеты OCR",13,true));
+  list.Children.Add(storageHeader);
   var storageInfo=TranslatorSurface.Text("",12,false,"OrbitMuted");
   list.Children.Add(storageInfo);
   void UpdateStorageInfo() {
    var s=GetStorageBreakdown();
    string engText=s.EngineInstalled?$"{s.EngineBytes/1048576d:F1} МиБ (установлен)":"не установлен (~341 МиБ на диске, трафик ~125 МиБ)";
    string modText=$"{s.InstalledModelCount} шт. · {s.ModelsBytes/1048576d:F1} МиБ";
-   storageInfo.Text=$"Библиотеки OCR (Python/RapidOCR): {engText}\nЯзыковые модели (tessdata): {modText}";
+   storageInfo.Text=$"Папка пакетов: {TranslationModels.Root}\nБиблиотеки OCR (Python/RapidOCR): {engText}\nЯзыковые модели (tessdata): {modText}";
   }
   UpdateStorageInfo();
   var row=new DockPanel{Margin=new(0,6,0,10)};

@@ -8,7 +8,7 @@
 
 <p>
   <a href="https://github.com/Ramaifs/Orbinexis/releases/latest">
-    <img src="https://img.shields.io/badge/Release-v3.3.8-8B78E6?style=for-the-badge&logo=github" alt="Release v3.3.8" />
+    <img src="https://img.shields.io/badge/Release-v3.3.9-8B78E6?style=for-the-badge&logo=github" alt="Release v3.3.9" />
   </a>
   <img src="https://img.shields.io/badge/Windows-10%20%7C%2011%20x64-0078D6?style=for-the-badge&logo=windows11&logoColor=white" alt="Windows 10 / 11" />
   <img src="https://img.shields.io/badge/.NET-10.0%20WPF-512BD4?style=for-the-badge&logo=dotnet&logoColor=white" alt=".NET 10 WPF" />

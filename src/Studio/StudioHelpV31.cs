@@ -21,8 +21,25 @@ public sealed partial class StudioWindow {
   var columns=new Grid();columns.ColumnDefinitions.Add(new(){Width=new GridLength(.8,GridUnitType.Star)});columns.ColumnDefinitions.Add(new(){Width=new GridLength(17)});columns.ColumnDefinitions.Add(new(){Width=new GridLength(1.35,GridUnitType.Star)});columns.RowDefinitions.Add(new(){Height=GridLength.Auto});columns.RowDefinitions.Add(new(){Height=GridLength.Auto});page.Children.Add(columns);
   var topics=new StackPanel{Margin=new Thickness(20)};var left=Card(topics,"OrbitSurface");left.VerticalAlignment=VerticalAlignment.Top;columns.Children.Add(left);
   var detail=new StackPanel();var right=new StackPanel();Grid.SetColumn(right,2);columns.Children.Add(right);var article=Card(detail,"OrbitSurface");article.Padding=new Thickness(30);article.Margin=new Thickness(0,0,0,17);right.Children.Add(article);
+
+  var trPrefs=StudioPreferences.Load(StudioPreferences.DefaultPath).Translator;
+  string trKey=string.IsNullOrWhiteSpace(trPrefs.TranslateKey)?"Ctrl + E":trPrefs.TranslateKey;
+  string imgKey=string.IsNullOrWhiteSpace(trPrefs.ImageKey)?"Ctrl + Shift + E":trPrefs.ImageKey;
+  string scrKey=string.IsNullOrWhiteSpace(trPrefs.ScreenKey)?"Ctrl + Shift + Y":trPrefs.ScreenKey;
+  string spkKey=string.IsNullOrWhiteSpace(trPrefs.SpeakKey)?"Ctrl + Y":trPrefs.SpeakKey;
+
   var useful=new StackPanel{Margin=new Thickness(20)};useful.Children.Add(new TextBlock{Text="Полезные клавиши",FontSize=18,FontWeight=FontWeights.SemiBold,Margin=new Thickness(0,0,0,12)});
-  foreach(var item in new[]{("Найти команду","Ctrl + K"),("Сохранить проект","Ctrl + S"),("Отменить правку","Ctrl + Z"),("Показать дерево меню","Ctrl + Shift + F1"),("Показать свойства","Ctrl + Shift + F2")}) {
+  foreach(var item in new[]{
+   ("Найти команду","Ctrl + K"),
+   ("Сохранить проект","Ctrl + S"),
+   ("Отменить правку","Ctrl + Z"),
+   ("Показать дерево меню","Ctrl + Shift + F1"),
+   ("Показать свойства","Ctrl + Shift + F2"),
+   ("Перевести выделенное",trKey),
+   ("Озвучить выделенное",spkKey),
+   ("Перевести картинку",imgKey),
+   ("Перевести экран (игры)",scrKey)
+  }) {
    var row=new DockPanel{Margin=new Thickness(0,0,0,8)};var keys=new TextBlock{Text=item.Item2,FontSize=12,Foreground=StudioTheme.Brush(StudioTheme.Palette.Muted)};DockPanel.SetDock(keys,Dock.Right);row.Children.Add(keys);row.Children.Add(new TextBlock{Text=item.Item1});useful.Children.Add(row);
   }
   var guide=new WrapPanel{Margin=new Thickness(0,12,0,0)};useful.Children.Add(guide);
@@ -30,19 +47,45 @@ public sealed partial class StudioWindow {
   AutomationProperties.SetName(guideBtn,"Открыть полное руководство");
   right.Children.Add(Card(useful,"OrbitSurface"));
   var entries=new (string Group,string Title,string Body,string Action,Action Run,bool AlwaysEnabled)[]{
-   ("Первое меню","Как изменить действие сектора?","Откройте редактор и выберите сектор на круге или в списке слева. Справа задайте подпись, выберите действие и заполните его параметры.\n\nНажмите «Тест меню», чтобы попробовать навигацию без запуска программ. Esc завершит тест. Сохраните изменения сочетанием Ctrl + S.","Открыть редактор",()=>Navigate(StudioPage.Menus),false),
-   ("Первое меню","Как вернуться из подменю?","Нажмите на центр подменю со стрелкой либо выберите нужный уровень в навигационной цепочке сверху холста. При возврате редактор восстановит выбранный сектор, масштаб и прокрутку инспектора.","Открыть редактор",()=>Navigate(StudioPage.Menus),false),
-   ("Первое меню","Как поменять иконку?","Выберите сектор, затем нажмите на значок рядом с подписью. В библиотеке выберите иконку и нажмите «Назначить». Потерянные пути иконок можно восстановить пакетно из папки.","Библиотека иконок",()=>Navigate(StudioPage.Icons),false),
-   ("Настройка","Почему выбран этот профиль?","Откройте «Профили» и укажите процесс и контекст в симуляции. Результат покажет победившее правило и кнопки прямого перехода к условию, правилу или приоритету каждого пропущенного профиля.","Открыть профили",()=>Navigate(StudioPage.Profiles),false),
-   ("Настройка","Как записать макрос?","В разделе «Макросы» выберите «Записи» и нажмите «Записать макрос». После отсчёта выполните действия и завершите запись (Esc или F12). Перед выполнением Studio показывает список внешних действий и останавливает макрос при смене активного окна.","Открыть макросы",()=>Navigate(StudioPage.Macros),false),
-   ("Настройка","Как настроить жест мыши?","Откройте «Макросы» → «Жесты». Нарисуйте маршрут и назначьте сектор. В режиме тренировки показана наложенная траектория, первая точка расхождения и влияние шага, допуска и сглаживания.","Открыть жесты",()=>{macroTabIndex=1;Navigate(StudioPage.Macros);},false),
-   ("Настройка","Как вставить готовый текст?","Создайте шаблон текста с переменными {{date}}, {{time}} и {{clipboard}}. Рядом с редактором сразу отображается тестовый предпросмотр, а реальный буфер подставляется только после отдельного подтверждения.","Открыть шаблоны",()=>Navigate(StudioPage.Templates),false),
-   ("Настройка","Как включить автозагрузку?","Откройте «Настройки» → «Runtime» и включите «Запускать вместе с Windows». Рядом показаны фактический путь и состояние регистрации запуска.","Настройки Runtime",()=>OpenSettingsTab(1),true),
-   ("Устранение проблем","Как остановить меню?","Остановить Runtime можно кнопкой в боковой панели или в разделе «Настройки» → «Runtime». Чтобы временно приостановить горячие клавиши без закрытия Runtime, нажмите правой кнопкой по значку Orbinexis в системном трее и выберите паузу. Активную цепочку можно прервать клавишей Esc.","Управление Runtime",()=>OpenSettingsTab(1),true),
-   ("Устранение проблем","Как распознать китайский?","Откройте «Переводчик» → «Расширенные параметры и компоненты» и загрузите языковой пакет OCR «Китайский» (первый пакет установит Python/RapidOCR). В поле «Распознавание текста (движок OCR)» выберите Auto или Local. Пакеты также можно скачать прямо из окна выбора языка при переводе картинки.","Компоненты переводчика",()=>Navigate(StudioPage.Modules),true),
-   ("Устранение проблем","Как освободить место?","Откройте «Настройки» → «Оптимизация», чтобы очистить устаревшие сессии Runtime и старые установщики (активная и последняя рабочая сессии защищены). Отдельно в «Переводчик» → «Компоненты» можно удалить отдельные языки OCR или «Удалить весь локальный OCR» без потери словаря и других модулей.","Очистка и оптимизация",()=>OpenSettingsTab(2),true),
-   ("Устранение проблем","Почему после сохранения работает старое меню?","Сохранение записывает проект на диск. Для применения новой версии к работающему меню требуется перезапуск Runtime. Studio сохраняет черновик и запрашивает подтверждение замены работающей сессии.","Сравнить изменения",OpenChangesDialog,false),
-   ("Устранение проблем","Где посмотреть нагрузку программы?","В «Диагностике» показаны текущие значения и пики CPU/RAM за сессию, отметки запуска OCR и фонового браузера, а также экспорт обезличенного отчёта без текстов переводов.","Открыть диагностику",()=>Navigate(StudioPage.Diagnostics),true)
+   ("Первое меню","Как изменить действие сектора?",
+    "Откройте редактор и выберите сектор на круге или в списке слева.\nСправа задайте подпись, выберите действие и заполните его параметры.\n\nНажмите «Тест меню», чтобы попробовать навигацию без запуска программ.\nEsc завершит тест.\nСохраните изменения сочетанием Ctrl + S.",
+    "Открыть редактор",()=>Navigate(StudioPage.Menus),false),
+   ("Первое меню","Как вернуться из подменю?",
+    "Нажмите на центр подменю со стрелкой либо выберите нужный уровень в навигационной цепочке сверху холста.\nПри возврате редактор восстановит выбранный сектор, масштаб и прокрутку инспектора.",
+    "Открыть редактор",()=>Navigate(StudioPage.Menus),false),
+   ("Первое меню","Как поменять иконку?",
+    "Выберите сектор, затем нажмите на значок рядом с подписью.\nВ библиотеке выберите иконку и нажмите «Назначить».\nПотерянные пути иконок можно восстановить пакетно из папки.",
+    "Библиотека иконок",()=>Navigate(StudioPage.Icons),false),
+   ("Настройка","Почему выбран этот профиль?",
+    "Откройте «Профили» и укажите процесс и контекст в симуляции.\nРезультат покажет победившее правило и кнопки прямого перехода к условию, правилу или приоритету каждого пропущенного профиля.\nПри желании профиль можно запускать отдельной клавишей в карточке «Клавиша включения профиля».",
+    "Открыть профили",()=>Navigate(StudioPage.Profiles),false),
+   ("Настройка","Как записать макрос?",
+    "В разделе «Макросы» выберите «Записи» и нажмите «Записать макрос».\nПосле отсчёта выполните действия и завершите запись (Esc или F12).\nПеред выполнением Studio показывает список внешних действий и останавливает макрос при смене активного окна.",
+    "Открыть макросы",()=>Navigate(StudioPage.Macros),false),
+   ("Настройка","Как настроить жест мыши?",
+    "Откройте «Макросы» → «Жесты».\nНарисуйте маршрут и назначьте сектор.\nВ режиме тренировки показана наложенная траектория, первая точка расхождения и влияние шага, допуска и сглаживания.",
+    "Открыть жесты",()=>{macroTabIndex=1;Navigate(StudioPage.Macros);},false),
+   ("Настройка","Как вставить готовый текст?",
+    "Создайте шаблон текста с переменными {{date}}, {{time}} и {{clipboard}}.\nРядом с редактором сразу отображается тестовый предпросмотр.\nРеальный буфер подставляется только после отдельного подтверждения.",
+    "Открыть шаблоны",()=>Navigate(StudioPage.Templates),false),
+   ("Настройка","Как включить автозагрузку?",
+    "Откройте «Настройки» → «Runtime» и включите «Запускать вместе с Windows».\nРядом показаны фактический путь и состояние регистрации запуска.",
+    "Настройки Runtime",()=>OpenSettingsTab(1),true),
+   ("Устранение проблем","Как остановить меню?",
+    "Остановить Runtime можно кнопкой в боковой панели или в разделе «Настройки» → «Runtime».\nЧтобы временно приостановить горячие клавиши без закрытия Runtime, нажмите правой кнопкой по значку Orbinexis в системном трее и выберите паузу.\nАктивную цепочку можно прервать клавишей Esc.",
+    "Управление Runtime",()=>OpenSettingsTab(1),true),
+   ("Устранение проблем","Как распознать китайский?",
+    $"Откройте «Переводчик» → «Кэш и пакеты OCR» (или «Клавиши» → «Расширенные параметры и компоненты») и загрузите языковой пакет OCR «Китайский».\nПервый пакет автоматически настроит Python 3.12 и RapidOCR.\nВ поле «Распознавание текста (движок OCR)» выберите Auto или Local.\nПакеты также можно скачать прямо из окна перевода картинки ({imgKey}).",
+    "Компоненты переводчика",()=>Navigate(StudioPage.Modules),true),
+   ("Устранение проблем","Как освободить место?",
+    "Откройте «Настройки» → «Оптимизация», чтобы очистить устаревшие сессии Runtime и старые установщики (активная и последняя рабочая сессии защищены).\nОтдельно в «Переводчик» → «Кэш и пакеты OCR» можно очистить кэш переводов, удалить отдельные языки OCR или «Удалить весь локальный OCR» без потери словаря и других модулей.",
+    "Очистка и оптимизация",()=>OpenSettingsTab(2),true),
+   ("Устранение проблем","Почему после сохранения работает старое меню?",
+    "Сохранение записывает проект на диск.\nДля применения новой версии к работающему меню требуется перезапуск Runtime.\nStudio сохраняет черновик и запрашивает подтверждение замены работающей сессии.",
+    "Сравнить изменения",OpenChangesDialog,false),
+   ("Устранение проблем","Где посмотреть нагрузку программы?",
+    "В «Диагностике» показаны текущие значения и пики CPU/RAM за сессию, отметки запуска OCR и фонового браузера.\nТакже доступен экспорт обезличенного отчёта без текстов переводов.",
+    "Открыть диагностику",()=>Navigate(StudioPage.Diagnostics),true)
   };
   var buttons=new List<(Button Button,string Text)>();
   void Select(int index) {
@@ -64,6 +107,9 @@ public sealed partial class StudioWindow {
    open.IsEnabled=document!=null||entry.AlwaysEnabled;
    open.SetResourceReference(StyleProperty,"OrbitPrimaryButton");
    AutomationProperties.SetName(open,entry.Action);
+   var demo=Command(actions,"Просмотреть пример",()=>new HelpExampleWindow(entry.Title,this).ShowDialog());
+   demo.Margin=new Thickness(10,0,0,0);
+   AutomationProperties.SetName(demo,"Просмотреть пример");
   }
   string group=null;
   for(int i=0;i<entries.Length;i++) {
@@ -82,7 +128,7 @@ public sealed partial class StudioWindow {
    button.FontWeight=FontWeights.Normal;
    buttons.Add((button,entry.Title+" "+entry.Body));
   }
-  search.TextChanged+=(_,_)=>{int first=-1;for(int i=0;i<buttons.Count;i++){bool match=buttons[i].Text.Contains(search.Text,StringComparison.CurrentCultureIgnoreCase);buttons[i].Button.Visibility=match?Visibility.Visible:Visibility.Collapsed;if(match&&first<0)first=i;}if(first>=0)Select(first);else{detail.Children.Clear();detail.Children.Add(new TextBlock{Text="Ответов не найдено. Попробуйте другое слово.",TextWrapping=TextWrapping.Wrap});}};
+  search.TextChanged+=(_,_)=>{int first=-1;for(int i=0;i<buttons.Count;i++){bool match=buttons[i].Text.Contains(search.Text,StringComparison.CurrentCultureIgnoreCase);buttons[i].Button.Visibility=match?Visibility.Visible:Visibility.Collapsed;if(match&&first<0)first=i;}if(first>=0)Select(first);else{detail.Children.Clear();detail.Children.Add(new TextBlock{Text="Ответов не найдено.\nПопробуйте другое слово.",TextWrapping=TextWrapping.Wrap});}};
   columns.SizeChanged+=(_,e)=>{bool wide=e.NewSize.Width>=720;Grid.SetColumnSpan(left,wide?1:3);Grid.SetColumn(right,wide?2:0);Grid.SetRow(right,wide?0:1);Grid.SetColumnSpan(right,wide?1:3);right.Margin=wide?new Thickness(0):new Thickness(0,17,0,0);};Select(0);return InspectorScroll(page);
  }
 }

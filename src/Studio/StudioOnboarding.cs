@@ -622,13 +622,18 @@ public sealed partial class StudioWindow {
    PickDir(translatorDirection);
    detailsPanel.Children.Add(dirWrap);
 
+   var curTr=StudioPreferences.Current.Translator;
+   string curTrKey=string.IsNullOrWhiteSpace(curTr.TranslateKey)?"Ctrl + E":curTr.TranslateKey;
+   string curSpKey=string.IsNullOrWhiteSpace(curTr.SpeakKey)?"Ctrl + Y":curTr.SpeakKey;
+   string curImKey=string.IsNullOrWhiteSpace(curTr.ImageKey)?"Ctrl + Shift + E":curTr.ImageKey;
+   string curScKey=string.IsNullOrWhiteSpace(curTr.ScreenKey)?"Ctrl + Shift + Y":curTr.ScreenKey;
    var shortcutsInfo=new StackPanel();
    shortcutsInfo.Children.Add(new TextBlock{Text="Горячие клавиши модуля (можно изменить в разделе «Переводчик»):",FontWeight=FontWeights.SemiBold,Margin=new Thickness(0,0,0,8)});
    foreach(var (keys,desc) in new[]{
-    ("Ctrl + E","Мгновенный перевод выделенного текста с заменой по Tab"),
-    ("Ctrl + Y","Озвучивание выделенного текста или перевода"),
-    ("Ctrl + Shift + E","Перевод изображения из буфера обмена или файла"),
-    ("Ctrl + Shift + Y","Экранный перевод игр и приложений (Freeze / Live OCR)")}) {
+    (curTrKey,"Мгновенный перевод выделенного текста с заменой по Tab"),
+    (curSpKey,"Озвучивание выделенного текста или перевода"),
+    (curImKey,"Перевод изображения из буфера обмена или файла"),
+    (curScKey,"Экранный перевод игр и приложений (Freeze / Live OCR)")}) {
     var r=new DockPanel{Margin=new Thickness(0,3,0,3)};
     var chip=ShortcutKeys(keys);
     chip.Margin=new Thickness(0,0,12,0);
@@ -697,7 +702,8 @@ public sealed partial class StudioWindow {
    });
    if(profileChoice is "standard" or "clean")
     SummaryLine("Клавиша главного меню",HotkeyText.Display(selectedHotkey));
-   SummaryLine("Модуль «Переводчик»",enableTranslator?"Включён (Ctrl + E)":"Выключен");
+   string curTrKey4=string.IsNullOrWhiteSpace(StudioPreferences.Current.Translator.TranslateKey)?"Ctrl + E":StudioPreferences.Current.Translator.TranslateKey;
+   SummaryLine("Модуль «Переводчик»",enableTranslator?$"Включён ({curTrKey4})":"Выключен");
    SummaryLine("Система обновлений",dist.IsInstalled
     ?"Автоматическое обновление и ручной переход на GitHub"
     :"Портативный архив · подсказка о новой версии со ссылкой на GitHub");
@@ -729,7 +735,7 @@ public sealed partial class StudioWindow {
    var tryPhraseBtn=Command(tryBtns,"Перевести фразу",()=>{
     string sample=translatorDirection=="en-ru"?"Good morning, Orbinexis! → Доброе утро, Orbinexis!":
      "Hello, Orbinexis! → Привет, Orbinexis!";
-    tryFeedback.Text=$"✓ Пример перевода ({sample}). В любой программе выделите текст и нажмите Ctrl + E (Tab — заменить).";
+    tryFeedback.Text=$"✓ Пример перевода ({sample}).\nВ любой программе выделите текст и нажмите {curTrKey4} (Tab — заменить).";
     tryFeedback.SetResourceReference(TextBlock.ForegroundProperty,"OrbitHomeStatusOk");
    });
    tryPhraseBtn.IsEnabled=enableTranslator;
@@ -741,7 +747,7 @@ public sealed partial class StudioWindow {
    remLabel.SetResourceReference(TextBlock.ForegroundProperty,"OrbitMuted");
    reminderRow.Children.Add(remLabel);
    if(profileChoice is "standard" or "clean")reminderRow.Children.Add(ShortcutKeys(HotkeyText.Display(selectedHotkey)));
-   if(enableTranslator)reminderRow.Children.Add(ShortcutKeys("Ctrl + E"));
+   if(enableTranslator)reminderRow.Children.Add(ShortcutKeys(curTrKey4));
    tryStack.Children.Add(reminderRow);
 
    var tryCard=Card(tryStack,"OrbitCanvas");
@@ -828,7 +834,8 @@ public sealed partial class StudioWindow {
    else if(!enableTranslator||targetDoc!=null)Navigate(StudioPage.Home);
    else Navigate(StudioPage.Modules);
    string menuKeyReminder=targetDoc!=null?$" Сочетание меню: {HotkeyText.Display(selectedHotkey)}.":"";
-   string trKeyReminder=enableTranslator?" Переводчик: Ctrl + E.":"";
+   string trKeyNow=string.IsNullOrWhiteSpace(StudioPreferences.Current.Translator.TranslateKey)?"Ctrl + E":StudioPreferences.Current.Translator.TranslateKey;
+   string trKeyReminder=enableTranslator?$" Переводчик: {trKeyNow}.":"";
    status.Text=targetDoc!=null
     ?$"Первоначальная настройка завершена.{menuKeyReminder}{trKeyReminder} Нажмите «Запустить меню» сверху справа."
     :$"Первоначальная настройка завершена.{trKeyReminder}";

@@ -66,6 +66,9 @@ internal sealed class TranslatorOverlay : Window {
  readonly StackPanel toneButtons=new();
  readonly DockPanel controls=new(){Margin=new(0,4,0,0)};
  readonly Border frame;
+ readonly Border overlayBgLayer=new(){CornerRadius=new(13),IsHitTestVisible=false,Visibility=Visibility.Collapsed};
+ string lastBgPath;
+ DateTime lastBgWriteUtc;
  readonly Path topCaret;
  readonly Path bottomCaret;
  readonly TranslateTransform slideTransform=new();
@@ -84,6 +87,7 @@ internal sealed class TranslatorOverlay : Window {
  bool isPinned;
  bool isSavedWord;
  bool manuallyDragged;
+ bool placedForSession;
  bool manualInputMode;
  LayoutSuggestion currentLayoutHint;
  TranslatorTone[] activeTones=TranslatorLanguages.SingleTone;
@@ -102,6 +106,35 @@ internal sealed class TranslatorOverlay : Window {
   onSaveWord=saveWordAction;
   getHistory=historyProvider;
   onSelectHistory=selectHistoryAction;
+ }
+
+ internal void SetBackgroundImage(string path,double opacity) {
+  double clamped=Math.Clamp(opacity<=0?0.32:opacity,0.08,0.85);
+  if(string.IsNullOrWhiteSpace(path)||!System.IO.File.Exists(path)) {
+   lastBgPath=null;
+   overlayBgLayer.Background=null;
+   overlayBgLayer.Visibility=Visibility.Collapsed;
+   return;
+  }
+  DateTime writeUtc;
+  try{writeUtc=System.IO.File.GetLastWriteTimeUtc(path);}catch{writeUtc=DateTime.MinValue;}
+  if(!string.Equals(lastBgPath,path,StringComparison.OrdinalIgnoreCase)||lastBgWriteUtc!=writeUtc) {
+   var bmp=ImageCropWindow.LoadImageNoLock(path);
+   if(bmp==null) {
+    lastBgPath=null;
+    overlayBgLayer.Background=null;
+    overlayBgLayer.Visibility=Visibility.Collapsed;
+    return;
+   }
+   var brush=new ImageBrush(bmp){Stretch=Stretch.UniformToFill,AlignmentX=AlignmentX.Center,AlignmentY=AlignmentY.Center};
+   RenderOptions.SetBitmapScalingMode(brush,BitmapScalingMode.HighQuality);
+   brush.Freeze();
+   overlayBgLayer.Background=brush;
+   lastBgPath=path;
+   lastBgWriteUtc=writeUtc;
+  }
+  overlayBgLayer.Opacity=clamped;
+  overlayBgLayer.Visibility=Visibility.Visible;
  }
 
  internal void SetCanReplace(bool canReplace) {
@@ -155,7 +188,7 @@ internal sealed class TranslatorOverlay : Window {
    }
   };
   dismiss.ToolTip="Закрыть · Esc";
-  dismiss.Click+=(_,_)=>{isPinned=false;manuallyDragged=false;historyCard.Visibility=Visibility.Collapsed;close();};
+  dismiss.Click+=(_,_)=>{isPinned=false;manuallyDragged=false;placedForSession=false;historyCard.Visibility=Visibility.Collapsed;close();};
   settings.Click+=(_,_)=>openSettings();
   expand.Click+=(_,_)=>openExpanded();
   collapse.Click+=(_,_)=>collapseView();
@@ -376,9 +409,12 @@ internal sealed class TranslatorOverlay : Window {
   shell.Children.Add(controls);
   shell.Children.Add(body);
 
+  var frameInner=new Grid();
+  frameInner.Children.Add(overlayBgLayer);
+  frameInner.Children.Add(shell);
   frame=new Border {
    Background=Brush("#191B24"),BorderBrush=Brush("#7A67AD"),BorderThickness=new(1),
-   CornerRadius=new(14),Child=shell,Margin=new(6,8,6,8),
+   CornerRadius=new(14),Child=frameInner,Margin=new(6,8,6,8),
    Effect=new DropShadowEffect{BlurRadius=16,ShadowDepth=4,Opacity=.32,Color=Colors.Black}
   };
   topCaret=new Path {
@@ -410,6 +446,7 @@ internal sealed class TranslatorOverlay : Window {
     liveTypingTimer.Stop();
     copyFeedbackTimer.Stop();
     manuallyDragged=false;
+    placedForSession=false;
     manualInputMode=false;
     historyCard.Visibility=Visibility.Collapsed;
     SetActivatable(false);
@@ -700,7 +737,12 @@ internal sealed class TranslatorOverlay : Window {
    Show();
   }
   UpdateLayout();
-  if(!manuallyDragged)Position(anchor,compact);
+  if(!wasVisible||!placedForSession) {
+   if(!manuallyDragged)Position(anchor,compact);
+   placedForSession=true;
+  } else {
+   ClampWindowToCurrentMonitor();
+  }
   if(!wasVisible&&SystemParameters.ClientAreaAnimation) {
    var ease=new CubicEase{EasingMode=EasingMode.EaseOut};
    BeginAnimation(OpacityProperty,new DoubleAnimation(0,1,TimeSpan.FromMilliseconds(125)){EasingFunction=ease});
@@ -926,11 +968,13 @@ internal sealed class TranslatorOverlay : Window {
  }
  void ClampWindowToCurrentMonitor() {
   if(!GetWindowRect(handle,out var actual))return;
+  int w=actual.Right-actual.Left,h=actual.Bottom-actual.Top;
   int cx=(actual.Left+actual.Right)/2;
   int cy=(actual.Top+actual.Bottom)/2;
   if(!ScreenWorkArea.TryGetWorkAreaForPoint(cx,cy,out var work,out double _))return;
-  var clamped=ScreenWorkArea.ClampDragPosition(work,actual.Left,actual.Top,actual.Right-actual.Left,actual.Bottom-actual.Top);
-  SetWindowPos(handle,new IntPtr(-1),clamped.Left,clamped.Top,clamped.Width,clamped.Height,0x0010);
+  var clamped=ScreenWorkArea.ClampDragPosition(work,actual.Left,actual.Top,w,h);
+  if(clamped.Left!=actual.Left||clamped.Top!=actual.Top||clamped.Width!=w||clamped.Height!=h)
+   SetWindowPos(handle,new IntPtr(-1),clamped.Left,clamped.Top,clamped.Width,clamped.Height,0x0010);
  }
  void Position(Rect anchor,bool compact) {
   var point=anchor.IsEmpty?new NativePoint():new NativePoint((int)anchor.Left,(int)anchor.Bottom);

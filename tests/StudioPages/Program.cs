@@ -88,6 +88,9 @@ partial class Program {
    screenKeyBtn.Content.ToString()=="Ctrl + Shift + Y"&&lookupKeyBtn.Content.ToString()=="Ctrl + Alt + D"&&
    advToggle.IsVisible&&setupWizardBtn.IsVisible&&freezeFlag.IsChecked==true,
    "translator shortcut tab exposes five configurable shortcuts, setup wizard, collapsible advanced section and freeze-frame option");
+  advToggle.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));Pump();
+  advToggle.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));Pump();
+  Check(advToggle.IsVisible,"toggling advanced parameters and components twice does not crash");
   Screenshot(window,Path.Combine(root,"translator-shortcuts-tab.png"));
   TranslatorTab("Перевод");
   var translatorSwitch=All<CheckBox>(module).Single(box=>AutomationProperties.GetName(box)=="Включить переводчик");
@@ -269,14 +272,17 @@ partial class Program {
   Check(translatorLayout.SelectedItem.ToString()=="Обычный"&&translatorLayout.Items.Cast<object>().Any(item=>item.ToString()=="Расширенный"),
    "translator shows the ordinary and expanded layout captions");
   translatorLayout.SelectedValue="expanded";
-  TranslatorButton("Сменить тему").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+  Check(!All<Button>(module).Any(button=>AutomationProperties.GetName(button)=="Сменить тему"),
+   "standalone module theme toggle is removed so the module follows Studio theme");
+  var overlayThemeSegments=TranslatorSegments("Тема всплывающего окна переводчика");
+  overlayThemeSegments.SelectedValue="light";
   All<Slider>(module).Single(slider=>AutomationProperties.GetName(slider)=="Размер текста перевода").Value=24;
   Pump();Screenshot(window,Path.Combine(root,"translator-settings-window.png"));
   var windowWidth=window.Width;
   window.Width=900;Pump();
   var windowLayout=TranslatorSegments("Вид окна");
-  Check(windowLayout.IsVisible&&windowLayout.ActualWidth>160&&TranslatorButton("Сменить тему").IsVisible,
-   "window settings and the theme switch fit the narrow Studio window");
+  Check(windowLayout.IsVisible&&windowLayout.ActualWidth>160&&overlayThemeSegments.IsVisible,
+   "window settings and the popup theme switch fit the narrow Studio window");
   Screenshot(window,Path.Combine(root,"translator-settings-narrow.png"));
   window.Width=windowWidth;Pump();
   var moduleSave=All<Button>(module).Single(button=>button.Content?.ToString()=="Сохранить");

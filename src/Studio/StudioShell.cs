@@ -32,6 +32,7 @@ public sealed partial class StudioWindow {
  readonly TextBlock railRuntimeProfile=new(){FontSize=11,TextTrimming=TextTrimming.CharacterEllipsis};
  bool compactRail;
  Grid shellBody;
+ Border studioBgLayer;
  Action refreshEditorRail;
  StudioPage currentPage;
  WorkspaceEditorWindow workspaceEditor;
@@ -67,8 +68,12 @@ public sealed partial class StudioWindow {
 
  DockPanel BuildShell() {
   UseLayoutRounding=true;
-  var root=new DockPanel();
-  Content=new System.Windows.Documents.AdornerDecorator{Child=root};
+  var root=new DockPanel{Background=Brushes.Transparent};
+  studioBgLayer=new Border{IsHitTestVisible=false,Visibility=Visibility.Collapsed};
+  var shellFrame=new Grid();
+  shellFrame.Children.Add(studioBgLayer);
+  shellFrame.Children.Add(root);
+  Content=new System.Windows.Documents.AdornerDecorator{Child=shellFrame};
 
   var top=new DockPanel{MinHeight=56,Margin=new Thickness(22,0,22,0)};
   var topSurface=ShellBar(top,Dock.Top);
@@ -154,8 +159,8 @@ public sealed partial class StudioWindow {
   runRow.Children.Add(shellRuntimeDot);runRow.Children.Add(shellRuntimeText);
   run.Content=runRow;
   AutomationProperties.SetName(run,"Запустить меню");
-  commands.Children.Add(save);commands.Children.Add(run);
-  save.Content=SvgGlyph("M4 3 H17 L21 7 V21 H3 V3 Z M7 3 V9 H16 V3 M7 21 V14 H17 V21",16);save.MinWidth=37;save.Padding=new Thickness(10);AutomationProperties.SetName(save,"Сохранить проект");
+  commands.Children.Add(run);
+  save.Visibility=Visibility.Collapsed;
   theme.Visibility=Visibility.Collapsed;
   top.SizeChanged+=(_,e)=>{
    search.Visibility=e.NewSize.Width>=1000?Visibility.Visible:Visibility.Collapsed;
@@ -309,8 +314,45 @@ public sealed partial class StudioWindow {
   main.LayoutUpdated+=(_,_)=>{var visibility=currentPage==StudioPage.Modules?Visibility.Collapsed:Visibility.Visible;if(backdrop.Visibility!=visibility)backdrop.Visibility=visibility;};
   StudioTheme.Changed+=RefreshBackdrop;Closed+=(_,_)=>StudioTheme.Changed-=RefreshBackdrop;
   main.Children.Add(menuWorkspace);main.Children.Add(secondaryWorkspace);
+  RefreshStudioBackground();
   Navigate(StudioPage.Menus);
   return menuWorkspace;
+ }
+
+ void RefreshStudioBackground() {
+  if(studioBgLayer==null)return;
+  var prefs=StudioPreferences.Load(StudioPreferences.DefaultPath);
+  var bmp=ImageCropWindow.LoadImageNoLock(prefs.BackgroundImage);
+  if(bmp==null) {
+   studioBgLayer.Background=null;
+   studioBgLayer.Visibility=Visibility.Collapsed;
+   return;
+  }
+  var brush=new ImageBrush(bmp){Stretch=Stretch.UniformToFill,AlignmentX=AlignmentX.Center,AlignmentY=AlignmentY.Center};
+  RenderOptions.SetBitmapScalingMode(brush,BitmapScalingMode.HighQuality);
+  brush.Freeze();
+  studioBgLayer.Background=brush;
+  studioBgLayer.Opacity=prefs.BackgroundOpacity;
+  studioBgLayer.Visibility=Visibility.Visible;
+ }
+
+ static UIElement RuntimeActionGlyph(bool active) {
+  var canvas=new Canvas{Width=24,Height=24};
+  var ring=new Ellipse{Width=19,Height=19,StrokeThickness=1.7};
+  ring.SetResourceReference(Shape.StrokeProperty,active?"OrbitError":"OrbitRuntimeActive");
+  Canvas.SetLeft(ring,2.5);Canvas.SetTop(ring,2.5);
+  canvas.Children.Add(ring);
+  if(active) {
+   var inner=new Rectangle{Width=7.5,Height=7.5,RadiusX=2,RadiusY=2};
+   inner.SetResourceReference(Shape.FillProperty,"OrbitError");
+   Canvas.SetLeft(inner,8.25);Canvas.SetTop(inner,8.25);
+   canvas.Children.Add(inner);
+  } else {
+   var play=new Path{Data=Geometry.Parse("M10 8.2 L16.4 12 L10 15.8 Z")};
+   play.SetResourceReference(Shape.FillProperty,"OrbitRuntimeActive");
+   canvas.Children.Add(play);
+  }
+  return new Viewbox{Width=17,Height=17,Child=canvas,VerticalAlignment=VerticalAlignment.Center,IsHitTestVisible=false};
  }
 
  UIElement NavigationIcon(StudioPage page,string glyph) {
@@ -356,8 +398,15 @@ public sealed partial class StudioWindow {
   }
   if(runtimeStatus.Tag as string!=command+compactRail) {
    runtimeStatus.Tag=command+compactRail;
-   string icon=active?"M6 6 H18 V18 H6 Z":"M7 4 L20 12 L7 20 Z";
-   runtimeStatus.Content=compactRail?SvgGlyph(icon,16):InlineIconButtonContent(icon,command);
+   var glyph=RuntimeActionGlyph(active);
+   if(compactRail) {
+    runtimeStatus.Content=glyph;
+   } else {
+    var row=new StackPanel{Orientation=Orientation.Horizontal,VerticalAlignment=VerticalAlignment.Center};
+    row.Children.Add(glyph);
+    row.Children.Add(new TextBlock{Text=command,Margin=new Thickness(8,0,0,0),VerticalAlignment=VerticalAlignment.Center,FontWeight=FontWeights.SemiBold});
+    runtimeStatus.Content=row;
+   }
   }
   runtimeStatus.IsEnabled=active||document!=null;
   if(railChangesButton!=null)railChangesButton.IsEnabled=document!=null;

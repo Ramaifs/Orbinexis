@@ -323,10 +323,10 @@ Check("Stage6.Item34 Provider capability summary and error classification",()=>{
 
 // --- STAGE 7 TESTS ---
 Check("Stage7.Item11 Version sync and practical Help topics in HELP.md",()=>{
- Assert(StudioDistribution.CurrentVersion=="3.3.8","Expected CurrentVersion 3.3.8");
+ Assert(StudioDistribution.CurrentVersion=="3.3.9","Expected CurrentVersion 3.3.9");
  string helpPath=Path.GetFullPath(Path.Combine(AppContext.BaseDirectory,"..","..","..","..","..","docs","HELP.md"));
  string help=File.ReadAllText(helpPath);
- Assert(help.Contains("v3.3.8"),"HELP.md must reference v3.3.8");
+ Assert(help.Contains("v3.3.9"),"HELP.md must reference v3.3.9");
  Assert(help.Contains("Как остановить меню")&&help.Contains("Как распознать китайский")&&help.Contains("Как освободить место")&&help.Contains("Какой способ перевода быстрее"),"HELP.md missing required practical topics");
 });
 
@@ -358,6 +358,51 @@ Check("v3.3.8 Python 3.12 x64 auto-discovery works without PATH",()=>{
  Assert(!string.IsNullOrWhiteSpace(py)&&File.Exists(py),"FindPython312 should locate installed Python 3.12 x64 via Registry/LocalAppData");
  Assert(PythonRuntime.IsValidPython312X64(py),"Located Python must pass 3.12 x64 + venv validation");
  Assert(!PythonRuntime.IsValidPython312X64(@"C:\nonexistent-python-312.exe"),"Invalid path must fail validation");
+});
+
+Check("v3.3.9 Extended TranslatorChord, multiline speed summary, HelpExampleWindow, and ImageCropWindow",()=>{
+ Assert(TranslatorChord.Parse("Ctrl + F2").ToString()=="Ctrl + F2","TranslatorChord must accept F-keys");
+ Assert(TranslatorChord.Parse("Alt + 1").ToString()=="Alt + 1","TranslatorChord must accept digits");
+ Assert(TranslatorChord.Parse("Ctrl + Shift + Space").ToString()=="Ctrl + Shift + Space","TranslatorChord must accept Space");
+ string msSpeed=TranslatorDiagnostics.SpeedSummary("microsoft-http");
+ Assert(msSpeed.Contains("\n2)")&&msSpeed.Contains("\n3)"),"SpeedSummary must put 1), 2), 3) on separate lines");
+ string tmpDir=Path.Combine(Path.GetTempPath(),"orbinexis-crop-test-"+Guid.NewGuid().ToString("N")[..8]);
+ Directory.CreateDirectory(tmpDir);
+ try {
+  // Create a 120x80 source PNG and test non-locking crop + save + preferences persistence
+  string srcPng=Path.Combine(tmpDir,"src.png");
+  string dstPng=Path.Combine(tmpDir,"cropped.png");
+  var wb=new System.Windows.Media.Imaging.WriteableBitmap(120,80,96,96,System.Windows.Media.PixelFormats.Bgra32,null);
+  var enc=new System.Windows.Media.Imaging.PngBitmapEncoder();
+  enc.Frames.Add(System.Windows.Media.Imaging.BitmapFrame.Create(wb));
+  using(var fs=File.Create(srcPng))enc.Save(fs);
+  var res=ImageCropWindow.CropAndSave(srcPng,new System.Windows.Int32Rect(10,15,60,40),dstPng,1920);
+  Assert(res.Width==60&&res.Height==40&&File.Exists(dstPng),"CropAndSave must produce exact 60x40 PNG");
+  File.Delete(srcPng); // verify source file was not locked
+  string prefsFile=Path.Combine(tmpDir,"settings.json");
+  var prefs=StudioPreferences.Load(prefsFile);
+  prefs.UpdateBackground(dstPng,0.45);
+  var reloaded=StudioPreferences.Load(prefsFile);
+  Assert(reloaded.BackgroundImage==dstPng&&Math.Abs(reloaded.BackgroundOpacity-0.45)<0.01,"Studio background preferences must persist");
+  reloaded.UpdateTranslator(reloaded.Translator with {OverlayBackgroundImage=dstPng,OverlayBackgroundOpacity=0.55});
+  var reloaded2=StudioPreferences.Load(prefsFile);
+  Assert(reloaded2.Translator.OverlayBackgroundImage==dstPng&&Math.Abs(reloaded2.Translator.OverlayBackgroundOpacity-0.55)<0.01,"Translator overlay background must persist");
+  reloaded2.UpdateBackground(imagePath:"");
+  Assert(string.IsNullOrEmpty(StudioPreferences.Load(prefsFile).BackgroundImage),"Clearing Studio background must remove backgroundImage");
+ } finally {
+  try{Directory.Delete(tmpDir,true);}catch{}
+ }
+ Exception staEx=null;
+ var th=new Thread(()=>{
+  try {
+   var demo=new HelpExampleWindow("Как изменить действие сектора?",null);
+   demo.Show();
+   demo.Close();
+  } catch(Exception ex){staEx=ex;}
+ });
+ th.SetApartmentState(ApartmentState.STA);
+ th.Start();th.Join();
+ Assert(staEx==null,"HelpExampleWindow failed: "+staEx?.Message);
 });
 
 Check("Stage7.Item37 Multi-monitor negative coords, top/left taskbar, and mixed DPI clamping",()=>{
