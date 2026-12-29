@@ -339,7 +339,7 @@ internal sealed class TranslatorStudioPreview : Border {
    if(!compact) {
     string service=liveMode&&!string.IsNullOrWhiteSpace(liveMeta)
      ?liveMeta
-     :(TranslatorService.Providers.FirstOrDefault(item=>item.Value==settings.Provider).Caption??"")+(settings.Provider=="google-http"?" · ~65 мс":"");
+     :(TranslatorService.Providers.FirstOrDefault(item=>item.Value==settings.Provider).Caption??"")+(settings.Provider switch {"google-http"=>" · ~65 мс","microsoft-http"=>" · ~130 мс","yandex-http"=>" · ~150 мс",_=>""});
     var serviceText=TranslatorSurface.Text(service,12,false,"OrbitMuted");
     serviceText.TextTrimming=TextTrimming.CharacterEllipsis;serviceText.TextWrapping=TextWrapping.NoWrap;
     langRow.Children.Add(serviceText);

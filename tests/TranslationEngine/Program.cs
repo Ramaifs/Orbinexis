@@ -57,9 +57,9 @@ if(args.Contains("--languages")){
  return;
 }
 if(args.Contains("--services")){
- foreach(var id in new[]{"google-http","microsoft-web","deepl-web",FirefoxDesktopTranslator.Provider,"yandex-web"}){
-  if(args.Contains("--quick")&&id is not ("deepl-web" or "microsoft-web"))continue;
-  using var web=id=="google-http"?null:new FirefoxDesktopTranslator(null,id);
+ foreach(var id in new[]{"google-http","microsoft-http","yandex-http","microsoft-web","deepl-web",FirefoxDesktopTranslator.Provider,"yandex-web"}){
+  if(args.Contains("--quick")&&id is not ("microsoft-http" or "yandex-http" or "google-http"))continue;
+  using var web=TranslatorService.IsDirectHttp(id)?null:new FirefoxDesktopTranslator(null,id);
   foreach(var phrase in args.Contains("--batch")?new[]{TranslatorOcr.PackBatch(["显示主窗口","退出"])}:args.Contains("--asian")?new[]{"显示主窗口","退出","おはようございます"}:new[]{"Good morning","Hello world","Good morning"}){
    var sw=Stopwatch.StartNew();
    try{
@@ -94,6 +94,14 @@ try{
  throw new Exception("incomplete response");
 }catch(IOException){Check(true,"incomplete response rejected");}
 Check(TranslatorService.ParseBatch("microsoft",JsonNode.Parse("""[{"translations":[{"text":"a"}]},{"translations":[{"text":"b"}]}]"""),pair,2)[1].Text=="b","ordered batch");
+var msHttp=TranslatorService.ParseBatch("microsoft-http",JsonNode.Parse("""[{"detectedLanguage":{"language":"fr"},"translations":[{"text":"привет"}]},{"detectedLanguage":{"language":"fr"},"translations":[{"text":"пока"}]}]"""),new(null,"ru"),2);
+Check(msHttp.Length==2&&msHttp[0].Text=="привет"&&msHttp[0].SourceLanguage=="fr"&&msHttp[1].Text=="пока","microsoft-http batch + detect");
+var yaHttp=TranslatorService.ParseBatch("yandex-http",JsonNode.Parse("""{"code":200,"lang":"ja-ru","text":["доброе утро","пока"]}"""),new(null,"ru"),2);
+Check(yaHttp.Length==2&&yaHttp[0].Text=="доброе утро"&&yaHttp[0].SourceLanguage=="ja"&&yaHttp[1].Text=="пока","yandex-http batch + detect");
+try{
+ TranslatorService.ParseBatch("yandex-http",JsonNode.Parse("""{"code":403,"text":["err"]}"""),pair,1);
+ throw new Exception("yandex error code accepted");
+}catch(IOException){Check(true,"yandex-http non-200 rejected");}
 Check(new TranslationError(429,null).Retry&&!new TranslationError(456,null).Retry&&!new TranslationError(401,null).Retry,"quota and auth");
 string longText=new string('a',3999)+"💬";
 Check(string.Concat(TranslationEngine.Split(longText))==longText&&!char.IsHighSurrogate(TranslationEngine.Split(longText).First().Last()),"Unicode split");

@@ -1,8 +1,8 @@
 ﻿param(
     [string]$SourcePackage = "dist\OrbinexisStudio-V3.1-Translation",
-    [string]$ReleaseOutput = "dist\Release-v3.3.7",
+    [string]$ReleaseOutput = "dist\Release-v3.3.8",
     [string]$PersonalInstallDir = "",
-    [string]$Version = "3.3.7",
+    [string]$Version = "3.3.8",
     [string]$RepoUrl = "https://github.com/Ramaifs/Orbinexis",
     [switch]$SkipInstall
 )
@@ -12,10 +12,10 @@ $root = Resolve-Path (Join-Path $PSScriptRoot "..")
 Set-Location $root
 
 $srcPkg = Resolve-Path $SourcePackage
-$buildRoot = Join-Path $root "build\release-v337"
+$buildRoot = Join-Path $root "build\release-v338"
 $studioPub = Join-Path $buildRoot "studio-publish"
 $baseTree = Join-Path $buildRoot "base-tree"
-$stagingDir = Join-Path $root "build\installer-staging-v337"
+$stagingDir = Join-Path $root "build\installer-staging-v338"
 $releaseDir = Join-Path $root $ReleaseOutput
 
 if (Test-Path $buildRoot) { Remove-Item $buildRoot -Recurse -Force }
@@ -286,7 +286,7 @@ $releaseFeed = ([ordered]@{
     releasesUrl = "$RepoUrl/releases/tag/v$Version"
     installerUrl = "$RepoUrl/releases/download/v$Version/OrbinexisStudio-v$Version-Setup.exe"
     sha256 = $setupHash
-    notes = "Orbinexis Studio v$Version · Восстановление черновиков, защита от перезаписи, транзакционное обновление с откатом, очистка старых файлов, компактная Главная, групповая правка секторов, таблица конфликтов клавиш, улучшенный OCR, синхронный кэш переводов и диагностика."
+    notes = "Orbinexis Studio v$Version · Прямой быстрый HTTP-перевод для Microsoft (Edge + резерв Bing HTTP) и Яндекс Переводчика без ключа и капчи, а также рекомендации по скорости способов перевода."
 }) | ConvertTo-Json -Depth 4
 [System.IO.File]::WriteAllText((Join-Path $releaseDir "latest-release.json"), $releaseFeed, $utf8NoBom)
 
@@ -306,7 +306,7 @@ if ($SkipInstall -or [string]::IsNullOrWhiteSpace($PersonalInstallDir)) {
 Write-Host "[8/8] Upgrading personal copy in '$PersonalInstallDir' via Setup.exe (preserving Settings and Projects)..."
 $quotedDir = '"' + $PersonalInstallDir + '"'
 $isExisting = Test-Path (Join-Path $PersonalInstallDir "Studio.exe")
-$setupArgs = if ($isExisting) { "--silent --upgrade --dir $quotedDir --no-shortcuts" } else { "--silent --dir $quotedDir --edition clean --no-shortcuts" }
+$setupArgs = if ($isExisting) { "--silent --upgrade --dir $quotedDir" } else { "--silent --dir $quotedDir --edition clean" }
 $setupProc = Start-Process -FilePath $finalSetupExe -ArgumentList $setupArgs -Wait -PassThru
 if ($setupProc.ExitCode -ne 0) { throw "Silent install/upgrade to '$PersonalInstallDir' failed ($($setupProc.ExitCode))" }
 

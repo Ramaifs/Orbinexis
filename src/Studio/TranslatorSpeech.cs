@@ -35,7 +35,7 @@ internal sealed class TranslatorSpeech : IDisposable {
  static readonly SemaphoreSlim bingGate=new(1,1);
  static BingSession bingSession;
 
- sealed record BingSession(string Ig,string Iid,string Key,string Token,string Cookie,DateTimeOffset ExpiresAt);
+ internal sealed record BingSession(string Ig,string Iid,string Key,string Token,string Cookie,DateTimeOffset ExpiresAt);
 
  readonly Dispatcher dispatcher;
  readonly Action<string> onStateChanged;
@@ -109,7 +109,7 @@ internal sealed class TranslatorSpeech : IDisposable {
   return bytes;
  }
 
- static async Task<BingSession> GetBingSessionAsync(bool forceRefresh,CancellationToken cancel) {
+ internal static async Task<BingSession> GetBingSessionAsync(bool forceRefresh,CancellationToken cancel) {
   await bingGate.WaitAsync(cancel).ConfigureAwait(false);
   try {
    if(!forceRefresh&&bingSession!=null&&bingSession.ExpiresAt>DateTimeOffset.UtcNow)return bingSession;

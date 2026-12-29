@@ -74,7 +74,7 @@ public sealed class StudioPreferences {
   }
  }
  static TranslatorPreferences DefaultTranslator() {
-  var defaults=new TranslatorPreferences {Provider="google-http",GoogleMethod="google-http",BackgroundBrowser=TranslatorBrowser.Windows,ExtensionBrowser=TranslatorBrowser.Windows};
+  var defaults=new TranslatorPreferences {Provider="google-http",GoogleMethod="google-http",MicrosoftMethod="microsoft-http",YandexMethod="yandex-http",BackgroundBrowser=TranslatorBrowser.Windows,ExtensionBrowser=TranslatorBrowser.Windows};
   if(TranslatorBrowser.Resolve(TranslatorBrowser.Windows,true)!=null)return defaults;
   if(FirefoxDesktopTranslator.FindExecutable() is string firefox)return defaults with {BackgroundBrowser=firefox};
   if(TranslatorBrowser.Installed().FirstOrDefault(browser=>TranslatorBrowser.SupportsBackground(browser.Family)) is {} background)
@@ -183,7 +183,8 @@ public sealed class StudioPreferences {
    if(translatorEnabled.HasValue) {
     if(next["translator"] is not JsonObject module)
      next["translator"]=module=new JsonObject{[nameof(TranslatorPreferences.SchemaVersion)]=TranslatorLanguages.Schema,
-      [nameof(TranslatorPreferences.Provider)]=DefaultTranslator().Provider,[nameof(TranslatorPreferences.GoogleMethod)]="google-http"};
+      [nameof(TranslatorPreferences.Provider)]=DefaultTranslator().Provider,[nameof(TranslatorPreferences.GoogleMethod)]="google-http",
+      [nameof(TranslatorPreferences.MicrosoftMethod)]="microsoft-http",[nameof(TranslatorPreferences.YandexMethod)]="yandex-http"};
     module[nameof(TranslatorPreferences.Enabled)]=translatorEnabled.Value;
    }
    var palette=Validate(next);

@@ -37,7 +37,7 @@ internal static class TranslationEngine {
  }
  internal static async Task<TranslatorResult[]> Run(TranslatorPreferences o,string[] texts,TranslatorPair pair,TranslatorTone tone,CancellationToken cancel) {
   cancel.ThrowIfCancellationRequested();
-  int size=o.Provider switch {"deepl"=>50,"google-http"=>30,"local-llm" or "cloud-llm" or "gemma" or "opus"=>1,_=>24};
+  int size=o.Provider switch {"deepl"=>50,"google-http"=>30,"microsoft-http" or "yandex-http"=>25,"local-llm" or "cloud-llm" or "gemma" or "opus"=>1,_=>24};
   var groups=texts.Select(t=>Split(t,o.Provider=="opus"?380:4000).ToArray()).ToArray();
   var jobs=new List<Task<TranslatorResult>>();
   var missing=new List<(string Key,string Text,TaskCompletionSource<TranslatorResult> Done)>();
@@ -90,7 +90,7 @@ internal static class TranslationEngine {
         ?[new(await TranslationModels.Translate(o.Provider,items[0].Text,pair,ct),pair.From)]
         :await TranslatorService.SendBatch(o,items.Select(v=>v.Text).ToArray(),pair,tone,ct);
        break;
-      }catch(Exception e)when(attempt<2&&(e is TranslationError{Retry:true}||e is HttpRequestException&&o.Provider!="google-http")) {
+      }catch(Exception e)when(attempt<2&&(e is TranslationError{Retry:true}||e is HttpRequestException&&!TranslatorService.IsDirectHttp(o.Provider))) {
        var wait=(e as TranslationError)?.Delay??TimeSpan.FromMilliseconds(250*(1<<attempt));
        if(wait>TimeSpan.FromSeconds(6))throw;
        await Task.Delay(TimeSpan.FromMilliseconds(Math.Max(0,wait.TotalMilliseconds)+Random.Shared.Next(120)),ct);

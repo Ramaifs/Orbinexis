@@ -487,27 +487,27 @@ public sealed partial class StudioWindow {
   static string MethodName(string value)=>value switch {
    FirefoxDesktopTranslator.Provider or FirefoxDesktopTranslator.MicrosoftWebProvider
     or FirefoxDesktopTranslator.DeepLWebProvider or FirefoxDesktopTranslator.YandexWebProvider=>"В фоне",
-   "google-http"=>"HTTP + резерв",
+   "google-http" or "microsoft-http" or "yandex-http"=>"HTTP + резерв",
    TranslatorBrowserBridge.Provider=>"В моём браузере",
    "google" or "microsoft" or "deepl" or "yandex"=>"Через API",
    _=>""
   };
   static (string Value,string Caption)[] GroupMethods(string group)=>group switch {
    "google"=>[("google-http","HTTP + резерв"),(FirefoxDesktopTranslator.Provider,"В фоне"),(TranslatorBrowserBridge.Provider,"В моём браузере"),("google","Через API")],
-   "microsoft"=>[(FirefoxDesktopTranslator.MicrosoftWebProvider,"В фоне"),("microsoft","Через API")],
+   "microsoft"=>[("microsoft-http","HTTP + резерв"),(FirefoxDesktopTranslator.MicrosoftWebProvider,"В фоне"),("microsoft","Через API")],
    "deepl"=>[(FirefoxDesktopTranslator.DeepLWebProvider,"В фоне"),("deepl","Через API")],
-   "yandex"=>[(FirefoxDesktopTranslator.YandexWebProvider,"В фоне"),("yandex","Через API")],
+   "yandex"=>[("yandex-http","HTTP + резерв"),(FirefoxDesktopTranslator.YandexWebProvider,"В фоне"),("yandex","Через API")],
    _=>Array.Empty<(string,string)>()
   };
 
   string googleMethod=TranslatorService.ServiceGroup(preferences.Provider)=="google"?preferences.Provider:
-   TranslatorService.ServiceGroup(preferences.GoogleMethod)=="google"?preferences.GoogleMethod:FirefoxDesktopTranslator.Provider;
+   TranslatorService.ServiceGroup(preferences.GoogleMethod)=="google"?preferences.GoogleMethod:"google-http";
   string microsoftMethod=TranslatorService.ServiceGroup(preferences.Provider)=="microsoft"?preferences.Provider:
-   TranslatorService.ServiceGroup(preferences.MicrosoftMethod)=="microsoft"?preferences.MicrosoftMethod:FirefoxDesktopTranslator.MicrosoftWebProvider;
+   TranslatorService.ServiceGroup(preferences.MicrosoftMethod)=="microsoft"?preferences.MicrosoftMethod:"microsoft-http";
   string deeplMethod=TranslatorService.ServiceGroup(preferences.Provider)=="deepl"?preferences.Provider:
    TranslatorService.ServiceGroup(preferences.DeepLMethod)=="deepl"?preferences.DeepLMethod:FirefoxDesktopTranslator.DeepLWebProvider;
   string yandexMethod=TranslatorService.ServiceGroup(preferences.Provider)=="yandex"?preferences.Provider:
-   TranslatorService.ServiceGroup(preferences.YandexMethod)=="yandex"?preferences.YandexMethod:FirefoxDesktopTranslator.YandexWebProvider;
+   TranslatorService.ServiceGroup(preferences.YandexMethod)=="yandex"?preferences.YandexMethod:"yandex-http";
   string backgroundBrowser=preferences.BackgroundBrowser;
   string backgroundSpeedMode=preferences.BackgroundSpeedMode is FirefoxDesktopTranslator.SpeedFast or FirefoxDesktopTranslator.SpeedRelease
    ?preferences.BackgroundSpeedMode:FirefoxDesktopTranslator.SpeedNormal;
@@ -535,12 +535,12 @@ public sealed partial class StudioWindow {
   string SelectedProvider()=>MethodForGroup(provider.SelectedValue as string);
 
   provider.ItemsSource=new TranslatorProviderChoice[] {
-   new("google","Google Translate","HTTP, браузер или API",TranslatorIcons.GeometryOf("globe")),
-   new("microsoft","Microsoft Translator","В фоне без ключа (3 стиля) или API",TranslatorIcons.GeometryOf("globe")),
-   new("deepl","DeepL","В фоне без ключа или API",TranslatorIcons.GeometryOf("globe")),
-   new("yandex","Яндекс Переводчик","В фоне без ключа или API",TranslatorIcons.GeometryOf("globe")),
+   new("google","Google Translate","HTTP (~60–150 мс), браузер или API",TranslatorIcons.GeometryOf("globe")),
+   new("microsoft","Microsoft Translator","HTTP (~130–650 мс), в фоне (3 стиля) или API",TranslatorIcons.GeometryOf("globe")),
+   new("deepl","DeepL","API (быстрее всего, :fx бесплатно) или в фоне",TranslatorIcons.GeometryOf("globe")),
+   new("yandex","Яндекс Переводчик","HTTP (~125–380 мс), в фоне или API",TranslatorIcons.GeometryOf("globe")),
    new("cloud-llm","LLM через API","Облачная модель · 7 режимов",TranslatorIcons.GeometryOf("globe")),
-   new("opus","OPUS-MT","Офлайн · русский и английский",TranslatorIcons.GeometryOf("cpu")),
+   new("opus","OPUS-MT","Офлайн · русский и английский (~100–400 мс)",TranslatorIcons.GeometryOf("cpu")),
    new("gemma","TranslateGemma 4B","Офлайн · через Ollama",TranslatorIcons.GeometryOf("cpu")),
    new("local-llm","Локальная LLM","На этом компьютере · 7 режимов",TranslatorIcons.GeometryOf("cpu"))
   };
@@ -575,6 +575,9 @@ public sealed partial class StudioWindow {
   activeConnection.Margin=new(0,8,0,0);pairTab.Children.Add(activeConnection);
   var capabilityCardBody=new StackPanel();
   var capabilitySummaryText=TranslatorSurface.Text("",12,false,"OrbitMuted");
+  var capabilitySpeedText=TranslatorSurface.Text("",12,false,"OrbitText");
+  capabilitySpeedText.Margin=new(0,4,0,0);
+  AutomationProperties.SetName(capabilitySpeedText,"Рекомендация по скорости перевода");
   var capabilityKeyBadge=TranslatorSurface.Text("",12,true,"TranslatorMint");
   capabilityKeyBadge.Margin=new(0,4,0,0);
   var controlCheckRow=new WrapPanel{Margin=new(0,8,0,0)};
@@ -583,6 +586,7 @@ public sealed partial class StudioWindow {
   var controlCheckBtn=TranslatorSurface.ActionButton("play","Контрольный перевод",()=>{},tip:"Проверить ключ API, сеть и защиту от капчи",iconSize:13);
   controlCheckRow.Children.Add(controlCheckBtn);
   capabilityCardBody.Children.Add(capabilitySummaryText);
+  capabilityCardBody.Children.Add(capabilitySpeedText);
   capabilityCardBody.Children.Add(capabilityKeyBadge);
   capabilityCardBody.Children.Add(controlCheckRow);
   capabilityCardBody.Children.Add(controlCheckStatus);
@@ -844,6 +848,17 @@ public sealed partial class StudioWindow {
   AutomationProperties.SetName(methods,"Способ перевода");
   methodFields.Children.Add(methods);
 
+  var speedGuideTitle=TranslatorSurface.Text("",12.5,true,"OrbitAccent");
+  var speedGuideLines=new StackPanel{Margin=new(0,5,0,0)};
+  var speedGuideBody=new StackPanel();
+  speedGuideBody.Children.Add(speedGuideTitle);
+  speedGuideBody.Children.Add(speedGuideLines);
+  var speedGuideCard=new Border{CornerRadius=new(10),BorderThickness=new(1),Padding=new(12,9,12,9),Margin=new(0,0,0,12),Child=speedGuideBody};
+  speedGuideCard.SetResourceReference(Border.BackgroundProperty,"TranslatorWell");
+  speedGuideCard.SetResourceReference(Border.BorderBrushProperty,"OrbitStroke");
+  AutomationProperties.SetName(speedGuideCard,"Рекомендации по скорости способов перевода");
+  connection.Children.Add(speedGuideCard);
+
   var browserCardBody=new StackPanel();
   var browserFields=new Border{CornerRadius=new(12),BorderThickness=new(1),Padding=new(14,10,14,12),Margin=new(0,0,0,12),Child=browserCardBody};
   browserFields.SetResourceReference(Border.BackgroundProperty,"TranslatorWell");
@@ -1089,7 +1104,7 @@ public sealed partial class StudioWindow {
     keyState.Text=error.Message;
    }
   }
-  credentialsBody.Children.Add(TranslatorSurface.Text("В фоновом браузере ключ не нужен. Ориентировочная задержка 1,5–2 с. Проверка ключа может расходовать квоту.",12,false,"OrbitMuted"));
+  credentialsBody.Children.Add(TranslatorSurface.Text("В Google, Microsoft и Яндекс без ключа быстрее всего «HTTP + резерв»; в DeepL API-ключ (:fx бесплатно) быстрее фонового браузера. Проверка ключа может расходовать квоту.",12,false,"OrbitMuted"));
   var verifyKey=Command(keyActions,"Проверить API-ключ",()=>{});
   verifyKey.Click+=async (_,_)=>{
    var current=SelectedProvider();
@@ -1228,6 +1243,15 @@ public sealed partial class StudioWindow {
    testResult.Text="";
    providerHint.Text=background?"":TranslatorService.Hint(selected);
    providerHint.Visibility=string.IsNullOrEmpty(providerHint.Text)?Visibility.Collapsed:Visibility.Visible;
+   var (guideHeading,guideItems)=TranslatorDiagnostics.SpeedGuide(selected);
+   speedGuideTitle.Text="⚡ "+guideHeading;
+   speedGuideLines.Children.Clear();
+   for(int i=0;i<guideItems.Length;i++) {
+    var line=TranslatorSurface.Text(guideItems[i],12,i==0,i==0?"OrbitText":"OrbitMuted");
+    if(i>0)line.Margin=new(0,4,0,0);
+    speedGuideLines.Children.Add(line);
+   }
+   speedGuideCard.Visibility=guideItems.Length>0?Visibility.Visible:Visibility.Collapsed;
    apiKey.Clear();
    RefreshCredential();
    RefreshConnectionStatus();
@@ -1418,6 +1442,9 @@ public sealed partial class StudioWindow {
    };
    var capSnapshot=TranslatorDiagnostics.DescribeCapabilities(preferences with {Provider=SelectedProvider(),CloudEndpoint=cloudEndpoint.Text.Trim()});
    capabilitySummaryText.Text=$"Способы: {string.Join(" · ",capSnapshot.Methods)}\nЯзыки: {capSnapshot.LanguageSupport} · Стили: {(capSnapshot.SupportsStyles?"поддерживаются":"1 вариант")}";
+   string speedSummary=TranslatorDiagnostics.SpeedSummary(SelectedProvider());
+   capabilitySpeedText.Text=string.IsNullOrEmpty(speedSummary)?"":"⚡ Скорость: "+speedSummary;
+   capabilitySpeedText.Visibility=string.IsNullOrEmpty(speedSummary)?Visibility.Collapsed:Visibility.Visible;
    capabilityKeyBadge.Text=!capSnapshot.NeedsApiKey?"✓ API-ключ не требуется":capSnapshot.ApiKeyConfigured?"✓ API-ключ настроен":"⚠ Требуется API-ключ (нажмите «Способ перевода»)";
    capabilityKeyBadge.SetResourceReference(TextBlock.ForegroundProperty,!capSnapshot.NeedsApiKey||capSnapshot.ApiKeyConfigured?"TranslatorMint":"OrbitError");
    RefreshPreview();

@@ -187,10 +187,15 @@ partial class Program {
     GoogleMethod(dialog).SelectedValue="google";Pump();
     Check(removeKey.IsEnabled&&(string)runtimeKey.Invoke(null,new[]{google})==sampleKey,"switching Google methods preserves the stored API key");
     provider.SelectedValue="microsoft";Pump();
-    Check(GoogleMethod(dialog).Items.Count==2&&GoogleMethod(dialog).SelectedValue?.ToString()=="microsoft-web"&&!keyBox.IsVisible&&!removeKey.IsEnabled,
-     "Microsoft defaults to keyless background mode and hides API credentials");
+    Check(GoogleMethod(dialog).Items.Count==3&&GoogleMethod(dialog).SelectedValue?.ToString()=="microsoft-http"&&!keyBox.IsVisible&&!removeKey.IsEnabled,
+     "Microsoft defaults to keyless HTTP mode and hides API credentials");
+    var speedCard=All<Border>(dialog).Single(b=>AutomationProperties.GetName(b)=="Рекомендации по скорости способов перевода");
+    Check(speedCard.IsVisible,"connection dialog shows speed guide for selected service");
     GoogleMethod(dialog).SelectedValue="microsoft";Pump();
     Check(!removeKey.IsEnabled&&keyBox.IsVisible,"saved Google key does not appear under Microsoft API");
+    provider.SelectedValue="yandex";Pump();
+    Check(GoogleMethod(dialog).Items.Count==3&&GoogleMethod(dialog).SelectedValue?.ToString()=="yandex-http"&&!keyBox.IsVisible,
+     "Yandex defaults to keyless HTTP mode with 3 methods");
     provider.SelectedValue="google";Pump();
     GoogleMethod(dialog).SelectedValue="google";Pump();
     Check(removeKey.IsEnabled&&keyBox.Password.Length==0,"returning to Google displays saved status without showing the key");

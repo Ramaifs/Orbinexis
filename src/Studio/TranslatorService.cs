@@ -29,10 +29,12 @@ internal static class TranslatorService {
   (FirefoxDesktopTranslator.Provider,"Google Translate · в фоне"),
   (TranslatorBrowserBridge.Provider,"Google Translate · браузер"),
   ("google","Google Cloud Translation"),
+  ("microsoft-http","Microsoft Translator · HTTP"),
   (FirefoxDesktopTranslator.MicrosoftWebProvider,"Microsoft Translator · в фоне"),
   ("microsoft","Microsoft Translator"),
   (FirefoxDesktopTranslator.DeepLWebProvider,"DeepL · в фоне"),
   ("deepl","DeepL"),
+  ("yandex-http","Яндекс Переводчик · HTTP"),
   (FirefoxDesktopTranslator.YandexWebProvider,"Яндекс Переводчик · в фоне"),
   ("yandex","Яндекс Переводчик"),
   ("cloud-llm","LLM через API"),
@@ -54,11 +56,18 @@ internal static class TranslatorService {
   or FirefoxDesktopTranslator.DeepLWebProvider
   or FirefoxDesktopTranslator.YandexWebProvider;
  internal static bool IsBrowser(string provider)=>provider==TranslatorBrowserBridge.Provider||IsBackground(provider);
+ internal static bool IsDirectHttp(string provider)=>provider is "google-http" or "microsoft-http" or "yandex-http";
+ internal static string FallbackBackgroundProvider(string provider)=>provider switch {
+  "google-http"=>FirefoxDesktopTranslator.Provider,
+  "microsoft-http"=>FirefoxDesktopTranslator.MicrosoftWebProvider,
+  "yandex-http"=>FirefoxDesktopTranslator.YandexWebProvider,
+  _=>null
+ };
  internal static string ServiceGroup(string provider)=>provider switch {
   "google" or "google-http" or FirefoxDesktopTranslator.Provider or TranslatorBrowserBridge.Provider=>"google",
-  "microsoft" or FirefoxDesktopTranslator.MicrosoftWebProvider=>"microsoft",
+  "microsoft" or "microsoft-http" or FirefoxDesktopTranslator.MicrosoftWebProvider=>"microsoft",
   "deepl" or FirefoxDesktopTranslator.DeepLWebProvider=>"deepl",
-  "yandex" or FirefoxDesktopTranslator.YandexWebProvider=>"yandex",
+  "yandex" or "yandex-http" or FirefoxDesktopTranslator.YandexWebProvider=>"yandex",
   _=>provider
  };
  internal static bool HasMethods(string group)=>group is "google" or "microsoft" or "deepl" or "yandex";
@@ -82,20 +91,22 @@ internal static class TranslatorService {
    throw new InvalidOperationException("Вставьте и сохраните API-ключ в Studio → Модули → Переводчик.");
  }
  internal static string Hint(string provider)=>provider switch {
-  "google-http"=>DirectAllowed?"Прямой быстрый HTTP-перевод без API-ключа (~60–120 мс). При сбое сети автоматически используется фоновый браузер.":"Используется фоновый браузер без ключа. Прямой HTTP отключён параметром среды.",
-  "opus"=>"Перевод RU ↔ EN на CPU. Загрузите языковые пакеты в разделе локальных моделей.",
-  "gemma"=>"Локальный перевод через Ollama. Модель освобождается после 90 секунд простоя.",
-  FirefoxDesktopTranslator.Provider=>"Браузер работает на отдельном рабочем столе Windows во временном профиле. Расширение и ключ не требуются. Режим скорости настраивается ниже.",
+  "google-http"=>DirectAllowed?"Быстрее всего по умолчанию (~60–150 мс): прямой HTTP без ключа, пакетный перевод и синонимы. При сбое автоматически используется фоновый браузер.":"Используется фоновый браузер без ключа. Прямой HTTP отключён параметром среды.",
+  "microsoft-http"=>DirectAllowed?"Быстрее всего по умолчанию (~130–650 мс): прямой HTTP без ключа через Edge (пакетный перевод), с автоматическим резервом Bing HTTP и фонового браузера. Для стилей речи выберите «В фоне» или Azure API.":"Используется фоновый браузер без ключа. Прямой HTTP отключён параметром среды.",
+  "yandex-http"=>DirectAllowed?"Быстрее всего по умолчанию (~125–380 мс): прямой HTTP без ключа и капчи через Яндекс Браузер API (пакетный перевод). При сбое или ограничении автоматически используется фоновый браузер.":"Используется фоновый браузер без ключа. Прямой HTTP отключён параметром среды.",
+  "opus"=>"Перевод RU ↔ EN на CPU офлайн (~100–400 мс). Загрузите языковые пакеты в разделе локальных моделей.",
+  "gemma"=>"Локальный перевод через Ollama (~1–4 с). Модель освобождается после 90 секунд простоя.",
+  FirefoxDesktopTranslator.Provider=>"Браузер работает на отдельном рабочем столе Windows во временном профиле. Расширение и ключ не требуются. Для максимальной скорости без ключа лучше «HTTP + резерв».",
   TranslatorBrowserBridge.Provider=>"Перевод вызывается сочетанием клавиш и открывает Google Translate. Ключ не нужен. Текст может сохраниться в истории браузера.",
-  FirefoxDesktopTranslator.MicrosoftWebProvider=>"Открывает Bing Translator в фоновом браузере на отдельном рабочем столе Windows. Временный профиль, расширение и API-ключ не требуются.",
-  FirefoxDesktopTranslator.DeepLWebProvider=>"Открывает веб-версию DeepL в фоновом браузере на отдельном рабочем столе Windows. API-ключ не нужен. Выберите исходный язык для текста.",
-  FirefoxDesktopTranslator.YandexWebProvider=>"Открывает Яндекс Переводчик в фоновом браузере без API-ключа. При частых запросах Яндекс может запросить проверку — в этом случае выберите другой сервис.",
-  "google"=>"Используйте API-ключ проекта Google Cloud с включённым Cloud Translation API.",
-  "microsoft"=>"Для регионального ресурса задайте ORBINEXIS_MICROSOFT_TRANSLATE_REGION.",
-  "deepl"=>"Адрес Free или Pro определяется по ключу. Поддерживаются стили Обычный, Разговорный и Деловой.",
-  "yandex"=>"Используйте ключ сервисного аккаунта. Каталог задаётся в ORBINEXIS_YANDEX_FOLDER_ID.",
-  "cloud-llm"=>"Укажите адрес совместимого Chat Completions API. Поддерживаются все стили и режимы обработки текста.",
-  "local-llm"=>"Укажите адрес API на localhost и имя загруженной модели. Поддерживаются все стили и режимы обработки текста.",
+  FirefoxDesktopTranslator.MicrosoftWebProvider=>"Открывает Bing Translator в фоновом браузере (3 стиля речи без ключа). Для более быстрого обычного перевода используйте «HTTP + резерв» или Azure API.",
+  FirefoxDesktopTranslator.DeepLWebProvider=>"Открывает веб-версию DeepL в фоновом браузере без ключа. Для максимальной скорости и стилей речи используйте DeepL API (есть бесплатный ключ Free :fx до 500 000 симв./мес.).",
+  FirefoxDesktopTranslator.YandexWebProvider=>"Открывает Яндекс Переводчик в фоновом браузере без ключа. Для скорости без капчи используйте «HTTP + резерв» или Yandex Cloud API.",
+  "google"=>"Второй по скорости после HTTP (~150–300 мс) и самый стабильный вариант со своей квотой. Используйте API-ключ проекта Google Cloud с включённым Cloud Translation API.",
+  "microsoft"=>"Второй по скорости после HTTP (~150–350 мс) со стабильными квотами Azure. Для регионального ресурса задайте ORBINEXIS_MICROSOFT_TRANSLATE_REGION.",
+  "deepl"=>"Самый быстрый способ для DeepL (~200–400 мс): адрес Free или Pro определяется по ключу (:fx — бесплатный тариф). Поддерживаются стили Обычный, Разговорный и Деловой.",
+  "yandex"=>"Второй по скорости после HTTP (~150–350 мс) без риска ограничений. Используйте ключ сервисного аккаунта и каталог ORBINEXIS_YANDEX_FOLDER_ID.",
+  "cloud-llm"=>"Укажите адрес совместимого Chat Completions API (~0,8–3 с). Поддерживаются все 7 стилей и режимов обработки текста.",
+  "local-llm"=>"Укажите адрес API на localhost и имя загруженной модели (~1–6 с офлайн). Поддерживаются все 7 стилей и режимов обработки текста.",
   _=>""
  };
  internal static void Validate(TranslatorPreferences settings) {
@@ -138,6 +149,12 @@ internal static class TranslatorService {
    case "google-http":
     if(!DirectAllowed)throw new HttpRequestException("Прямой HTTP отключён параметром среды.");
     return await SendGoogleHttpBatch(texts,from,to,pair,cancel).ConfigureAwait(false);
+   case "microsoft-http":
+    if(!DirectAllowed)throw new HttpRequestException("Прямой HTTP отключён параметром среды.");
+    return await SendMicrosoftHttpBatch(texts,from,to,pair,cancel).ConfigureAwait(false);
+   case "yandex-http":
+    if(!DirectAllowed)throw new HttpRequestException("Прямой HTTP отключён параметром среды.");
+    return await SendYandexHttpBatch(texts,from,to,pair,cancel).ConfigureAwait(false);
    case "google":
     endpoint="https://translation.googleapis.com/language/translate/v2";
     headers["X-Goog-Api-Key"]=(testKey??ApiKey(options));
@@ -187,6 +204,71 @@ internal static class TranslatorService {
   return ParseBatch(options.Provider,body,pair,texts.Length);
  }
  internal static bool DirectAllowed=>Env("ORBINEXIS_GOOGLE_HTTP_AUTHORIZED")!="0";
+ const string EdgeUserAgent="Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36 Edg/131.0.0.0";
+ static async Task<TranslatorResult[]> SendMicrosoftHttpBatch(string[] texts,string from,string to,TranslatorPair pair,CancellationToken cancel) {
+  bool hasHtmlLike=texts.Any(t=>t.Contains('<')&&t.Contains('>'));
+  if(!hasHtmlLike) {
+   try {
+    return await SendEdgeHttpBatch(texts,from,to,pair,cancel).ConfigureAwait(false);
+   }catch(Exception ex)when(!cancel.IsCancellationRequested&&ex is not InvalidDataException) {}
+  }
+  return await SendBingHttpBatch(texts,from,to,pair,cancel).ConfigureAwait(false);
+ }
+ static async Task<TranslatorResult[]> SendEdgeHttpBatch(string[] texts,string from,string to,TranslatorPair pair,CancellationToken cancel) {
+  string endpoint=$"https://edge.microsoft.com/translate/translatetext?to={Uri.EscapeDataString(to)}&isEnterpriseClient=false";
+  if(from!=null)endpoint+="&from="+Uri.EscapeDataString(from);
+  using var request=new HttpRequestMessage(HttpMethod.Post,endpoint) {
+   Content=JsonContent.Create(texts,options:requestJson)
+  };
+  request.Headers.UserAgent.Clear();
+  request.Headers.TryAddWithoutValidation("User-Agent",EdgeUserAgent);
+  using var response=await client.SendAsync(request,cancel).ConfigureAwait(false);
+  CheckStatus(response);
+  var body=JsonNode.Parse(await response.Content.ReadAsStringAsync(cancel).ConfigureAwait(false));
+  return ParseBatch("microsoft-http",body,pair,texts.Length);
+ }
+ static async Task<TranslatorResult[]> SendBingHttpBatch(string[] texts,string from,string to,TranslatorPair pair,CancellationToken cancel) {
+  var results=new TranslatorResult[texts.Length];
+  string fromLang=from??"auto-detect";
+  for(int i=0;i<texts.Length;i++) {
+   TranslatorResult translated=null;
+   for(int attempt=0;attempt<2;attempt++) {
+    var session=await TranslatorSpeech.GetBingSessionAsync(attempt>0,cancel).ConfigureAwait(false);
+    string url=$"https://www.bing.com/ttranslatev3?isVertical=1&IG={Uri.EscapeDataString(session.Ig)}&IID={Uri.EscapeDataString(session.Iid)}.1";
+    using var request=new HttpRequestMessage(HttpMethod.Post,url) {
+     Content=new FormUrlEncodedContent(new Dictionary<string,string> {
+      ["fromLang"]=fromLang,["to"]=to,["text"]=texts[i],["token"]=session.Token,["key"]=session.Key
+     })
+    };
+    request.Headers.TryAddWithoutValidation("Referer","https://www.bing.com/translator");
+    request.Headers.TryAddWithoutValidation("Origin","https://www.bing.com");
+    if(!string.IsNullOrEmpty(session.Cookie))request.Headers.TryAddWithoutValidation("Cookie",session.Cookie);
+    using var response=await client.SendAsync(request,cancel).ConfigureAwait(false);
+    if(response.IsSuccessStatusCode) {
+     var body=JsonNode.Parse(await response.Content.ReadAsStringAsync(cancel).ConfigureAwait(false));
+     if(body is JsonArray) {
+      translated=ParseBatch("microsoft-http",body,pair,1)[0];
+      break;
+     }
+    } else if(attempt==1) {
+     CheckStatus(response);
+    }
+   }
+   results[i]=translated??throw new IOException("Bing HTTP не вернул перевод.");
+  }
+  return results;
+ }
+ static async Task<TranslatorResult[]> SendYandexHttpBatch(string[] texts,string from,string to,TranslatorPair pair,CancellationToken cancel) {
+  string lang=from!=null?$"{from}-{to}":to;
+  string endpoint=$"https://browser.translate.yandex.net/api/v1/tr.json/translate?srv=browser_video_translation&lang={Uri.EscapeDataString(lang)}";
+  using var request=new HttpRequestMessage(HttpMethod.Post,endpoint) {
+   Content=new FormUrlEncodedContent(texts.Select(t=>new KeyValuePair<string,string>("text",t)))
+  };
+  using var response=await client.SendAsync(request,cancel).ConfigureAwait(false);
+  CheckStatus(response);
+  var body=JsonNode.Parse(await response.Content.ReadAsStringAsync(cancel).ConfigureAwait(false));
+  return ParseBatch("yandex-http",body,pair,texts.Length);
+ }
  static async Task<TranslatorResult[]> SendGoogleHttpBatch(string[] texts,string from,string to,TranslatorPair pair,CancellationToken cancel) {
   if(texts.Length==1&&texts[0].Length<=120) {
    try {
@@ -260,9 +342,24 @@ internal static class TranslatorService {
   throw new TranslationError((int)response.StatusCode,delay);
  }
  internal static TranslatorResult[] ParseBatch(string provider,JsonNode body,TranslatorPair pair,int count) {
+  if(provider=="yandex-http") {
+   int code=body?["code"]?.GetValue<int>()??0;
+   if(code!=200)throw new IOException($"Яндекс HTTP вернул код {code}.");
+   var items=body?["text"] as JsonArray;
+   if(items==null||items.Count!=count)throw new IOException("Сервис вернул неверное число переводов.");
+   string langPair=body?["lang"]?.ToString();
+   string detectedSrc=langPair?.Split('-',StringSplitOptions.RemoveEmptyEntries).FirstOrDefault();
+   string original=pair.From??TranslatorLanguages.NormalizeDetected(detectedSrc);
+   if(pair.From==null&&original==pair.To)throw new InvalidDataException("Выберите другой язык перевода.");
+   return items.Select(item=>{
+    string text=item?.GetValue<string>();
+    if(string.IsNullOrWhiteSpace(text)||text.Length>12000)throw new IOException("Сервис не вернул подходящий перевод.");
+    return new TranslatorResult(text.Trim(),original);
+   }).ToArray();
+  }
   var rows=provider switch {
    "google"=>body?["data"]?["translations"] as JsonArray,
-   "microsoft"=>body as JsonArray,
+   "microsoft" or "microsoft-http"=>body as JsonArray,
    "deepl" or "yandex"=>body?["translations"] as JsonArray,
    "google-http"=>body as JsonArray??new JsonArray(body?.DeepClone()),
    _=>new JsonArray(body?.DeepClone())
@@ -271,7 +368,7 @@ internal static class TranslatorService {
   return rows.Select(row=>{
    (string result,string detected)=provider switch {
     "google"=>(WebUtility.HtmlDecode(row?["translatedText"]?.ToString()),row?["detectedSourceLanguage"]?.ToString()),
-    "microsoft"=>(row?["translations"]?.AsArray().FirstOrDefault()?["text"]?.ToString(),row?["detectedLanguage"]?["language"]?.ToString()),
+    "microsoft" or "microsoft-http"=>(row?["translations"]?.AsArray().FirstOrDefault()?["text"]?.ToString(),row?["detectedLanguage"]?["language"]?.ToString()),
     "deepl" or "yandex"=>(row?["text"]?.ToString(),row?[provider=="deepl"?"detected_source_language":"detectedLanguageCode"]?.ToString()),
     "google-http" when row is JsonArray r=>(r.FirstOrDefault()?.GetValue<string>(),r.ElementAtOrDefault(1)?.GetValue<string>()),
     "google-http"=>(row?.GetValue<string>(),null),

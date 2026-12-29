@@ -323,11 +323,32 @@ Check("Stage6.Item34 Provider capability summary and error classification",()=>{
 
 // --- STAGE 7 TESTS ---
 Check("Stage7.Item11 Version sync and practical Help topics in HELP.md",()=>{
- Assert(StudioDistribution.CurrentVersion=="3.3.7","Expected CurrentVersion 3.3.7");
+ Assert(StudioDistribution.CurrentVersion=="3.3.8","Expected CurrentVersion 3.3.8");
  string helpPath=Path.GetFullPath(Path.Combine(AppContext.BaseDirectory,"..","..","..","..","..","docs","HELP.md"));
  string help=File.ReadAllText(helpPath);
- Assert(help.Contains("v3.3.7"),"HELP.md must reference v3.3.7");
- Assert(help.Contains("Как остановить меню")&&help.Contains("Как распознать китайский")&&help.Contains("Как освободить место"),"HELP.md missing required practical topics");
+ Assert(help.Contains("v3.3.8"),"HELP.md must reference v3.3.8");
+ Assert(help.Contains("Как остановить меню")&&help.Contains("Как распознать китайский")&&help.Contains("Как освободить место")&&help.Contains("Какой способ перевода быстрее"),"HELP.md missing required practical topics");
+});
+
+Check("v3.3.8 Microsoft/Yandex HTTP providers, fallback mapping, and speed guidance",()=>{
+ Assert(TranslatorService.IsDirectHttp("google-http")&&TranslatorService.IsDirectHttp("microsoft-http")&&TranslatorService.IsDirectHttp("yandex-http"),"All three HTTP providers must be recognized");
+ Assert(!TranslatorService.IsDirectHttp("deepl")&&!TranslatorService.IsDirectHttp("microsoft-web"),"Non-HTTP providers must not be flagged as direct HTTP");
+ Assert(TranslatorService.FallbackBackgroundProvider("microsoft-http")==FirefoxDesktopTranslator.MicrosoftWebProvider,"microsoft-http fallback must be microsoft-web");
+ Assert(TranslatorService.FallbackBackgroundProvider("yandex-http")==FirefoxDesktopTranslator.YandexWebProvider,"yandex-http fallback must be yandex-web");
+ Assert(TranslatorService.FallbackBackgroundProvider("google-http")==FirefoxDesktopTranslator.Provider,"google-http fallback must be google-firefox");
+ Assert(TranslatorLanguages.SupportsDetection("microsoft-http")&&TranslatorLanguages.SupportsDetection("yandex-http"),"HTTP providers must support language detection");
+ Assert(TranslatorLanguages.ProviderCode("microsoft-http","zh",true)=="zh-Hans","microsoft-http Chinese code must map to zh-Hans");
+ foreach(var prov in new[]{"google-http","microsoft-http","yandex-http","deepl","opus","gemma","cloud-llm","local-llm"}) {
+  var cap=TranslatorDiagnostics.DescribeCapabilities(new TranslatorPreferences{Provider=prov},(_,__)=>false);
+  Assert(cap.Methods.Length>0,"Capabilities must list methods for "+prov);
+  Assert(!string.IsNullOrWhiteSpace(TranslatorDiagnostics.SpeedSummary(prov)),"SpeedSummary missing for "+prov);
+  var (heading,ranking)=TranslatorDiagnostics.SpeedGuide(prov);
+  Assert(!string.IsNullOrWhiteSpace(heading)&&ranking.Length>0,"SpeedGuide missing for "+prov);
+ }
+ var msCap=TranslatorDiagnostics.DescribeCapabilities(new TranslatorPreferences{Provider="microsoft-http"},(_,__)=>false);
+ Assert(msCap.Methods.Contains("HTTP + резерв")&&!msCap.NeedsApiKey,"microsoft-http must be keyless HTTP + reserve");
+ var yaCap=TranslatorDiagnostics.DescribeCapabilities(new TranslatorPreferences{Provider="yandex-http"},(_,__)=>false);
+ Assert(yaCap.Methods.Contains("HTTP + резерв")&&!yaCap.NeedsApiKey,"yandex-http must be keyless HTTP + reserve");
 });
 
 Check("Stage7.Item37 Multi-monitor negative coords, top/left taskbar, and mixed DPI clamping",()=>{

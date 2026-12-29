@@ -30,9 +30,9 @@ internal static class TranslatorDiagnostics {
   string group=TranslatorService.ServiceGroup(prov);
   string[] methods=group switch {
    "google"=>["HTTP + резерв","Фоновый браузер","Мой браузер","Cloud API"],
-   "microsoft"=>["Фоновый браузер (3 стиля)","Cloud API"],
+   "microsoft"=>["HTTP + резерв","Фоновый браузер (3 стиля)","Cloud API"],
    "deepl"=>["Фоновый браузер","DeepL API"],
-   "yandex"=>["Фоновый браузер","Yandex Cloud API"],
+   "yandex"=>["HTTP + резерв","Фоновый браузер","Yandex Cloud API"],
    "opus"=>["Локальный CPU (офлайн)"],
    "gemma"=>["Ollama (офлайн)"],
    "local-llm"=>["Локальный OpenAI-совместимый API"],
@@ -46,6 +46,59 @@ internal static class TranslatorDiagnostics {
   bool styles=TranslatorLanguages.SupportsStyles(prov);
   string langs=prov=="opus"?"RU ↔ EN (2 языка)":$"{supportedCount} языков"+(autoDetect?" · автоопределение":" · ручной исходный язык");
   return new(prov,group,methods,langs,needsKey,hasKey,styles,autoDetect);
+ }
+
+ internal static string SpeedSummary(string providerOrGroup) {
+  string group=TranslatorService.ServiceGroup(providerOrGroup??"google-http");
+  return group switch {
+   "google"=>"1) HTTP + резерв (~60–150 мс, по умолчанию) · 2) API (~150–300 мс, стабильные квоты) · 3) В фоне / браузер",
+   "microsoft"=>"1) HTTP + резерв (~130–650 мс, по умолчанию) · 2) Azure API (~150–350 мс) · 3) В фоне (медленнее, но 3 стиля без ключа)",
+   "yandex"=>"1) HTTP + резерв (~125–380 мс, без капчи, по умолчанию) · 2) Cloud API (~150–350 мс) · 3) В фоне",
+   "deepl"=>"1) DeepL API (~200–400 мс, быстрее всего · есть бесплатный ключ :fx) · 2) В фоне (без ключа, медленнее при старте)",
+   "opus"=>"Локально на CPU (~100–400 мс, без интернета · только RU ↔ EN)",
+   "gemma"=>"Локально через Ollama (~1–4 с, офлайн · зависит от GPU/CPU)",
+   "cloud-llm"=>"Облачный API (~0,8–3 с · медленнее классических, но 7 режимов и контекст)",
+   "local-llm"=>"Локальный сервер (~1–6 с, офлайн · 7 режимов, зависит от модели и GPU)",
+   _=>""
+  };
+ }
+
+ internal static (string Heading,string[] Ranking) SpeedGuide(string providerOrGroup) {
+  string group=TranslatorService.ServiceGroup(providerOrGroup??"google-http");
+  return group switch {
+   "google"=>("Какой способ быстрее для Google Translate",[
+    "1. HTTP + резерв (рекомендуется по умолчанию) — ~60–150 мс, без API-ключа, пакетный перевод и синонимы; при сбое сам переходит на фоновый браузер.",
+    "2. Через API (Google Cloud) — ~150–300 мс, второй по скорости и самый предсказуемый при больших объёмах.",
+    "3. В фоне / В моём браузере — без ключа, но медленнее (~1–3 с на первый запуск браузера)."
+   ]),
+   "microsoft"=>("Какой способ быстрее для Microsoft Translator",[
+    "1. HTTP + резерв (рекомендуется по умолчанию) — ~130–650 мс, без ключа (Edge HTTP + резерв Bing HTTP и фонового браузера), пакетный перевод.",
+    "2. Через API (Azure Translator) — ~150–350 мс, второй по скорости и со стабильными официальными квотами.",
+    "3. В фоне (Bing) — медленнее (~1–3 с при старте браузера), но поддерживает 3 стиля речи без API-ключа."
+   ]),
+   "yandex"=>("Какой способ быстрее для Яндекс Переводчика",[
+    "1. HTTP + резерв (рекомендуется по умолчанию) — ~125–380 мс, без ключа и капчи (пакетный перевод + автоязык), с откатом на фоновый браузер.",
+    "2. Через API (Yandex Cloud) — ~150–350 мс, второй по скорости и без риска ограничений.",
+    "3. В фоне — запасной вариант без ключа (медленнее из-за браузера, при частых запросах возможна проверка доступа)."
+   ]),
+   "deepl"=>("Какой способ быстрее для DeepL",[
+    "1. Через API (быстрее всего для DeepL) — ~200–400 мс, пакетный перевод и стили речи; бесплатный ключ Free (:fx) даёт 500 000 симв./мес.",
+    "2. В фоне — работает без API-ключа, но медленнее из-за запуска фонового браузера (~1–3 с на старт)."
+   ]),
+   "opus"=>("Скорость OPUS-MT",[
+    "• ~100–400 мс полностью офлайн на CPU (только пара RU ↔ EN)."
+   ]),
+   "gemma"=>("Скорость TranslateGemma 4B",[
+    "• ~1–4 с локально через Ollama (зависит от видеокарты/процессора), лучше передаёт контекст."
+   ]),
+   "cloud-llm"=>("Скорость облачных LLM",[
+    "• ~0,8–3 с — медленнее Google/Microsoft/Яндекс HTTP, но лучше для стилей, грамматики и перефразирования."
+   ]),
+   "local-llm"=>("Скорость локальных LLM",[
+    "• ~1–6 с полностью офлайн — скорость зависит от выбранной модели и GPU/CPU, доступны все 7 режимов."
+   ]),
+   _=>("Скорость перевода",Array.Empty<string>())
+  };
  }
 
  static bool HasConfiguredKey(string provider,string endpoint) {

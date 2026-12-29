@@ -31,18 +31,19 @@ internal sealed partial class TranslatorRuntime {
  async Task<TranslatorResult> TranslateOne(string text,TranslatorPair pair,TranslatorTone tone,CancellationToken ct)=>
   (await TranslateMany([text],pair,tone,ct))[0];
 
- FirefoxDesktopTranslator Reserve()=>reserve??=new FirefoxDesktopTranslator(TranslatorBrowser.Resolve(options.BackgroundBrowser,true)?.Executable??"",
-  FirefoxDesktopTranslator.Provider,options.BackgroundSpeedMode,options.BackgroundIdleMinutes);
+ FirefoxDesktopTranslator Reserve(string fallbackProvider)=>reserve??=new FirefoxDesktopTranslator(TranslatorBrowser.Resolve(options.BackgroundBrowser,true)?.Executable??"",
+  fallbackProvider??FirefoxDesktopTranslator.Provider,options.BackgroundSpeedMode,options.BackgroundIdleMinutes);
  async Task<TranslatorResult[]> TranslateMany(string[] texts,TranslatorPair pair,TranslatorTone tone,CancellationToken ct) {
   var browser=firefox;
   bool usedReserve=false;
-  if(options.Provider=="google-http"&&!TranslatorService.DirectAllowed){browser=Reserve();usedReserve=true;}
+  string fallbackProvider=TranslatorService.FallbackBackgroundProvider(options.Provider);
+  if(fallbackProvider!=null&&!TranslatorService.DirectAllowed){browser=Reserve(fallbackProvider);usedReserve=true;}
   if(browser==null&&browserBridge==null) {
    try{return await TranslationEngine.Run(options,texts,pair,tone,ct);}
-   catch(Exception e)when(options.Provider=="google-http"&&!ct.IsCancellationRequested&&
+   catch(Exception e)when(fallbackProvider!=null&&!ct.IsCancellationRequested&&
     e is IOException or System.Net.Http.HttpRequestException or System.Text.Json.JsonException or TaskCanceledException) {
     ct.ThrowIfCancellationRequested();
-    browser=Reserve();
+    browser=Reserve(fallbackProvider);
     usedReserve=true;
    }
   }

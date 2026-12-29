@@ -44,7 +44,8 @@ internal static class TranslatorLanguages {
 
  internal static bool SupportsDetection(string provider) =>
   provider is "google" or "microsoft" or "deepl" or "yandex"
-   or "google-http" or FirefoxDesktopTranslator.Provider or TranslatorBrowserBridge.Provider
+   or "google-http" or "microsoft-http" or "yandex-http"
+   or FirefoxDesktopTranslator.Provider or TranslatorBrowserBridge.Provider
    or FirefoxDesktopTranslator.MicrosoftWebProvider or FirefoxDesktopTranslator.YandexWebProvider;
 
  internal static bool Supports(string provider, string code) => Find(code) != null && (provider!="opus" || code is "en" or "ru");
@@ -127,7 +128,7 @@ internal static class TranslatorLanguages {
  internal static string ProviderCode(string provider, string code, bool target) => (provider, code, target) switch {
   (_, null, _) => null,
   ("google" or "google-http" or FirefoxDesktopTranslator.Provider or TranslatorBrowserBridge.Provider, "zh", _) => "zh-CN",
-  ("microsoft" or FirefoxDesktopTranslator.MicrosoftWebProvider, "zh", _) => "zh-Hans",
+  ("microsoft" or "microsoft-http" or FirefoxDesktopTranslator.MicrosoftWebProvider, "zh", _) => "zh-Hans",
   ("deepl", "en", true) => "EN-US",
   ("deepl", "pt", true) => "PT-BR",
   ("deepl", "zh", true) => "ZH-HANS",

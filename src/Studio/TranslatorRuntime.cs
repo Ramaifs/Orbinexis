@@ -533,8 +533,9 @@ internal sealed partial class TranslatorRuntime : IDisposable {
    result=translations[tone]=translated;
    Present(result,true);
    long svcMs=serviceLatencyMs>0?serviceLatencyMs:elapsedMs;
+   string fallbackLabel=TranslatorService.ServiceGroup(options.Provider) switch {"microsoft"=>"Microsoft","yandex"=>"Яндекс",_=>"Google"};
    string badge=fromCache?$"{provider} · Кэш (<1 мс)":
-    fromFallback?(browserStartupMs>150?$"Google · Браузер (резерв) · старт {browserStartupMs/1000.0:F1} с · сервис {svcMs} мс":$"Google · Браузер (резерв) · {svcMs} мс"):
+    fromFallback?(browserStartupMs>150?$"{fallbackLabel} · Браузер (резерв) · старт {browserStartupMs/1000.0:F1} с · сервис {svcMs} мс":$"{fallbackLabel} · Браузер (резерв) · {svcMs} мс"):
     browserStartupMs>150?$"{provider} · старт браузера {browserStartupMs/1000.0:F1} с · сервис {svcMs} мс":
     svcMs>0?$"{provider} · {svcMs} мс":provider;
    bool saved=TranslationLibrary.IsSavedQuick(input.Text,translated);
