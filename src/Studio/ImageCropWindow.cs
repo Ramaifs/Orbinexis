@@ -365,7 +365,7 @@ internal sealed class ImageCropWindow : Window {
    Title=title,
    Filter="Изображения (*.png;*.jpg;*.jpeg;*.bmp;*.webp)|*.png;*.jpg;*.jpeg;*.bmp;*.webp|Все файлы (*.*)|*.*"
   };
-  if(picker.ShowDialog(owner)!=true||string.IsNullOrWhiteSpace(picker.FileName))return null;
+  if(StudioPathPicker.Pick(picker,owner)!=true||string.IsNullOrWhiteSpace(picker.FileName))return null;
   var cropper=new ImageCropWindow(owner,picker.FileName,title,preferredAspect);
   if(StudioModalHost.Show(owner,cropper)!=true)return null;
   string destPath=System.IO.Path.Combine(StudioPreferences.DefaultRoot,"Backgrounds",destFileName);

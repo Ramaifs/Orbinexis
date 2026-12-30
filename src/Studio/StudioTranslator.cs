@@ -102,7 +102,7 @@ internal readonly record struct TranslatorChord(uint Modifiers,uint Key) {
   uint modifiers=0;
   var parts=(text??"").ToUpperInvariant().Split('+',StringSplitOptions.TrimEntries);
   if(parts.Length<2||!TryParseKeyName(parts[^1],out uint key))
-   throw new InvalidDataException("Сочетание должно содержать Ctrl или Alt и клавишу (A–Z, 0–9, F1–F12, Space и др.).");
+   throw new InvalidDataException("Сочетание должно содержать Ctrl или Alt и клавишу (A-Z, 0-9, F1-F12, Space и др.).");
   foreach(var part in parts[..^1]) {
    uint flag=part switch {"ALT"=>1,"CTRL"=>2,"SHIFT"=>4,_=>0};
    if(flag==0||(modifiers&flag)!=0)throw new InvalidDataException("Допустимы Ctrl, Alt и Shift без повторов.");
@@ -133,7 +133,7 @@ internal readonly record struct TranslatorChord(uint Modifiers,uint Key) {
    chord=new(m,(uint)vk);
    return true;
   }
-  error="Эта клавиша не поддерживается — выберите букву, цифру, F1–F12 или Space.";
+  error="Эта клавиша не поддерживается - выберите букву, цифру, F1-F12 или Space.";
   return false;
  }
 
@@ -153,7 +153,7 @@ public sealed partial class StudioWindow {
   var root=new StackPanel{MaxWidth=1310,Margin=new(12,2,12,10)};
   root.Resources.MergedDictionaries.Add(new ResourceDictionary{Source=new Uri("pack://application:,,,/Studio;component/TranslatorPrototypeTheme.xaml")});
   void SyncModuleTheme() {
-   TranslatorSurface.Apply(root,StudioTheme.IsLight);
+   TranslatorSurface.Apply(root,activeInterfaceMode!="autohotpie"&&StudioTheme.IsLight);
    var p=StudioTheme.Palette;
    if(p!=null) {
     root.Resources["OrbitAccent"]=StudioTheme.Brush(p.Accent);
@@ -168,6 +168,7 @@ public sealed partial class StudioWindow {
     root.Resources["OrbitMuted"]=StudioTheme.Brush(p.Muted);
     root.Resources["OrbitCanvas"]=StudioTheme.Brush(p.Canvas);
     root.Resources["TranslatorWell"]=StudioTheme.Brush(StudioColor.Mix(p.Canvas,p.Surface,.45));
+    AltShellControls.ApplyPalette(root,activeInterfaceMode);
    }
    bool hasAppBg=!string.IsNullOrWhiteSpace(StudioPreferences.Current.BackgroundImage)&&File.Exists(StudioPreferences.Current.BackgroundImage);
    if(hasAppBg)root.Background=Brushes.Transparent;
@@ -479,13 +480,13 @@ public sealed partial class StudioWindow {
      conflict.Text="Сочетание уже назначено другому действию переводчика.";
      conflict.SetResourceReference(TextBlock.ForegroundProperty,"OrbitError");
     } else {
-     conflict.Text="✓ Сочетание свободно — нажмите «Назначить».";
+     conflict.Text="Сочетание свободно - нажмите «Назначить».";
      conflict.SetResourceReference(TextBlock.ForegroundProperty,"TranslatorMint");
     }
    }
 
    captureBox.MouseLeftButtonDown+=(_,_)=>captureBox.Focus();
-   captureBox.GotKeyboardFocus+=(_,_)=>captureSub.Text="Ожидание нажатия… (нажмите Ctrl/Alt + клавиша, Esc — отмена)";
+   captureBox.GotKeyboardFocus+=(_,_)=>captureSub.Text="Ожидание нажатия… (нажмите Ctrl/Alt + клавиша, Esc - отмена)";
    captureBox.LostKeyboardFocus+=(_,_)=>captureSub.Text="Кликните сюда и нажмите комбинацию (например, Ctrl + Q или Alt + F2)";
    captureBox.PreviewKeyDown+=(_,e)=>{
     var k=e.Key==System.Windows.Input.Key.System?e.SystemKey:e.Key;
@@ -727,12 +728,12 @@ public sealed partial class StudioWindow {
   string SelectedProvider()=>MethodForGroup(provider.SelectedValue as string);
 
   provider.ItemsSource=new TranslatorProviderChoice[] {
-   new("google","Google Translate","HTTP (~60–150 мс), браузер или API",TranslatorIcons.GeometryOf("globe")),
-   new("microsoft","Microsoft Translator","HTTP (~115–170 мс, 3 стиля и варианты), в фоне или API",TranslatorIcons.GeometryOf("globe")),
+   new("google","Google Translate","HTTP (~60-150 мс), браузер или API",TranslatorIcons.GeometryOf("globe")),
+   new("microsoft","Microsoft Translator","HTTP (~115-170 мс, 3 стиля и варианты), в фоне или API",TranslatorIcons.GeometryOf("globe")),
    new("deepl","DeepL","API (быстрее всего, :fx бесплатно) или в фоне",TranslatorIcons.GeometryOf("globe")),
-   new("yandex","Яндекс Переводчик","HTTP (~125–380 мс), в фоне или API",TranslatorIcons.GeometryOf("globe")),
+   new("yandex","Яндекс Переводчик","HTTP (~125-380 мс), в фоне или API",TranslatorIcons.GeometryOf("globe")),
    new("cloud-llm","LLM через API","Облачная модель · 7 режимов",TranslatorIcons.GeometryOf("globe")),
-   new("opus","OPUS-MT","Офлайн · русский и английский (~100–400 мс)",TranslatorIcons.GeometryOf("cpu")),
+   new("opus","OPUS-MT","Офлайн · русский и английский (~100-400 мс)",TranslatorIcons.GeometryOf("cpu")),
    new("gemma","TranslateGemma 4B","Офлайн · через Ollama",TranslatorIcons.GeometryOf("cpu")),
    new("local-llm","Локальная LLM","На этом компьютере · 7 режимов",TranslatorIcons.GeometryOf("cpu"))
   };
@@ -777,7 +778,7 @@ public sealed partial class StudioWindow {
    if(!Dispatcher.HasShutdownStarted)_=Dispatcher.BeginInvoke(new Action(()=>{if(downloading==null&&offlinePackages.IsVisible){gemmaReady=found;ModelState();}}));
   };
   removeOpus.Click+=(_,_)=>{
-   if(downloading!=null||MessageBox.Show(this,"Удалить модели OPUS-MT? Окружение Python и настройки останутся.","Удаление моделей",MessageBoxButton.YesNo,MessageBoxImage.Question,MessageBoxResult.No)!=MessageBoxResult.Yes)return;
+   if(downloading!=null||StudioModalHost.Notify(this,"Удалить модели OPUS-MT? Окружение Python и настройки останутся.","Удаление моделей",MessageBoxButton.YesNo,MessageBoxImage.Question,MessageBoxResult.No)!=MessageBoxResult.Yes)return;
    try{
     TranslationModels.RemoveOpus(TranslationModels.Root);
     offlineStatus.Text="Модели OPUS-MT удалены.";ModelState();
@@ -797,7 +798,7 @@ public sealed partial class StudioWindow {
    try {
     progressLabel.Text="Подготовка…";
     Func<string,bool> askManual=installerPath=>Dispatcher.Invoke(()=>
-     MessageBox.Show(this,
+     StudioModalHost.Notify(this,
       "Автоматическая установка Python 3.12 не завершилась.\nЗапустить официальный установщик Python 3.12 в интерактивном режиме?",
       "Установка Python 3.12",MessageBoxButton.YesNo,MessageBoxImage.Question,MessageBoxResult.Yes)==MessageBoxResult.Yes);
     await TranslationModels.Install(id,new Progress<string>(message=>{if(downloading==work)progressLabel.Text=message;}),work.Token,askManual);
@@ -806,7 +807,7 @@ public sealed partial class StudioWindow {
    }catch(OperationCanceledException){progressLabel.Text="Загрузка отменена.";}
    catch(PythonSetupRequiredException e) {
     progressLabel.Text=e.Message;
-    if(MessageBox.Show(this,e.Message+"\n\nОткрыть страницу загрузки Python 3.12 (x64) в браузере?",
+    if(StudioModalHost.Notify(this,e.Message+"\n\nОткрыть страницу загрузки Python 3.12 (x64) в браузере?",
      "Требуется Python 3.12",MessageBoxButton.YesNo,MessageBoxImage.Information,MessageBoxResult.Yes)==MessageBoxResult.Yes) {
      try{using var _=System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(e.DownloadUrl){UseShellExecute=true});}catch{}
     }
@@ -814,7 +815,7 @@ public sealed partial class StudioWindow {
    catch(Exception e){
     progressLabel.Text=id=="gemma"?"Проверьте Ollama: "+e.Message:"Ошибка установки: "+e.Message;
     if(id=="gemma"&&PythonRuntime.FindOllama()==null&&
-       MessageBox.Show(this,"Ollama не найдена на компьютере.\nОткрыть официальную страницу загрузки Ollama для Windows?",
+       StudioModalHost.Notify(this,"Ollama не найдена на компьютере.\nОткрыть официальную страницу загрузки Ollama для Windows?",
         "Требуется Ollama",MessageBoxButton.YesNo,MessageBoxImage.Information,MessageBoxResult.Yes)==MessageBoxResult.Yes) {
      try{using var _=System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(PythonRuntime.OllamaDownloadPageUrl){UseShellExecute=true});}catch{}
     }
@@ -1211,28 +1212,28 @@ public sealed partial class StudioWindow {
    extensionGuideTitle.Text=title;
    string[] steps=family switch {
     "firefox"=>[
-     "Нажмите «Подключить браузер» — откроется about:debugging#/runtime/this-firefox.",
+     "Нажмите «Подключить браузер» - откроется about:debugging#/runtime/this-firefox.",
      "Нажмите «Загрузить временное дополнение…» (Load Temporary Add-on…).",
      "Откройте папку расширения (кнопка выше) и выберите файл manifest.json.",
      "Нажмите на значок расширения Orbinexis на панели Firefox и выберите «Подключить Runtime».",
      "Сохраните настройки, запустите Runtime и нажмите «Проверить подключение»."
     ],
     "edge"=>[
-     "Нажмите «Подключить браузер» — откроется страница edge://extensions.",
+     "Нажмите «Подключить браузер» - откроется страница edge://extensions.",
      "В левом меню Edge включите переключатель «Режим разработчика» (Developer mode).",
      "Нажмите «Загрузить распакованное расширение» и укажите папку BrowserExtension (кнопка «Открыть папку расширения» покажет её).",
      "Нажмите на значок расширения Orbinexis на панели Edge и выберите «Подключить Runtime».",
      "Сохраните настройки, запустите Runtime и нажмите «Проверить подключение»."
     ],
     "chrome"=>[
-     "Нажмите «Подключить браузер» — откроется страница chrome://extensions.",
+     "Нажмите «Подключить браузер» - откроется страница chrome://extensions.",
      "В правом верхнем углу Chrome включите «Режим разработчика» (Developer mode).",
      "Нажмите «Загрузить распакованное расширение» и укажите папку BrowserExtension (кнопка «Открыть папку расширения» покажет её).",
      "Откройте значок расширения Orbinexis в меню расширений Chrome и нажмите «Подключить Runtime».",
      "Сохраните настройки, запустите Runtime и нажмите «Проверить подключение»."
     ],
     "opera"=>[
-     "Нажмите «Подключить браузер» — откроется страница opera://extensions.",
+     "Нажмите «Подключить браузер» - откроется страница opera://extensions.",
      "В правом верхнем углу Opera включите «Режим разработчика» (Developer mode).",
      "Нажмите «Загрузить распакованное расширение» и укажите папку BrowserExtension (кнопка «Открыть папку расширения» покажет её).",
      "Откройте значок расширения Orbinexis на панели расширений Opera и нажмите «Подключить Runtime».",
@@ -1320,7 +1321,7 @@ public sealed partial class StudioWindow {
    const string phrase="Good morning!";
    string activeProvider=SelectedProvider();
    string site=FirefoxDesktopTranslator.SiteName(activeProvider);
-   if(MessageBox.Show(Window.GetWindow(test)??this,$"Отправить тестовую фразу «{phrase}» в {site}?","Проверка перевода",
+   if(StudioModalHost.Notify(Window.GetWindow(test)??this,$"Отправить тестовую фразу «{phrase}» в {site}?","Проверка перевода",
     MessageBoxButton.YesNo,MessageBoxImage.Question,MessageBoxResult.No)!=MessageBoxResult.Yes)return;
    test.IsEnabled=false;
    using var cancellation=new CancellationTokenSource();
@@ -1432,7 +1433,7 @@ public sealed partial class StudioWindow {
     bool ok=state?.Provider==selected&&state.BrowserChoice==choice&&state.Connected&&state.LastError!="site-no-response";
     statusDot.Background=ok?TranslatorSurface.Color("#51C796"):TranslatorSurface.Color("#E5A04B");
     if(choice is not (null or TranslatorBrowser.Legacy)&&browser==null)
-     browserStatus.Text="Нужно расширение. Для этого браузера нет проверенного расширения — выберите Firefox, Chrome, Edge или Opera.";
+     browserStatus.Text="Нужно расширение. Для этого браузера нет проверенного расширения - выберите Firefox, Chrome, Edge или Opera.";
     else if(!runtime.IsRunning)
      browserStatus.Text="Runtime выключен. Сначала сохраните настройки и запустите Runtime.";
     else if(state?.Provider!=selected||state.BrowserChoice!=choice)
@@ -1509,7 +1510,7 @@ public sealed partial class StudioWindow {
    providerHint.Text=background?"":TranslatorService.Hint(selected);
    providerHint.Visibility=string.IsNullOrEmpty(providerHint.Text)?Visibility.Collapsed:Visibility.Visible;
    var (guideHeading,guideItems)=TranslatorDiagnostics.SpeedGuide(selected);
-   speedGuideTitle.Text="⚡ "+guideHeading;
+   speedGuideTitle.Text=guideHeading;
    speedGuideLines.Children.Clear();
    for(int i=0;i<guideItems.Length;i++) {
     var line=TranslatorSurface.Text(guideItems[i],12,i==0,i==0?"OrbitText":"OrbitMuted");
@@ -1592,7 +1593,7 @@ public sealed partial class StudioWindow {
    bool custom=hasImg&&useImage;
    foreach(var tile in tiles){
     bool active=!custom&&current==tile.Theme;
-    tile.Caption.Text=(active?"✓  ":"")+tile.Theme.Name;
+    tile.Caption.Text=tile.Theme.Name;
     tile.Button.SetResourceReference(Control.BorderBrushProperty,active?"OrbitAccent":"OrbitStroke");
     tile.Button.SetResourceReference(Control.BackgroundProperty,active?"OrbitSelection":"TranslatorWell");
     tile.Pattern.Opacity=overlayBgOpacity;
@@ -1620,7 +1621,7 @@ public sealed partial class StudioWindow {
     if(source==null)throw new InvalidDataException("Скопируйте фотографию или файл изображения в буфер обмена.");
    }else{
     var picker=new Microsoft.Win32.OpenFileDialog{Title="Фото для фона плашки",Filter="Изображения|*.png;*.jpg;*.jpeg;*.bmp;*.webp|Все файлы|*.*"};
-    if(picker.ShowDialog(this)!=true)return;
+    if(StudioPathPicker.Pick(picker,this)!=true)return;
     source=ImageCropWindow.LoadImageNoLock(picker.FileName);
    }
    var cropper=new ImageCropWindow(this,source,"Фото на фоне плашки перевода",1.6);
@@ -1802,9 +1803,9 @@ public sealed partial class StudioWindow {
    var capSnapshot=TranslatorDiagnostics.DescribeCapabilities(preferences with {Provider=SelectedProvider(),CloudEndpoint=cloudEndpoint.Text.Trim()});
    capabilitySummaryText.Text=$"Способы: {string.Join(" · ",capSnapshot.Methods)}\nЯзыки: {capSnapshot.LanguageSupport} · Стили: {(capSnapshot.SupportsStyles?"поддерживаются":"1 вариант")}";
    string speedSummary=TranslatorDiagnostics.SpeedSummary(SelectedProvider());
-   capabilitySpeedText.Text=string.IsNullOrEmpty(speedSummary)?"":"⚡ Скорость:\n"+speedSummary;
+   capabilitySpeedText.Text=string.IsNullOrEmpty(speedSummary)?"":"Скорость\n"+speedSummary.Replace('–','-').Replace('—','-');
    capabilitySpeedText.Visibility=string.IsNullOrEmpty(speedSummary)?Visibility.Collapsed:Visibility.Visible;
-   capabilityKeyBadge.Text=!capSnapshot.NeedsApiKey?"✓ API-ключ не требуется":capSnapshot.ApiKeyConfigured?"✓ API-ключ настроен":"⚠ Требуется API-ключ (нажмите «Способ перевода»)";
+   capabilityKeyBadge.Text=!capSnapshot.NeedsApiKey?"API-ключ не требуется":capSnapshot.ApiKeyConfigured?"API-ключ настроен":"Требуется API-ключ (нажмите «Способ перевода»)";
    capabilityKeyBadge.SetResourceReference(TextBlock.ForegroundProperty,!capSnapshot.NeedsApiKey||capSnapshot.ApiKeyConfigured?"TranslatorMint":"OrbitError");
    RefreshPreview();
   }
@@ -1829,11 +1830,11 @@ public sealed partial class StudioWindow {
      res=(await TranslationEngine.Run(checkOpts,["Hello"],new TranslatorPair("en","ru"),TranslatorTone.Neutral,cts.Token))[0];
     }
     string timing=res.FromCache?"из кэша (<1 мс)":res.BrowserStartupMs>0?$"старт {res.BrowserStartupMs/1000.0:F1} с + сервис {res.ServiceLatencyMs} мс":$"{Math.Max(1,sw.ElapsedMilliseconds)} мс";
-    controlCheckStatus.Text=$"✓ Контрольный перевод: «{res.Text}» ({timing})";
+    controlCheckStatus.Text=$"Контрольный перевод: «{res.Text}» ({timing})";
     controlCheckStatus.SetResourceReference(TextBlock.ForegroundProperty,"TranslatorMint");
    } catch(Exception ex) {
     var diag=TranslatorDiagnostics.ClassifyError(ex,checkOpts);
-    controlCheckStatus.Text=$"⚠ {diag.Title}: {diag.Detail}";
+    controlCheckStatus.Text=$"{diag.Title}: {diag.Detail}";
     controlCheckStatus.SetResourceReference(TextBlock.ForegroundProperty,"OrbitError");
    } finally {controlCheckBtn.IsEnabled=true;}
   };
@@ -1974,7 +1975,12 @@ public sealed partial class StudioWindow {
    undo.IsEnabled=false;
    feedback.Text=preferences.Enabled?"Настройки сохранены. Для применения перезапустите Runtime.":"Настройки сохранены. Переводчик выключен.";
   }
-  actions.Children.Add(TranslatorSurface.Button("Сохранить",()=>Guard(SaveModule),true));
+  var moduleSave=TranslatorSurface.Button("Сохранить",()=>Guard(SaveModule),true);
+  if(activeInterfaceMode!="orbinexis") {
+   moduleSave.SetResourceReference(Control.BackgroundProperty,"OrbitAccent");
+   moduleSave.SetResourceReference(Control.ForegroundProperty,"OrbitAccentText");
+  }
+  actions.Children.Add(moduleSave);
   startupTab.Children.Add(TranslatorSurface.Rule());
   startupTab.Children.Add(TranslatorSurface.Text("Runtime",15,true));
   var runtimeActions=new WrapPanel{Margin=new(0,8,0,0)};
@@ -1984,8 +1990,7 @@ public sealed partial class StudioWindow {
    SaveModule();
    var selected=document??WorkspaceDocument.TranslatorProject();
    bool started=runtime.Start(selected,editorExecutable:Environment.ProcessPath,
-    confirmReplacement:()=>MessageBox.Show(this,"Заменить текущую сессию Runtime сессией без радиальных меню?",
-     "Запустить Runtime",MessageBoxButton.YesNo,MessageBoxImage.Question,MessageBoxResult.No)==MessageBoxResult.Yes,
+    confirmReplacement:()=>StudioModalHost.Confirm(this,"Запустить Runtime","Заменить текущую сессию Runtime сессией без радиальных меню?","Заменить","Отмена")==MessageBoxResult.Yes,
     prepareProject:document==null?null:Save,withoutMenus:true);
    feedback.Text=started?"Runtime запущен без радиального меню.":"Запуск отменён.";
   }),iconSize:13));

@@ -60,7 +60,7 @@ public sealed partial class StudioWindow {
   void Try(Action action){try{action();}catch(Exception error){message.Text=error.Message;}}
   Command(controls,"Добавить манифест…",()=>Try(()=>{
    var picker=new OpenFileDialog{Filter="Манифест плагина|*.json"};
-   if(picker.ShowDialog(dialog)!=true)return;
+   if(StudioPathPicker.Pick(picker,dialog)!=true)return;
    if(plugins.Count>=32)throw new InvalidOperationException("Можно добавить до 32 плагинов.");
    if(plugins.Any(p=>string.Equals(p["path"]?.ToString(),picker.FileName,StringComparison.OrdinalIgnoreCase)))throw new InvalidOperationException("Этот файл уже добавлен.");
    var manifest=ReadPlugin(picker.FileName,document.Settings);

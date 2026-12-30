@@ -264,7 +264,7 @@ public sealed partial class ProfileWindow : WorkspaceEditorWindow {
   Mode(appMode,"В выбранных приложениях","Добавьте окна из списка или введите имя программы.");
   commonMode.Click+=(_,_)=>{
    if(handles.Text.Trim()=="ahk_group regApps"){UpdateScope();return;}
-   if(!string.IsNullOrWhiteSpace(handles.Text)&&MessageBox.Show(DialogOwner,"Убрать привязку к приложениям? Дополнительные условия сохранятся.","Общий профиль",MessageBoxButton.YesNo,MessageBoxImage.Question,MessageBoxResult.No)!=MessageBoxResult.Yes)return;
+   if(!string.IsNullOrWhiteSpace(handles.Text)&&StudioModalHost.Notify(DialogOwner,"Убрать привязку к приложениям? Дополнительные условия сохранятся.","Общий профиль",MessageBoxButton.YesNo,MessageBoxImage.Question,MessageBoxResult.No)!=MessageBoxResult.Yes)return;
    handles.Text="ahk_group regApps";
   };
   appMode.Click+=(_,_)=>{

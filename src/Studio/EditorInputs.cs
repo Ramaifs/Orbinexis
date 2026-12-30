@@ -44,8 +44,8 @@ public sealed partial class StudioWindow {
  [DllImport("user32.dll",EntryPoint="MapVirtualKeyW")]static extern uint MapRecordingScanCode(uint code,uint mode);
  void BrowseArgument() {
   if(sectors.SelectedItem is not Sector selected)return;var code=selected.Node["function"]?.ToString();
-  if(code=="openFolder"){var folder=new OpenFolderDialog{Title="Выберите папку"};if(folder.ShowDialog(this)==true){argument.Text=folder.FolderName;EndTextEdit();}}
-  else {var file=new OpenFileDialog{Title="Выберите приложение",Filter="Приложения|*.exe"};if(file.ShowDialog(this)==true){argument.Text=file.FileName;EndTextEdit();}}
+  if(code=="openFolder"){var folder=new OpenFolderDialog{Title="Выберите папку"};if(StudioPathPicker.Pick(folder,this)==true){argument.Text=folder.FolderName;EndTextEdit();}}
+  else {var file=new OpenFileDialog{Title="Выберите приложение",Filter="Приложения|*.exe"};if(StudioPathPicker.Pick(file,this)==true){argument.Text=file.FileName;EndTextEdit();}}
  }
  void ConfigureActionEditor(string code,JsonObject parameters) {
   browseArgument.Visibility=code is "switchApplication" or "launchApplication" or "openFolder"?Visibility.Visible:Visibility.Collapsed;

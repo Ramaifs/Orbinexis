@@ -543,7 +543,8 @@ public sealed partial class StudioWindow {
   var snapshot=ReadRuntimeState();
   RenderRailRuntime(snapshot);
   if(currentPage==StudioPage.Home&&homeRuntimeState!=null){RenderHomeRuntime(snapshot);RefreshHomeResources();}
-  if(currentPage==StudioPage.Settings)RenderSettingsRuntimeCommand(snapshot);
+  if(currentPage==StudioPage.Settings||settingsPage?.IsVisible==true)RenderSettingsRuntimeCommand(snapshot);
+  if(altShellHost?.Content is IAltShellView alt)alt.RefreshRuntimeStatus(snapshot.Running,snapshot.Description,snapshot.ColorKey,snapshot.Profile??"");
   if(launchShortcutValue?.IsVisible==true)RefreshLaunchShortcut();
   if(settingsStartup?.IsVisible==true)RefreshStartupSettings();
  }

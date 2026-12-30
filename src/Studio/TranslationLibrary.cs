@@ -187,7 +187,7 @@ internal static class TranslationLibrary {
   Add(row,"Мои слова",state,()=>{Review();return Task.CompletedTask;});
   Add(row,"Импорт словаря",state,async ()=>{
    var dialog=new OpenFileDialog{Filter="Словари|*.dsl;*.ifo;*.zip;*.mdx"};
-   if(dialog.ShowDialog()!=true)return;
+   if(StudioPathPicker.Pick(dialog)!=true)return;
    state.Text="Индексируем…";
    state.Text=(await Run("import",dialog.FileName,CancellationToken.None)).GetString();
   });
@@ -195,7 +195,7 @@ internal static class TranslationLibrary {
   Add(row,"Колода Anki",state,()=>Export(true));
   async Task Export(bool anki){
    var dialog=new SaveFileDialog{FileName="Orbinexis",Filter=anki?"Anki|*.apkg":"CSV|*.csv"};
-   if(dialog.ShowDialog()!=true)return;
+   if(StudioPathPicker.Pick(dialog)!=true)return;
    var cards=Read();
    if(anki)await Run("anki",new{path=dialog.FileName,cards},CancellationToken.None);
    else {

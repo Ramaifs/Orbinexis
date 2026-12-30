@@ -129,7 +129,7 @@ public sealed partial class StudioWindow {
  void ShowHomeProjectCheck() {
   if(document==null)return;
   var issues=ProfileRules.Conflicts(document.Settings).Concat(ProfileRules.Compatibility(document.Settings)).ToArray();
-  MessageBox.Show(this,issues.Length==0?"Конфликтов и неподдерживаемых команд нет.":string.Join(Environment.NewLine,issues),"Проверка проекта",MessageBoxButton.OK);
+  StudioModalHost.Notify(this,issues.Length==0?"Конфликтов и неподдерживаемых команд нет.":string.Join(Environment.NewLine,issues),"Проверка проекта",MessageBoxButton.OK);
  }
  void SelectHomeSystem(int index) {
   homeSystemPage=Math.Clamp(index,0,2);

@@ -54,8 +54,14 @@ internal sealed class MenuTestPreview : Canvas {
  string SelectionMode=>ProfileRules.ReadSelectionMode(key?["activationMode"]);
  internal event Action<string> StatusChanged;
  internal event Action<JsonObject> MenuChanged;
+ internal event Action<int> SectorSelected;
+ internal event Action<int> SubmenuIndexChanged;
+ internal bool EditorSelectionMode {get;set;}
+ internal int SelectedSectorIndex=>selected;
+ internal void SetSelectedSector(int index){selected=index;Draw();}
 
  internal MenuTestPreview() {
+  Focusable=true;KeyDown+=(_,e)=>{if(Keyboard.Modifiers==ModifierKeys.None)e.Handled=HandleKey(e.Key);};
   ClipToBounds=true;
   Background=StudioTheme.DotGrid();
   System.Windows.Automation.AutomationProperties.SetName(this,"Предпросмотр Runtime");
@@ -116,7 +122,7 @@ internal sealed class MenuTestPreview : Canvas {
   Enumerable.Range(1,Menu["functions"].AsArray().Count-1).FirstOrDefault(Available,-1):-1;
  internal bool HandleKey(Key key) {
   if(key==Key.Back){Back();return true;}
-  if(key==Key.Enter){Choose(selected);return true;}
+  if(key==Key.Enter){if(EditorSelectionMode&&Menu?["functions"]?.AsArray().ElementAtOrDefault(selected)?["function"]?.ToString()!="submenu")SectorSelected?.Invoke(selected);else Choose(selected);return true;}
   double? angle=key switch{Key.Up=>0,Key.Right=>90,Key.Down=>180,Key.Left=>270,_=>null};
   if(angle==null)return false;
   var center=new Point(ActualWidth/2,ActualHeight/2);
@@ -139,20 +145,20 @@ internal sealed class MenuTestPreview : Canvas {
  internal void Back() {
   int parent=BackTarget();if(parent<0)return;
   if(parents.Count>0)parents.Pop();
-  menuIndex=parent;selected=InitialSelection();hoverProgress=0;stageOpenTicks=Environment.TickCount64;StatusChanged?.Invoke("Возврат в родительское меню.");MenuChanged?.Invoke(Menu);Draw();
+  menuIndex=parent;selected=InitialSelection();hoverProgress=0;stageOpenTicks=Environment.TickCount64;StatusChanged?.Invoke("Возврат в родительское меню.");MenuChanged?.Invoke(Menu);SubmenuIndexChanged?.Invoke(menuIndex);Draw();
  }
  void Choose(int index) {
-  if(!Available(index))return;
+  if(index<=0||index>=Menu["functions"].AsArray().Count||(!EditorSelectionMode&&!Available(index)))return;
   var sector=Menu["functions"][index];
   if(sector["function"]?.ToString()=="submenu") {
-   int target=sector["params"]["pieMenuNumber"].GetValue<int>();
+   if(!int.TryParse(sector["params"]?["pieMenuNumber"]?.ToString(),out int target))return;
    if(target<0||target>=key["pieMenus"].AsArray().Count)return;
    if(sector["params"]["isBack"]?.ToString()=="true"){Back();return;}
    if(target==menuIndex)return;
    parents.Push(menuIndex);
-   menuIndex=target;selected=InitialSelection();hoverProgress=0;stageOpenTicks=Environment.TickCount64;StatusChanged?.Invoke("Подменю открыто.");MenuChanged?.Invoke(Menu);Draw();return;
+   menuIndex=target;selected=InitialSelection();hoverProgress=0;stageOpenTicks=Environment.TickCount64;StatusChanged?.Invoke("Подменю открыто.");MenuChanged?.Invoke(Menu);SubmenuIndexChanged?.Invoke(menuIndex);Draw();return;
   }
-  if(simulate){hoverProgress=0;stageOpenTicks=Environment.TickCount64;StatusChanged?.Invoke("Симуляция выбора · "+sector["label"]+" · "+sector["function"]);Draw();}
+  if(simulate){hoverProgress=0;stageOpenTicks=Environment.TickCount64;StatusChanged?.Invoke("Симуляция выбора · "+sector["label"]);Draw();}
  }
  void Draw() {
   Children.Clear();cards.Clear();
@@ -176,16 +182,19 @@ internal sealed class MenuTestPreview : Canvas {
   var layout=new List<(int Index,string Label,Rect Bounds)>();
   for(int index=1;index<functions.Count;index++) {
    var sector=functions[index].AsObject();
-   if(sector["visible"]?.ToString()=="false")continue;
+   if(!EditorSelectionMode&&sector["visible"]?.ToString()=="false")continue;
    string title=sector["label"]?.ToString()??"";
    if(sector["hotkey"]?.ToString() is {Length:>0} shortcut)title+="  ["+shortcut+"]";
    var text=new FormattedText(title,System.Globalization.CultureInfo.CurrentCulture,FlowDirection.LeftToRight,
     new Typeface(font,FontStyles.Normal,FontWeights.Normal,FontStretches.Normal),fontSize,Brushes.White,VisualTreeHelper.GetDpi(this).PixelsPerDip);
-   double iconSize=sector["icon"]?["size"] is JsonValue size&&size.TryGetValue<double>(out double pixels)?pixels:0;
+   double iconSize=sector["icon"]?["size"] is JsonValue size?Phase6Features.Number(size):0;
    double inset=iconSize>0?iconSize+(isModern&&colors.IconBadge?24:18):(isModern&&colors.IconBadge?46:42);
    int ringIndex=Phase6Features.Ring(sector);
    var group=Enumerable.Range(1,functions.Count-1).Where(i=>!multi||Phase6Features.Ring(functions[i])==ringIndex).ToList();
-   layout.Add((index,title,RadialLayout.Card(new Point(),RadialLayout.Angle(group.IndexOf(index),group.Count,Phase6Features.Number(Menu["pieAngle"])),
+   double sectorAngle=sector["fixedAngle"] is JsonValue faVal
+    ?Phase6Features.Number(faVal)
+    :RadialLayout.Angle(group.IndexOf(index),group.Count,Phase6Features.Number(Menu["pieAngle"]));
+   layout.Add((index,title,RadialLayout.Card(new Point(),sectorAngle,
     multi?radii[Math.Clamp(ringIndex,0,radii.Length-1)]:distance,
     Math.Max(168,Math.Ceiling(text.WidthIncludingTrailingWhitespace+inset+16+(MenuVisuals.HasChevron(sector)?24:0))),
     Math.Max(colors.Height,Math.Ceiling(text.Height+16)))));
@@ -222,7 +231,7 @@ internal sealed class MenuTestPreview : Canvas {
   }
   if(BackTarget()>=0) {
    double size=Math.Clamp(hubR,24,34);
-   var back=new Button{Content="←",Width=size,Height=size,FontSize=20,Padding=new Thickness(0),ToolTip="Вернуться на уровень выше"};
+   var back=new Button{Content=KandoShellView.VectorGlyph("M19 12 H5 M11 6 L5 12 L11 18",16),Width=size,Height=size,FontSize=20,Padding=new Thickness(0),ToolTip="Вернуться на уровень выше"};
    System.Windows.Automation.AutomationProperties.SetName(back,"Вернуться на уровень выше");
    back.Click+=(_,_)=>Back();
    SetLeft(back,center.X-size/2);SetTop(back,center.Y-size/2);SetZIndex(back,2);Children.Add(back);
@@ -230,6 +239,19 @@ internal sealed class MenuTestPreview : Canvas {
    MenuVisuals.DrawCenterPieEmblem(this,center,hubR,colors,scale);
   } else if(!isAhp) {
    MenuVisuals.DrawCenterMarker(this,center,colors,scale);
+  }
+  if(EditorSelectionMode) {
+   double hitSize=Math.Max(36,hubR*2);
+   var hubHit=new Border{
+    Width=hitSize,Height=hitSize,CornerRadius=new CornerRadius(hitSize/2),
+    Background=Brushes.Transparent,Cursor=Cursors.Hand,
+    ToolTip=BackTarget()>=0?"Нажмите для выбора свойств меню (двойной клик - назад)":"Свойства меню"
+   };
+   hubHit.MouseLeftButtonDown+=(_,e)=>{
+    if(e.ClickCount==2&&BackTarget()>=0){Back();e.Handled=true;return;}
+    selected=-1;Draw();SectorSelected?.Invoke(-1);e.Handled=true;
+   };
+   SetLeft(hubHit,center.X-hitSize/2);SetTop(hubHit,center.Y-hitSize/2);SetZIndex(hubHit,1);Children.Add(hubHit);
   }
   if(multi)foreach(double ringRadius in radii) {
    double size=2*ringRadius*scale;
@@ -273,15 +295,22 @@ internal sealed class MenuTestPreview : Canvas {
    var content=MenuVisuals.RuntimeContent(sector,p.Label,textHex,iconHex,directory,scale,colors,p.Active);
    content.Opacity=p.Available?1:.4;
    double borderTh=p.Active?(isModern?colors.BorderWidth:1.6)*scale:(colors.CardStyle=="glass"?1.25:1)*scale;
-   var button=new Button{Content=content,Width=p.Rect.Width,Height=p.Rect.Height,IsEnabled=p.Available,
-    FontFamily=font,FontSize=Math.Max(8,fontSize*scale),Padding=new Thickness((isModern?10:12)*scale,0,(isModern?10:12)*scale,0),
+   var button=new Button{Content=content,Width=p.Rect.Width,Height=p.Rect.Height,IsEnabled=EditorSelectionMode||p.Available,
+    FontFamily=font,FontSize=Math.Max(6,fontSize*scale),Padding=new Thickness((isModern?10:12)*scale,0,(isModern?10:12)*scale,0),
     BorderBrush=MenuVisuals.CardBorderBrush(colors,sector,p.Active),BorderThickness=new Thickness(borderTh),
     Background=MenuVisuals.CardSurfaceBrush(colors,sector,p.Active),
     Style=MenuVisuals.CardStyle((int)Math.Round(colors.Radius*scale),sectorAccent),Tag=p.Index};
    System.Windows.Automation.AutomationProperties.SetName(button,sector["label"]?.ToString()??"Сектор");
    int index=p.Index;
-   button.MouseEnter+=(_,_)=>{if(selected==index)return;selected=index;Draw();};
-   button.Click+=(_,_)=>Choose(index);
+   if(EditorSelectionMode) {
+    button.Click+=(_,_)=>{selected=index;Draw();SectorSelected?.Invoke(index);};
+    button.MouseDoubleClick+=(_,e)=>{
+     if(functions[index]?["function"]?.ToString()=="submenu"){Choose(index);e.Handled=true;}
+    };
+   } else {
+    button.MouseEnter+=(_,_)=>{if(selected==index)return;selected=index;Draw();};
+    button.Click+=(_,_)=>Choose(index);
+   }
    SetLeft(button,p.Rect.X);SetTop(button,p.Rect.Y);Children.Add(button);
   }
  }

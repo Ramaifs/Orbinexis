@@ -1107,13 +1107,20 @@ partial class Program {
   Check((string)captionMethod.Invoke(null,["microsoft-web"])=="Microsoft Neural"&&
    (string)captionMethod.Invoke(null,["google-firefox"])=="Google",
    "TranslatorSpeech selects Microsoft Neural for Microsoft and Google for Google");
+  void CheckSpeech(string method,string provider,string text,string language) {
+   using var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(15));
+   try {
+    var task=(Task<byte[]>)speechType.GetMethod(method,members).Invoke(null,[text,language,timeout.Token]);
+    var audio=task.GetAwaiter().GetResult();
+    Check(audio is {Length:>1000},$"live {provider} TTS synthesized valid audio ({audio?.Length} bytes)");
+   } catch(Exception error) when(error is IOException or System.Net.Http.HttpRequestException or OperationCanceledException) {
+    // Keep a failing exit code and still run the independent WPF and OCR checks.
+    Check(false,$"live {provider} TTS: {error.Message}");
+   }
+  }
+  CheckSpeech("SynthesizeGoogleAsync","Google","Hello world","en");
+  CheckSpeech("SynthesizeMicrosoftAsync","Microsoft Neural","Привет мир","ru");
   using var ttsTimeout=new CancellationTokenSource(TimeSpan.FromSeconds(15));
-  var googleTask=(Task<byte[]>)speechType.GetMethod("SynthesizeGoogleAsync",members).Invoke(null,["Hello world","en",ttsTimeout.Token]);
-  byte[] googleMp3=googleTask.GetAwaiter().GetResult();
-  Check(googleMp3!=null&&googleMp3.Length>1000,$"live Google TTS synthesized valid audio ({googleMp3?.Length} bytes)");
-  var msTask=(Task<byte[]>)speechType.GetMethod("SynthesizeMicrosoftAsync",members).Invoke(null,["Привет мир","ru",ttsTimeout.Token]);
-  byte[] msMp3=msTask.GetAwaiter().GetResult();
-  Check(msMp3!=null&&msMp3.Length>1000,$"live Microsoft Neural TTS synthesized valid audio ({msMp3?.Length} bytes)");
   // 4. Generate a crisp test PNG and verify live Windows OCR
   var visual=new DrawingVisual();
   using(var dc=visual.RenderOpen()) {

@@ -9,6 +9,14 @@ using System.Windows.Shapes;
 
 namespace Studio;
 
+internal interface IAltShellView {
+ void RefreshAll();
+ void RefreshRuntimeStatus(bool running,string statusText,string colorKey,string profile);
+ void OpenTranslatorModule();
+ void OpenSettingsView();
+ void DetachSharedControls();
+}
+
 public sealed partial class StudioWindow {
  enum StudioPage { Home, Menus, Profiles, Chains, Templates, Icons, Macros, Diagnostics, Settings, Help, Modules }
 
@@ -40,20 +48,109 @@ public sealed partial class StudioWindow {
  public StudioModalHost ModalHost {get;private set;}
  public string CurrentInterfaceMode=>activeInterfaceMode;
  internal WorkspaceDocument ActiveDocument=>document;
+ internal bool IsDirty=>dirty;
  internal bool IsRuntimeRunning=>runtime.IsRunning;
+ internal (bool Running,string Description,string ColorKey,string Profile) ReadRuntimeSummary() {
+  var s=ReadRuntimeState();
+  return (s.Running,s.Description,s.ColorKey,s.Profile??"");
+ }
  internal void InvokeSave()=>Guard(Save);
  internal void InvokeUndoRedo(bool redo)=>Guard(()=>RestoreHistory(redo));
  internal void InvokeToggleRuntime()=>Guard(ToggleRuntimeFromStudio);
  internal void InvokeRestartRuntime()=>Guard(Run);
  internal void InvokeOpenAppearance()=>Guard(EditAppearance);
+ internal void EditAltMenu(JsonObject key,JsonObject menu)=>Guard(()=>{
+  var choice=MenuNavigator.ForKey(key,key.Parent?.Parent?["name"]?.ToString()??"").First(x=>ReferenceEquals(x.Menu,menu));
+  OpenAppearance(MenuAppearanceWindow.Scope.Menu,0,choice);
+ });
+ internal void EditAltIcon(JsonObject node,int index)=>Guard(()=>ShowIconLibrary(new Sector(node,index)));
+ internal void EditAltProfile(int index)=>Guard(()=>EditProfileAt(index));
+ internal void SelectAltMenu(JsonObject key,int level) {
+  if(key==null||key["pieMenus"]?[level]==menus.Current?.Menu)return;
+  if(!menus.Choices.Any(c=>c.Menu==key["pieMenus"][level]))Load(document,false);
+  menus.Open(key,level);
+ }
+ internal void ImportKandoMenus() {
+  var chooser=new Microsoft.Win32.OpenFileDialog{Title="Импорт меню Kando",Filter="Меню Kando|*.json"};
+  if(KandoImporter.HasDefaultKandoMenus())chooser.InitialDirectory=System.IO.Path.GetDirectoryName(KandoImporter.DefaultKandoMenusPath);
+  if(StudioPathPicker.Pick(chooser,this)!=true)return;
+  try {
+   if(document==null)Load(KandoImporter.CreateProjectFromKando(chooser.FileName,WorkspaceDocument.DefaultProjectsRoot));
+   else {
+    var prepared=(JsonObject)document.Settings.DeepClone();
+    var summary=KandoImporter.ImportIntoSettings(prepared,chooser.FileName);
+    if(summary.MenusImported==0)throw new System.IO.InvalidDataException("В файле нет меню Kando.");
+    SettingsDocument.Parse(prepared.ToJsonString());
+    document.Settings["appProfiles"]=prepared["appProfiles"].DeepClone();
+    Load(document,false);MarkDirty();
+    status.Text=$"Импортировано меню: {summary.MenusImported}.";
+   }
+  }catch(Exception error){StudioModalHost.Notify(this,error.Message,"Не удалось импортировать меню");}
+ }
+ internal void EditAltChains()=>Guard(EditChains);
+ internal void SaveAndRunAlt()=>Guard(Run);
+ internal void OpenAlternateCommands() {
+  var list=new StackPanel{Margin=new Thickness(14)};
+  Action run=null;
+  void Add(string name,Action action) {
+   var button=new Button{Content=name,Margin=new Thickness(2),HorizontalContentAlignment=HorizontalAlignment.Left};
+   button.Click+=(_,_)=>{run=action;ModalHost.CloseTop(true);};list.Children.Add(button);
+  }
+  Add("Редактор",()=>RoutePageToActiveInterface(StudioPage.Menus));
+  Add("Профили",InvokeOpenProfilesModal);
+  Add("Оформление меню",InvokeOpenAppearance);
+  Add("Жесты",()=>RouteLaunchPage(["--gestures"]));
+  Add("Цепочки действий",()=>Guard(EditChains));
+  Add("Модули · Переводчик",InvokeOpenTranslatorFromAlt);
+  Add("Настройки",InvokeOpenSettingsFromAlt);
+  if(ModalHost.ShowElement("Команды",list,400,closeOnBackdropClick:true)==true)run?.Invoke();
+ }
  internal void InvokeOpenTutorial() {
   string hk=document!=null&&SettingsDocument.Array(document.Settings,"appProfiles").FirstOrDefault() is JsonObject p&&SettingsDocument.Array(p,"pieKeys").FirstOrDefault() is JsonObject k
    ?HotkeyText.Display(k["hotkey"]?.ToString()??"^space"):"Ctrl + Space";
   StudioTutorialOverlay.Show(this,hk,()=>OpenOnboardingWizard());
  }
- internal void InvokeOpenSettingsFromAlt(){ApplyInterfaceMode("orbinexis");Navigate(StudioPage.Settings);}
- internal void InvokeOpenTranslatorFromAlt(){ApplyInterfaceMode("orbinexis");Navigate(StudioPage.Modules);}
- internal void InvokeOpenProfilesModal()=>Guard(EditProfiles);
+ internal UIElement AcquireSharedSettingsPage() {
+  var page=BuildSettingsPage();
+  if(ReferenceEquals(secondaryWorkspace.Content,page))secondaryWorkspace.Content=null;
+  if(page is FrameworkElement fe&&fe.Parent is ContentControl cc)cc.Content=null;
+  if(page is FrameworkElement fe2&&fe2.Parent is Decorator dec)dec.Child=null;
+  if(page is FrameworkElement fe3&&fe3.Parent is Panel panel)panel.Children.Remove(fe3);
+  AltShellControls.SettingsLayout(settingsTabs,activeInterfaceMode);
+  RefreshStudioSettings();
+  return page;
+ }
+ internal UIElement BuildTranslatorModuleView()=>BuildModulesPage();
+ internal void InvokeOpenSettingsFromAlt() {
+  if(activeInterfaceMode!="orbinexis"&&altShellHost?.Content is IAltShellView alt){alt.OpenSettingsView();return;}
+  Navigate(StudioPage.Settings);
+ }
+ internal void InvokeOpenTranslatorFromAlt() {
+  if(activeInterfaceMode!="orbinexis"&&altShellHost?.Content is IAltShellView alt){alt.OpenTranslatorModule();return;}
+  Navigate(StudioPage.Modules);
+ }
+ void RoutePageToActiveInterface(StudioPage page) {
+  if(activeInterfaceMode!="orbinexis"&&altShellHost?.Content is IAltShellView alt) {
+   if(page==StudioPage.Modules){alt.OpenTranslatorModule();return;}
+   if(page==StudioPage.Settings){alt.OpenSettingsView();return;}
+   if(page==StudioPage.Macros&&document!=null){
+    var gestures=BuildMacrosPage();
+    if(alt is KandoShellView k)k.OpenGestures(gestures);
+    if(alt is AutoHotPieShellView a)a.OpenGestures(gestures);
+    return;
+   }
+   if(page==StudioPage.Menus){
+    if(alt is KandoShellView k)k.OpenEditor();
+    if(alt is AutoHotPieShellView a)a.OpenEditor();
+   }
+   if(page==StudioPage.Profiles)InvokeOpenProfilesModal();
+   if(page==StudioPage.Chains)Guard(EditChains);
+   if(page==StudioPage.Templates)Guard(EditTemplates);
+   return;
+  }
+  Navigate(page);
+ }
+ internal void InvokeOpenProfilesModal()=>Guard(()=>{EditProfiles();(altShellHost?.Content as IAltShellView)?.RefreshAll();});
  internal void InvokeOpenMenuTest(JsonObject key,JsonObject menu) {
   if(document==null||key==null||menu==null)return;
   StudioModalHost.Show(this,new MenuTestWindow(document.Settings,key,menu,System.IO.Path.GetDirectoryName(document.FilePath),true){Owner=this});
@@ -63,20 +160,28 @@ public sealed partial class StudioWindow {
 
  public void ApplyInterfaceMode(string mode) {
   string target=mode is "kando" or "autohotpie"?mode:"orbinexis";
+  if(target!="orbinexis"&&activeInterfaceMode=="orbinexis")ReleaseWorkspace(true);
+  if(altShellHost?.Content is IAltShellView prevAlt)prevAlt.DetachSharedControls();
   activeInterfaceMode=target;
   try{StudioPreferences.Current.UpdateInterfaceMode(target);}catch{}
   if(orbinexisShellRoot==null||altShellHost==null)return;
   if(target=="orbinexis") {
+   AltShellControls.SettingsLayout(settingsTabs,target);
    altShellHost.Content=null;
    altShellHost.Visibility=Visibility.Collapsed;
    orbinexisShellRoot.Visibility=Visibility.Visible;
    if(document!=null){Load(document,false);}
+   if(currentPage==StudioPage.Settings)secondaryWorkspace.Content=AcquireSharedSettingsPage();
    RefreshStudioSettings();
    return;
   }
+  if(ReferenceEquals(secondaryWorkspace.Content,settingsPage))secondaryWorkspace.Content=null;
   orbinexisShellRoot.Visibility=Visibility.Collapsed;
-  altShellHost.Content=target=="kando"?new KandoShellView(this):new AutoHotPieShellView(this);
+  IAltShellView nextAlt=target=="kando"?new KandoShellView(this):new AutoHotPieShellView(this);
+  altShellHost.Content=nextAlt;
   altShellHost.Visibility=Visibility.Visible;
+  var summary=ReadRuntimeSummary();
+  nextAlt.RefreshRuntimeStatus(summary.Running,summary.Description,summary.ColorKey,summary.Profile);
  }
  Action refreshEditorRail;
  StudioPage currentPage;
@@ -517,6 +622,7 @@ public sealed partial class StudioWindow {
   if(page==StudioPage.Menus)RememberSelectedMenu();
  }
  void ShowPage(StudioPage page,int index=0,string chainId=null) {
+  if(altShellHost?.Content is IAltShellView){RoutePageToActiveInterface(page);return;}
   ReleaseWorkspace(true);
   EndTextEdit();
   if(page!=StudioPage.Menus&&menuVisited)RememberSelectedMenu();
@@ -541,7 +647,7 @@ public sealed partial class StudioWindow {
  }
 
  UIElement BuildSection(StudioPage page) {
-  if(page==StudioPage.Settings)return BuildSettingsPage();
+  if(page==StudioPage.Settings)return AcquireSharedSettingsPage();
   if(page==StudioPage.Macros)return BuildMacrosPage();
   if(page==StudioPage.Home)return BuildHomePage();
   if(page==StudioPage.Modules)return BuildModulesPage();

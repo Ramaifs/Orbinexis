@@ -12,10 +12,11 @@ namespace Studio;
 /// </summary>
 public sealed class StudioHotkeyRecorder : Border {
  readonly Button captureBtn=new(){Padding=new Thickness(14,8,14,8),MinHeight=36,FontWeight=FontWeights.SemiBold};
- readonly CheckBox sequentialToggle=new(){Content="Последовательная запись (по одной клавише)",FontSize=12,Margin=new Thickness(0,6,0,0)};
+ readonly CheckBox sequentialToggle=new(){Content="Запись по одной клавише",FontSize=12,Margin=new Thickness(0,6,0,0)};
  readonly TextBlock hint=new(){FontSize=11.5,TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,4,0,0)};
  readonly List<string> pendingMods=new();
  bool recording;
+ internal bool Recording=>recording;
  string ahkValue="^space";
 
  public event Action<string> HotkeyChanged;
@@ -29,8 +30,9 @@ public sealed class StudioHotkeyRecorder : Border {
   }
  }
 
- public StudioHotkeyRecorder(string initialHotkey="^space",bool showExamples=true) {
-  ahkValue=string.IsNullOrWhiteSpace(initialHotkey)?"^space":ProfileRules.NormalizeHotkey(initialHotkey);
+ public StudioHotkeyRecorder(string initialHotkey="^space",bool showExamples=true):this(initialHotkey,showExamples,false) {}
+ internal StudioHotkeyRecorder(string initialHotkey,bool showExamples,bool optional) {
+  ahkValue=string.IsNullOrWhiteSpace(initialHotkey)?(optional?"":"^space"):ProfileRules.NormalizeHotkey(initialHotkey);
   CornerRadius=new CornerRadius(11);
   BorderThickness=new Thickness(1);
   Padding=new Thickness(12,10,12,10);
@@ -40,10 +42,10 @@ public sealed class StudioHotkeyRecorder : Border {
 
   var stack=new StackPanel();
   var topRow=new DockPanel();
-  var clearBtn=new Button{Content="Сбросить",Padding=new Thickness(10,6,10,6),Margin=new Thickness(8,0,0,0)};
+  var clearBtn=new Button{Content=optional?"Убрать":"Сбросить",Padding=new Thickness(10,6,10,6),Margin=new Thickness(8,0,0,0)};
   clearBtn.Click+=(_,_)=>{
    recording=false;pendingMods.Clear();
-   Hotkey="^space";
+   Hotkey=optional?"":"^space";
    HotkeyChanged?.Invoke(ahkValue);
   };
   DockPanel.SetDock(clearBtn,Dock.Right);
@@ -130,16 +132,16 @@ public sealed class StudioHotkeyRecorder : Border {
  void RefreshText() {
   if(!recording) {
    string disp=string.IsNullOrWhiteSpace(ahkValue)?"Не назначено":HotkeyText.Display(ahkValue);
-   captureBtn.Content=$"⌨  {disp}  (нажмите для записи)";
+   captureBtn.Content=disp;captureBtn.ToolTip="Нажмите для записи сочетания";
    hint.Text=sequentialToggle.IsChecked==true
     ?"Нажимайте клавиши по очереди (например, Ctrl → Shift → K), чтобы Windows не перехватывала системные комбинации."
-    :"Нажмите на кнопку и прожмите нужное сочетание клавиш, или выберите пример выше.";
+    :"Нажмите на сочетание, чтобы изменить его.";
   } else if(sequentialToggle.IsChecked==true) {
    string queued=pendingMods.Count==0?"":string.Join(" + ",pendingMods.Select(m=>m switch{"^"=>"Ctrl","!"=>"Alt","+"=>"Shift","#"=>"Win",_=>m}))+" + ";
-   captureBtn.Content=$"● Запись по очереди: {queued}… (Esc — отмена)";
+   captureBtn.Content=$"Запись: {queued}…";
    hint.Text="Сначала нажмите модификаторы по одному (Ctrl, Alt, Shift), затем основную клавишу.";
   } else {
-   captureBtn.Content="● Нажмите сочетание клавиш… (Esc — отмена)";
+   captureBtn.Content="Нажмите клавиши…";
    hint.Text="Удерживайте модификаторы и нажмите основную клавишу. Esc отменяет запись.";
   }
  }

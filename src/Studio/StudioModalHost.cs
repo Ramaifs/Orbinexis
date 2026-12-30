@@ -103,7 +103,7 @@ public sealed class StudioModalHost {
   var body=new StackPanel{Margin=new Thickness(22,18,22,20)};
   var text=new TextBlock{Text=message,TextWrapping=TextWrapping.Wrap,FontSize=13.5,LineHeight=21};
   text.SetResourceReference(TextBlock.ForegroundProperty,"OrbitText");
-  body.Children.Add(text);
+  body.Children.Add(new ScrollViewer{Content=text,MaxHeight=184,VerticalScrollBarVisibility=ScrollBarVisibility.Auto});
   var footer=new WrapPanel{HorizontalAlignment=HorizontalAlignment.Right,Margin=new Thickness(0,18,0,0)};
   Action<bool?> finish=null;
   var cancelBtn=new Button{Content=cancelLabel,Padding=new Thickness(15,7,15,7),Margin=new Thickness(0,0,8,0),IsCancel=true};
@@ -111,7 +111,7 @@ public sealed class StudioModalHost {
   var okBtn=new Button{Content=confirmLabel,Padding=new Thickness(16,7,16,7),IsDefault=true};
   okBtn.SetResourceReference(FrameworkElement.StyleProperty,"OrbitPrimaryButton");
   if(isDanger) {
-   okBtn.SetResourceReference(Control.BackgroundProperty,"OrbitError");
+   okBtn.Background=StudioTheme.Brush("#A73343");
    okBtn.Foreground=Brushes.White;
   }
   okBtn.Click+=(_,_)=>finish?.Invoke(true);
@@ -120,6 +120,46 @@ public sealed class StudioModalHost {
   body.Children.Add(footer);
   accepted=host.ShowElement(title,body,460,double.NaN,closeOnBackdropClick:true,showHeader:true,bindClose:cb=>finish=cb);
   return accepted==true?MessageBoxResult.Yes:MessageBoxResult.No;
+ }
+
+ internal MessageBoxResult ConfirmProjectChanges() {
+  var body=new StackPanel{Margin=new Thickness(22,18,22,22)};
+  body.Children.Add(new TextBlock{Text="Сохранить изменения проекта?",FontSize=18,FontWeight=FontWeights.SemiBold});
+  var hint=new TextBlock{Text="Если продолжить без сохранения, последние изменения будут потеряны.",TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,8,0,20)};
+  hint.SetResourceReference(TextBlock.ForegroundProperty,"OrbitMuted");
+  body.Children.Add(hint);
+  var actions=new WrapPanel{HorizontalAlignment=HorizontalAlignment.Right};
+  body.Children.Add(actions);
+  var result=MessageBoxResult.Cancel;
+  void Add(string label,MessageBoxResult answer) {
+   var button=new Button{Content=label,Padding=new Thickness(14,7,14,7),Margin=new Thickness(8,0,0,0)};
+   AutomationProperties.SetName(button,label);
+   if(answer==MessageBoxResult.Yes)button.SetResourceReference(FrameworkElement.StyleProperty,"OrbitPrimaryButton");
+   if(answer==MessageBoxResult.No)button.SetResourceReference(Control.ForegroundProperty,"OrbitError");
+   button.Click+=(_,_)=>{result=answer;CloseTop(true);};
+   actions.Children.Add(button);
+  }
+  Add("Не сохранять",MessageBoxResult.No);
+  Add("Отмена",MessageBoxResult.Cancel);
+  Add("Сохранить",MessageBoxResult.Yes);
+  return ShowElement("Несохранённые изменения",body,494)==true?result:MessageBoxResult.Cancel;
+ }
+
+ internal static MessageBoxResult Notify(string message,string title,MessageBoxButton buttons=MessageBoxButton.OK,
+  MessageBoxImage icon=MessageBoxImage.None,MessageBoxResult defaultResult=MessageBoxResult.None)=>
+  Notify(null,message,title,buttons,icon,defaultResult);
+ internal static MessageBoxResult Notify(Window owner,string message,string title,MessageBoxButton buttons=MessageBoxButton.OK,
+  MessageBoxImage icon=MessageBoxImage.None,MessageBoxResult defaultResult=MessageBoxResult.None) {
+  var host=Resolve(owner);
+  if(host==null||!host.owner.IsVisible)return owner==null?MessageBox.Show(message,title,buttons,icon,defaultResult):MessageBox.Show(owner,message,title,buttons,icon,defaultResult);
+  if(buttons==MessageBoxButton.YesNo)return Confirm(host.owner,title,message,"Да","Нет",icon==MessageBoxImage.Warning);
+  var body=new DockPanel{Margin=new Thickness(20)};
+  var close=new Button{Content="Закрыть",HorizontalAlignment=HorizontalAlignment.Right,Margin=new Thickness(0,14,0,0)};
+  close.Click+=(_,_)=>host.CloseTop();
+  DockPanel.SetDock(close,Dock.Bottom);body.Children.Add(close);
+  body.Children.Add(new ScrollViewer{MaxHeight=180,VerticalScrollBarVisibility=ScrollBarVisibility.Auto,Content=new TextBlock{Text=message,TextWrapping=TextWrapping.Wrap}});
+  host.ShowElement(title,body,480,closeOnBackdropClick:true);
+  return MessageBoxResult.OK;
  }
 
  internal bool? ShowElement(string title,UIElement content,double preferredWidth=680,double preferredHeight=double.NaN,
@@ -137,7 +177,7 @@ public sealed class StudioModalHost {
   if(showHeader) {
    var headerDock=new DockPanel{Margin=new Thickness(18,12,12,10)};
    var closeBtn=new Button {
-    Content="✕",MinWidth=30,MinHeight=30,Padding=new Thickness(6,2,6,2),
+    Content=KandoShellView.VectorGlyph("M5 5 L19 19 M19 5 L5 19",15),MinWidth=30,MinHeight=30,Padding=new Thickness(6,2,6,2),
     ToolTip="Закрыть · Esc",VerticalAlignment=VerticalAlignment.Center
    };
    closeBtn.SetResourceReference(FrameworkElement.StyleProperty,"OrbitGhostButton");
@@ -191,6 +231,7 @@ public sealed class StudioModalHost {
    }
   }
 
+  AltShellControls.ApplyPalette(card,owner.CurrentInterfaceMode);
   void ApplySizing() {
    double ownerW=owner.ActualWidth>100?owner.ActualWidth:(!double.IsNaN(owner.Width)&&owner.Width>100?owner.Width:1200);
    double ownerH=owner.ActualHeight>100?owner.ActualHeight:(!double.IsNaN(owner.Height)&&owner.Height>100?owner.Height:760);

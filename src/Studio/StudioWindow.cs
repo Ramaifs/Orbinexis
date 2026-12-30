@@ -108,7 +108,18 @@ public sealed partial class StudioWindow : Window {
   StudioTheme.Changed+=OnStudioThemeChanged;
   Closed+=(_,_)=>StudioTheme.Changed-=OnStudioThemeChanged;
   SourceInitialized+=(_,_)=>((HwndSource)PresentationSource.FromVisual(this)).AddHook(HandleTrayMessage);
-  AddHandler(Keyboard.PreviewKeyDownEvent,new KeyEventHandler((_,e)=>{if(capturingHotkey){CaptureHotkey(e);return;}if(Keyboard.FocusedElement is GestureRouteCanvas&&e.Key is Key.Z or Key.Y)return;if(currentPage==StudioPage.Menus&&HandleEditorKey(e.Key,Keyboard.Modifiers,e.IsRepeat)){e.Handled=true;return;}
+  AddHandler(Keyboard.PreviewKeyDownEvent,new KeyEventHandler((_,e)=>{if(ModalHost.Depth>0)return;
+   if(altShellHost?.Content is IAltShellView alt) {
+    if(Keyboard.Modifiers!=ModifierKeys.Control)return;
+    for(DependencyObject node=Keyboard.FocusedElement as DependencyObject;node is System.Windows.Media.Visual;node=System.Windows.Media.VisualTreeHelper.GetParent(node))
+     if(node is StudioHotkeyRecorder{Recording:true})return;
+    if(e.Key is Key.Z or Key.Y&&Keyboard.FocusedElement is not System.Windows.Controls.Primitives.TextBoxBase) {
+     e.Handled=true;InvokeUndoRedo(e.Key==Key.Y);alt.RefreshAll();
+    } else if(e.Key==Key.S){e.Handled=true;InvokeSave();}
+    else if(e.Key==Key.K){e.Handled=true;OpenAlternateCommands();}
+    return;
+   }
+   if(capturingHotkey){CaptureHotkey(e);return;}if(Keyboard.FocusedElement is GestureRouteCanvas&&e.Key is Key.Z or Key.Y)return;if(currentPage==StudioPage.Menus&&HandleEditorKey(e.Key,Keyboard.Modifiers,e.IsRepeat)){e.Handled=true;return;}
    if((Keyboard.Modifiers&ModifierKeys.Control)==0)return;if(e.Key is Key.Z or Key.Y && (currentPage==StudioPage.Menus||Keyboard.FocusedElement is System.Windows.Controls.Primitives.TextBoxBase))return;if(e.Key==Key.Z){e.Handled=true;Guard(()=>RestoreHistory(false));}if(e.Key==Key.Y){e.Handled=true;Guard(()=>RestoreHistory(true));}if(e.Key==Key.S){e.Handled=true;Guard(Save);}if(e.Key==Key.K){e.Handled=true;Guard(OpenCommandPalette);}}),true);
   windowAction.Changed+=(parameters,error)=>{if(loading||sectors.SelectedItem is not Sector selected)return;invalidArgument=error!=null;if(error!=null){status.Text=error;return;}if(Keyboard.FocusedElement is TextBox focused)PrepareFieldEdit(focused);selected.Node["params"]=parameters;MarkDirty();};
   inspector.AddHandler(UIElement.GotFocusEvent,new RoutedEventHandler((_,e)=>{if(e.OriginalSource is TextBox)BeginTextEdit();}));
@@ -137,7 +148,7 @@ public sealed partial class StudioWindow : Window {
   triggerModeBox.SelectionChanged+=(_,_)=>SyncModernActivation();
   selectionModeBox.SelectionChanged+=(_,_)=>SyncModernActivation();
   action.SelectionChanged+=(_,_)=>{if(!loading&&sectors.SelectedItem is Sector selected&&action.SelectedItem is ActionChoice choice){selected.Node["function"]=choice.Code;if(choice.Code!="submenu"||selected.Node["params"]?["pieMenuNumber"]==null)selected.Node["params"]=ActionParameters.Defaults(choice.Code);SelectSector();UpdateArgument(selected);MarkDirty();}};
-  Closing+=(_,e)=>{if(actionRunning){actionCancellation?.Cancel();e.Cancel=true;return;}try {ReleaseWorkspace(true);if(!ConfirmChanges())e.Cancel=true;else if(menuVisited)RememberSelectedMenu();}catch(Exception error){status.Text=error.Message;e.Cancel=true;}};Closed+=(_,_)=>runtime.Dispose();
+  Closing+=(_,e)=>{if(ModalHost.Depth>0){e.Cancel=true;ModalHost.CloseTop();return;}if(actionRunning){actionCancellation?.Cancel();e.Cancel=true;return;}try {ReleaseWorkspace(true);if(!ConfirmChanges())e.Cancel=true;else if(menuVisited)RememberSelectedMenu();}catch(Exception error){status.Text=error.Message;e.Cancel=true;}};Closed+=(_,_)=>runtime.Dispose();
   status.Text="Откройте пример или импортируйте настройки. Проекты сохраняются рядом с приложением в Projects.";
   if(StudioPreferences.Current.Error!=null)status.Text=StudioPreferences.Current.Error;
  }
@@ -170,18 +181,18 @@ public sealed partial class StudioWindow : Window {
   Guard(()=>RestoreHistory(key==Key.Y));return true;
  }
  void RestoreHistory(bool redo){if(document==null)return;EndTextEdit();var snapshot=redo?history.Redo():history.Undo();if(snapshot==null){status.Text="Нет изменений для "+(redo?"повтора.":"отмены.");return;}int menuIndex=menus.SelectedIndex,sectorIndex=sectors.SelectedIndex;document.Restore(snapshot);Load(document,false);menus.SelectedIndex=Math.Clamp(menuIndex,0,menus.MenuCount-1);sectors.SelectedIndex=Math.Clamp(sectorIndex,0,sectors.Items.Count-1);dirty=document.Envelope.ToJsonString()!=savedState;QueueRecovery();Title="Orbinexis Studio"+(dirty?" *":"");RefreshShellSessionState();status.Text=redo?"Изменение повторено.":"Изменение отменено.";}
- void ExportMenu(){if(menus.Current is not MenuChoice selected)return;var dialog=new SaveFileDialog{Title="Экспорт меню с подменю",Filter="Пакет меню|*.ahpmenu.json",FileName="menu.ahpmenu.json"};if(dialog.ShowDialog(this)!=true)return;WorkspaceDocument.WriteAtomic(dialog.FileName,MenuPackage.ExportMenu(document.Settings,selected.Key,selected.Menu,Path.GetDirectoryName(document.FilePath),MenuVisuals.AssetsRoot));status.Text="Меню экспортировано: "+dialog.FileName;}
- void ImportMenu(){if(menus.Current is not MenuChoice selected)return;var dialog=new OpenFileDialog{Title="Импорт меню",Filter="Пакет меню|*.ahpmenu.json|JSON|*.json"};if(dialog.ShowDialog(this)!=true)return;int imported=0;Edit(_=>imported=MenuPackage.ImportMenu(document.Settings,selected.Key,dialog.FileName,Path.GetDirectoryName(document.FilePath),SettingsDocument.Array(selected.Key,"pieMenus").IndexOf(selected.Menu)));menus.Open(selected.Key,imported);status.Text="Меню, подменю, доступные иконки и цепочки добавлены.";}
- bool ConfirmChanges(){if(!dirty)return true;var answer=MessageBox.Show(this,"Сохранить изменения проекта?","Несохранённые изменения",MessageBoxButton.YesNoCancel,MessageBoxImage.Question);if(answer==MessageBoxResult.Cancel)return false;if(answer==MessageBoxResult.No){ClearRecovery();return true;}try{Save();return true;}catch(Exception error){status.Text=error.Message;return false;}}
- void Import(){if(!ConfirmChanges())return;var dialog=new OpenFileDialog{Title="Импорт копии настроек",Filter="Настройки AutoHotPie|*.json"};if(dialog.ShowDialog(this)==true)Load(WorkspaceDocument.Import(dialog.FileName,WorkspaceDocument.DefaultProjectsRoot));}
- void Open(){if(!ConfirmChanges())return;var dialog=new OpenFileDialog{Title="Открыть проект",Filter="Проект Studio|studio.json|JSON|*.json",InitialDirectory=WorkspaceDocument.DefaultProjectsRoot};if(dialog.ShowDialog(this)==true){var opened=WorkspaceDocument.Open(dialog.FileName);var root=System.IO.Path.GetFullPath(WorkspaceDocument.DefaultProjectsRoot)+System.IO.Path.DirectorySeparatorChar;Load(opened.FilePath.StartsWith(root,StringComparison.OrdinalIgnoreCase)?opened:WorkspaceDocument.Import(dialog.FileName,WorkspaceDocument.DefaultProjectsRoot));}}
+ void ExportMenu(){if(menus.Current is not MenuChoice selected)return;var dialog=new SaveFileDialog{Title="Экспорт меню с подменю",Filter="Пакет меню|*.ahpmenu.json",FileName="menu.ahpmenu.json"};if(StudioPathPicker.Pick(dialog,this)!=true)return;WorkspaceDocument.WriteAtomic(dialog.FileName,MenuPackage.ExportMenu(document.Settings,selected.Key,selected.Menu,Path.GetDirectoryName(document.FilePath),MenuVisuals.AssetsRoot));status.Text="Меню экспортировано: "+dialog.FileName;}
+ void ImportMenu(){if(menus.Current is not MenuChoice selected)return;var dialog=new OpenFileDialog{Title="Импорт меню",Filter="Пакет меню|*.ahpmenu.json|JSON|*.json"};if(StudioPathPicker.Pick(dialog,this)!=true)return;int imported=0;Edit(_=>imported=MenuPackage.ImportMenu(document.Settings,selected.Key,dialog.FileName,Path.GetDirectoryName(document.FilePath),SettingsDocument.Array(selected.Key,"pieMenus").IndexOf(selected.Menu)));menus.Open(selected.Key,imported);status.Text="Меню, подменю, доступные иконки и цепочки добавлены.";}
+ bool ConfirmChanges(){if(!dirty)return true;var answer=ModalHost.ConfirmProjectChanges();if(answer==MessageBoxResult.Cancel)return false;if(answer==MessageBoxResult.No){ClearRecovery();return true;}try{Save();return true;}catch(Exception error){status.Text=error.Message;StudioModalHost.Notify(this,error.Message,"Не удалось сохранить проект");return false;}}
+ void Import(){if(!ConfirmChanges())return;var dialog=new OpenFileDialog{Title="Импорт копии настроек",Filter="Настройки AutoHotPie|*.json"};if(StudioPathPicker.Pick(dialog,this)==true)Load(WorkspaceDocument.Import(dialog.FileName,WorkspaceDocument.DefaultProjectsRoot));}
+ void Open(){if(!ConfirmChanges())return;var dialog=new OpenFileDialog{Title="Открыть проект",Filter="Проект Studio|studio.json|JSON|*.json",InitialDirectory=WorkspaceDocument.DefaultProjectsRoot};if(StudioPathPicker.Pick(dialog,this)==true){var opened=WorkspaceDocument.Open(dialog.FileName);var root=System.IO.Path.GetFullPath(WorkspaceDocument.DefaultProjectsRoot)+System.IO.Path.DirectorySeparatorChar;Load(opened.FilePath.StartsWith(root,StringComparison.OrdinalIgnoreCase)?opened:WorkspaceDocument.Import(dialog.FileName,WorkspaceDocument.DefaultProjectsRoot));}}
  void Example(){if(!ConfirmChanges())return;var path=System.IO.Path.Combine(AppContext.BaseDirectory,"examples","AHPSettings.json");if(!File.Exists(path))throw new FileNotFoundException("Пример не найден рядом с редактором.");Load(WorkspaceDocument.Import(path,WorkspaceDocument.DefaultProjectsRoot));}
  void Load(WorkspaceDocument next,bool resetHistory=true) {
   EndTextEdit();
   if(resetHistory)recoveryTimer?.Stop();
   document=next;
   if(resetHistory){menuVisited=false;scriptApprovals.Clear();sessionHistory.Clear();saveVersionCounter=1;history.Reset(next.Envelope);savedState=next.Envelope.ToJsonString();}
-  LoadAppearance();dirty=false;Title="Orbinexis Studio";
+  LoadAppearance();dirty=!resetHistory&&next.Envelope.ToJsonString()!=savedState;Title="Orbinexis Studio"+(dirty?" *":"");
   var choices=ProjectMenus().ToList();
   loadingProject=true;
   try {menus.SetMenus(choices);if(choices.Count>0)menus.SelectedIndex=0;SelectMenu();}
@@ -189,7 +200,7 @@ public sealed partial class StudioWindow : Window {
   editingToolbar.IsEnabled=true;inspector.IsEnabled=save.IsEnabled=run.IsEnabled=true;project.Text=next.FilePath;RefreshShellSessionState();status.Text="Проект открыт. Исходный JSON сохранён отдельно.";
   if(resetHistory&&StudioPreferences.Load(StudioPreferences.DefaultPath).OnboardingCompleted)
    StudioPreferences.Current.RememberLastProject(next.FilePath);
-  if(resetHistory)OfferRecovery();
+  if(resetHistory){OfferRecovery();(altShellHost?.Content as IAltShellView)?.RefreshAll();}
  }
  void UpdateSelectionModeHint(string tCode,string sCode) {
   string tText=tCode switch{"toggle"=>"1-е нажатие запускает, 2-е выключает.","hold"=>"Отпускание клавиши сразу убирает меню Runtime.",_=>"Одно нажатие открывает меню."};
@@ -256,7 +267,8 @@ public sealed partial class StudioWindow : Window {
   ClearRecovery();
   if(!string.IsNullOrEmpty(savedState)&&document.Envelope.ToJsonString()!=savedState)RecordSessionSnapshot();
   savedState=document.Envelope.ToJsonString();dirty=false;Title="Orbinexis Studio";RefreshShellSessionState();status.Text="Сохранено: "+document.FilePath;}
- void EditProfiles(){if(document==null)throw new InvalidOperationException("Откройте проект.");var dialog=new ProfileWindow(document.Settings,runtime,projectDirectory:System.IO.Path.GetDirectoryName(document.FilePath)){Owner=this};if(StudioModalHost.Show(this,dialog)!=true||!dialog.ChangedFrom(document.Settings))return;dialog.ApplyTo(document.Settings);Load(document,false);MarkDirty();status.Text="Профили изменены. Сохраните проект и перезапустите меню, чтобы применить правила.";}
+ void EditProfiles()=>EditProfileAt(0);
+ void EditProfileAt(int index){if(document==null)throw new InvalidOperationException("Откройте проект.");var dialog=new ProfileWindow(document.Settings,runtime,index,projectDirectory:System.IO.Path.GetDirectoryName(document.FilePath)){Owner=this};if(StudioModalHost.Show(this,dialog)!=true||!dialog.ChangedFrom(document.Settings))return;dialog.ApplyTo(document.Settings);Load(document,false);MarkDirty();status.Text="Профили изменены. Сохраните проект и перезапустите меню, чтобы применить правила.";}
  internal void GuardStartup(string[] args) {
   bool realStudioExe=string.Equals(Path.GetFileName(Environment.ProcessPath),"Studio.exe",StringComparison.OrdinalIgnoreCase);
   int launchNumber=0;
@@ -269,7 +281,8 @@ public sealed partial class StudioWindow : Window {
     if(!Path.GetFullPath(projectFile).StartsWith(WorkspaceDocument.DefaultProjectsRoot+Path.DirectorySeparatorChar,StringComparison.OrdinalIgnoreCase))
      throw new InvalidDataException("Проверьте путь проекта после обновления.");
     OpenFromCommandLine(["--project",projectFile]);
-    Navigate(StudioPage.Home);
+    var mode=StudioPreferences.Load(StudioPreferences.DefaultPath).InterfaceMode;
+    if(mode is "kando" or "autohotpie")ApplyInterfaceMode(mode);else Navigate(StudioPage.Home);
     RefreshRuntimePresentation();
     var state=ReadRuntimeState();
     string keys=!state.Running?"Меню остановлено. Для включения сочетаний нажмите «Запустить Runtime».":
@@ -284,15 +297,23 @@ public sealed partial class StudioWindow : Window {
    Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.ApplicationIdle,new Action(()=>Guard(()=>OpenOnboardingWizard(true))));
    return;
   }
-  if(args is ["--translator-settings"]) {
+  if(args is ["--translator-settings" or "--settings" or "--gestures"]) {
    if(document==null&&StarterProfiles.FindDefaultProjectPath() is string existingTrProj)
     Guard(()=>Load(WorkspaceDocument.Open(existingTrProj)));
-   Guard(()=>Navigate(StudioPage.Modules));
+   var savedPrefs=StudioPreferences.Load(StudioPreferences.DefaultPath);
+   if(savedPrefs.InterfaceMode is "kando" or "autohotpie")ApplyInterfaceMode(savedPrefs.InterfaceMode);
+   Guard(()=>RouteLaunchPage(args));
    if(realStudioExe)_=CheckUpdatesOnSubsequentStartupAsync(launchNumber);
    return;
   }
-  if(args.Length>0)Guard(()=>OpenFromCommandLine(args));
-  else if(realStudioExe) {
+  if(args.Length>0) {
+   Guard(()=>OpenFromCommandLine(args));
+   var savedPrefs=StudioPreferences.Load(StudioPreferences.DefaultPath);
+   if(savedPrefs.InterfaceMode is "kando" or "autohotpie") {
+    ApplyInterfaceMode(savedPrefs.InterfaceMode);
+   }
+   Guard(()=>RouteLaunchPage(args));
+  } else if(realStudioExe) {
    var prefs=StudioPreferences.Load(StudioPreferences.DefaultPath);
    if(!prefs.OnboardingCompleted) {
     Navigate(StudioPage.Home);
@@ -309,22 +330,22 @@ public sealed partial class StudioWindow : Window {
    if(prefs.ShowTutorialOnStartup)
     Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.ApplicationIdle,new Action(()=>Guard(InvokeOpenTutorial)));
   }
-  if(currentPage is not (StudioPage.Settings or StudioPage.Modules or StudioPage.Macros))Navigate(StudioPage.Home);
+  if(activeInterfaceMode=="orbinexis"&&currentPage is not (StudioPage.Settings or StudioPage.Modules or StudioPage.Macros))Navigate(StudioPage.Home);
   if(realStudioExe)_=CheckUpdatesOnSubsequentStartupAsync(launchNumber);
  }
  IntPtr HandleTrayMessage(IntPtr hwnd,int message,IntPtr wParam,IntPtr lParam,ref bool handled) {
   if(OpenSettingsMessage!=0&&message==OpenSettingsMessage) {
    handled=true;
-   Dispatcher.BeginInvoke(new Action(()=>Guard(()=>Navigate(StudioPage.Settings))));
+   Dispatcher.BeginInvoke(new Action(()=>Guard(()=>RoutePageToActiveInterface(StudioPage.Settings))));
   }
   if(OpenGesturesMessage!=0&&message==OpenGesturesMessage) {
    handled=true;
-   Dispatcher.BeginInvoke(new Action(()=>Guard(()=>{macroTabIndex=1;Navigate(StudioPage.Macros);})));
+   Dispatcher.BeginInvoke(new Action(()=>Guard(()=>{macroTabIndex=1;RoutePageToActiveInterface(StudioPage.Macros);})));
   }
   if(OpenTranslatorSettingsMessage!=0&&message==OpenTranslatorSettingsMessage) {
    handled=true;
    if(wParam.ToInt64()!=runtime.Id||!runtime.IsRunningFor(document))return IntPtr.Zero;
-   Dispatcher.BeginInvoke(new Action(()=>Guard(()=>Navigate(StudioPage.Modules))));
+   Dispatcher.BeginInvoke(new Action(()=>Guard(()=>RoutePageToActiveInterface(StudioPage.Modules))));
    return new IntPtr(1);
   }
   return IntPtr.Zero;
@@ -345,9 +366,11 @@ public sealed partial class StudioWindow : Window {
    if(args[2]!="--runtime-pid"||args[4]!="--runtime-dir"||!int.TryParse(args[3],out int pid)||pid<=0)throw new InvalidDataException("Некорректные параметры Runtime.");
    runtime.Attach(document,pid,args[5]);execute.IsChecked=runtime.BuiltinActionsEnabled;status.Text="Проект открыт из трея. Подключено работающее меню, PID "+pid+".";
   }
-  if(openSettings)Navigate(StudioPage.Settings);
-  if(openGestures){macroTabIndex=1;Navigate(StudioPage.Macros);}
-  if(openTranslator)Navigate(StudioPage.Modules);
+ }
+ void RouteLaunchPage(string[] args) {
+  if(args.Contains("--settings"))RoutePageToActiveInterface(StudioPage.Settings);
+  else if(args.Contains("--gestures")){macroTabIndex=1;RoutePageToActiveInterface(StudioPage.Macros);}
+  else if(args.Contains("--translator-settings"))RoutePageToActiveInterface(StudioPage.Modules);
  }
  internal void HandleForwardedActivation(string[] args) {
   if(WindowState==WindowState.Minimized)WindowState=WindowState.Normal;
@@ -355,9 +378,9 @@ public sealed partial class StudioWindow : Window {
   Activate();
   Topmost=true;Topmost=false;Focus();
   if(args==null||args.Length==0)return;
-  if(args.Contains("--translator-settings")){Guard(()=>Navigate(StudioPage.Modules));return;}
-  if(args.Contains("--gestures")){Guard(()=>{macroTabIndex=1;Navigate(StudioPage.Macros);});return;}
-  if(args.Contains("--settings")){Guard(()=>Navigate(StudioPage.Settings));return;}
+  if(args.Contains("--translator-settings")){Guard(()=>RoutePageToActiveInterface(StudioPage.Modules));return;}
+  if(args.Contains("--gestures")){Guard(()=>{macroTabIndex=1;RoutePageToActiveInterface(StudioPage.Macros);});return;}
+  if(args.Contains("--settings")){Guard(()=>RoutePageToActiveInterface(StudioPage.Settings));return;}
   if(args.Contains("--onboarding")){Guard(()=>OpenOnboardingWizard(false));return;}
   if(args.Length>=2&&args[0]=="--project") {
    string requested=Path.GetFullPath(args[1]);
@@ -372,12 +395,11 @@ public sealed partial class StudioWindow : Window {
  }
  void Run(){
   bool started=runtime.Start(document,execute.IsChecked==true,Environment.ProcessPath,scriptApprovals,
-   ()=>MessageBox.Show(this,"Остановить работающий Runtime и запустить версию из этой сборки Studio с текущим проектом?",
-    "Заменить Runtime?",MessageBoxButton.YesNo,MessageBoxImage.Question,MessageBoxResult.No)==MessageBoxResult.Yes,
+   ()=>StudioModalHost.Confirm(this,"Заменить Runtime?","Остановить работающий Runtime и запустить версию из этой сборки Studio с текущим проектом?","Заменить","Отмена")==MessageBoxResult.Yes,
    prepareProject:Save);
   if(!started){status.Text="Запуск отменён.";return;}
   status.Text="Меню запущено, PID "+runtime.Id+". "+(mode.SelectedItem is ModeChoice choice&&choice.Code==4?"Нажмите и отпустите горячую клавишу; выбор — щелчком, отмена — Esc.":"Способ выбора задан в настройках меню.")+(execute.IsChecked==true?" Встроенные команды включены; скрипты требуют разрешения конкретного файла.":" Команды отключены.");
-  Close();
+  if(altShellHost?.Content is IAltShellView)RefreshRuntimePresentation();else Close();
  }
  sealed record SectorDrag(JsonObject Menu,int Index);
  sealed record ModeChoice(int Code,string Name);

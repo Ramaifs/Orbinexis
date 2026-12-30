@@ -916,7 +916,7 @@ internal sealed class TranslatorImageWindow : Window {
    Filter="Изображения (*.png;*.jpg;*.jpeg;*.webp;*.bmp;*.gif)|*.png;*.jpg;*.jpeg;*.webp;*.bmp;*.gif|Все файлы (*.*)|*.*",
    CheckFileExists=true
   };
-  if(dialog.ShowDialog(this)==true)LoadFromFile(dialog.FileName);
+  if(StudioPathPicker.Pick(dialog,this)==true)LoadFromFile(dialog.FileName);
  }
 
  internal void LoadFromFile(string path) {
@@ -952,7 +952,7 @@ internal sealed class TranslatorImageWindow : Window {
    Filter="PNG изображение (*.png)|*.png|JPEG изображение (*.jpg)|*.jpg",
    FileName="translated-image.png"
   };
-  if(dialog.ShowDialog(this)==true) {
+  if(StudioPathPicker.Pick(dialog,this)==true) {
    try{File.WriteAllBytes(dialog.FileName,translatedImageBytes);}catch(IOException){}
   }
  }

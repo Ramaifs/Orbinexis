@@ -133,7 +133,7 @@ public sealed partial class StudioWindow {
      hint.Text=$"{title} · {items.Count} · {size:F2} МиБ";
      var rows=items.Take(8).Select(i=>$"{i.Label} · {i.Modified.ToLocalTime():g} · {i.Bytes/1048576d:F2} МиБ");
      var details=string.Join("\n",rows)+(items.Count>8?$"\nЕщё · {items.Count-8}":"");
-     if(!IsVisible||MessageBox.Show(this,$"{root}\n\n{details}\n\nУдалить {items.Count} папок и освободить {size:F2} МиБ?",
+     if(!IsVisible||StudioModalHost.Notify(this,$"{root}\n\n{details}\n\nУдалить {items.Count} папок и освободить {size:F2} МиБ?",
       title,MessageBoxButton.YesNo,MessageBoxImage.Question,MessageBoxResult.No)!=MessageBoxResult.Yes)return;
      config=runtime.ConfigurationPath;
      long bytes=await Task.Run(()=>StudioStorage.Remove(root,installers,config,items));

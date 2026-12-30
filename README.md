@@ -8,7 +8,7 @@
 
 <p>
   <a href="https://github.com/Ramaifs/Orbinexis/releases/latest">
-    <img src="https://img.shields.io/badge/Release-v3.3.9-8B78E6?style=for-the-badge&logo=github" alt="Release v3.3.9" />
+    <img src="https://img.shields.io/badge/Release-v3.5.5-8B78E6?style=for-the-badge&logo=github" alt="Release v3.5.5" />
   </a>
   <img src="https://img.shields.io/badge/Windows-10%20%7C%2011%20x64-0078D6?style=for-the-badge&logo=windows11&logoColor=white" alt="Windows 10 / 11" />
   <img src="https://img.shields.io/badge/.NET-10.0%20WPF-512BD4?style=for-the-badge&logo=dotnet&logoColor=white" alt=".NET 10 WPF" />
@@ -58,7 +58,18 @@ Orbinexis Studio объединяет визуальный конструкто�
 
 ---
 
-## 🆕 Что нового в v3.3.8
+## 🆕 Что нового в v3.5.5
+
+Полный список изменений доступен в [описании релиза v3.5.5](docs/RELEASE-v3.5.5.md) (предыдущие релизы — [v3.5.0](docs/RELEASE-v3.5.0.md), [v3.4.0](docs/RELEASE-v3.4.0.md), [v3.3.9](docs/RELEASE-v3.3.9.md)).
+
+- **Обновлённые интерфейсы Kando Style и AutoHotPie Classic** — точная раскладка по эталонам, живой предпросмотр `MenuTestPreview`, раздельный инспектор меню/сектора, плавающий док и корзина в Kando Style, классическая таблица, перестановка секторов и настройка геометрии/цветов в AutoHotPie Classic.
+- **Строгая изоляция трёх оболочек** — разделы **Модули · Переводчик**, **Настройки** и **Жесты** открываются прямо внутри выбранного интерфейса без возврата в Orbinexis Studio и без изменения `studio.json`.
+- **Единое окно и встроенные диалоги** — подтверждение «Несохранённые изменения» (`Не сохранять` / `Отмена` / `Сохранить`) и выбор файлов/папок (`StudioPathPicker`) работают внутри `StudioModalHost` поверх размытого фона.
+- **Плавный 3D-туториал** — 10 отдельных 60 FPS векторных сцен без мерцания и обрезки на компактных окнах (`900×640`).
+
+---
+
+## 🆕 Из v3.3.8
 
 Полный список изменений доступен в [описании релиза v3.3.8](docs/RELEASE-v3.3.8.md) (предыдущее крупное обновление — [v3.3.7](docs/RELEASE-v3.3.7.md)).
 
@@ -271,11 +282,11 @@ Orbinexis Studio поставляется с 6 продуманными цвет
 
 Скачайте последний релиз со страницы [GitHub Releases](https://github.com/Ramaifs/Orbinexis/releases/latest).
 
-1. **Установщик (`OrbinexisStudio-v3.3.8-Setup.exe`)** - рекомендуется для повседневной работы.\
+1. **Установщик (`OrbinexisStudio-v3.5.5-Setup.exe`)** - рекомендуется для повседневной работы.\
    Компактное тёмное окно установки и обновления с прогресс-баром, проверкой CRC каждого файла и автоматическим откатом при ошибках замены. Сохраняет `Settings\` и `Projects\` и возвращает вас к прежнему проекту.
-2. **Портативный архив (`OrbinexisStudio-v3.3.8-Portable.zip`)** - распакуйте в любую папку и запустите `Studio.exe`.\
+2. **Портативный архив (`OrbinexisStudio-v3.5.5-Portable.zip`)** - распакуйте в любую папку и запустите `Studio.exe`.\
    Содержит стартовые нейтральные меню и уведомляет о выходе новых версий ссылкой на GitHub.
-3. **Чистая портативная сборка (`OrbinexisStudio-v3.3.8-Clean-Portable.zip`)** - без предустановленных профилей.\
+3. **Чистая портативная сборка (`OrbinexisStudio-v3.5.5-Clean-Portable.zip`)** - без предустановленных профилей.\
    При первом запуске откроется мастер первоначальной настройки, где можно создать своё меню с нуля или использовать только модуль переводчика.
 
 ---

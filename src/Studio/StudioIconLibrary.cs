@@ -102,7 +102,7 @@ public sealed partial class StudioWindow {
   void OpenTarget(){
    if(pickerTarget.SelectedIndex<0)return;
    var t=targetList[pickerTarget.SelectedIndex];
-   if(embedded)ReleaseWorkspace(true);else dialog.Close();
+   if(embedded)ReleaseWorkspace(true);else StudioModalHost.Close(dialog,false);
    Navigate(StudioPage.Menus);menus.Open(t.Menu.Key,SettingsDocument.Array(t.Menu.Key,"pieMenus").IndexOf(t.Menu.Menu));sectors.SelectedIndex=t.Index;
   }
   var tags=new TextBox();var size=new TextBox{Text=sector.Node["icon"]?["size"]?.ToString()??"24"};
@@ -229,7 +229,7 @@ public sealed partial class StudioWindow {
    var missing=IconRecovery.FindMissing(document.Settings,projectDirectory,MenuVisuals.AssetsRoot);
    if(missing.Count==0){message.Text="Потерянных иконок не найдено.";return;}
    var folderPicker=new OpenFolderDialog{Title="Выберите папку для поиска потерянных иконок"};
-   if(folderPicker.ShowDialog(this)!=true)return;
+   if(StudioPathPicker.Pick(folderPicker,this)!=true)return;
    var candidates=IconRecovery.MatchInFolder(missing,folderPicker.FolderName);
    var dlg=CatalogWindow("Восстановление иконок из папки",700,560);
    StudioTheme.Apply(dlg);
@@ -332,7 +332,7 @@ public sealed partial class StudioWindow {
       usesCount++;
       int sectorIndex=si;var targetKey=menu.Key;
       var jumpBtn=Command(usesHost,$"{menu.Name} / {sec["label"]}",()=>{
-       if(embedded)ReleaseWorkspace(true);else dialog.Close();
+       if(embedded)ReleaseWorkspace(true);else StudioModalHost.Close(dialog,false);
        Navigate(StudioPage.Menus);menus.Open(targetKey,menuIndex);sectors.SelectedIndex=sectorIndex;
       });
       var useRow=new DockPanel();
@@ -389,7 +389,7 @@ public sealed partial class StudioWindow {
   void Attempt(Action operation){try{operation();message.Text="";}catch(Exception error){message.Text=error.Message;}}
   Command(commands,"Импортировать…",()=>Attempt(()=>{
    var picker=new OpenFileDialog{Filter="Иконки и приложения|*.png;*.ico;*.svg;*.exe;*.dll"};
-   if(picker.ShowDialog(embedded?this:dialog)!=true)return;
+   if(StudioPathPicker.Pick(picker,embedded?this:dialog)!=true)return;
    string imported=IconImport.Copy(picker.FileName,projectIcons);
    Scan();filter.Text="";favorites.IsChecked=false;category.SelectedItem=Legacy;Refresh(imported);
    tags.Text=Path.GetFileNameWithoutExtension(picker.FileName);

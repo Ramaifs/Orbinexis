@@ -152,7 +152,7 @@ public sealed partial class StudioWindow {
   var ifaceInner=new StackPanel();
   ifaceInner.Children.Add(new TextBlock{Text="Интерфейс приложения и обучение",FontSize=14,FontWeight=FontWeights.SemiBold});
   var ifaceSub=new TextBlock{
-   Text="Переключайте стиль редактора мгновенно — все три интерфейса работают с одним и тем же проектом studio.json.",
+   Text="Переключайте стиль редактора мгновенно - все три интерфейса работают с одним и тем же проектом studio.json.",
    FontSize=12,TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,2,0,10)
   };
   ifaceSub.SetResourceReference(TextBlock.ForegroundProperty,"OrbitMuted");
@@ -171,25 +171,9 @@ public sealed partial class StudioWindow {
   };
   ifaceInner.Children.Add(settingsInterfaceMode);
   var ifaceBtns=new WrapPanel();
-  var openTutBtn=Command(ifaceBtns,"🎓 Визуальный туториал (3D)",InvokeOpenTutorial);
+  var openTutBtn=Command(ifaceBtns,"Визуальный туториал (3D)",InvokeOpenTutorial);
   AutomationProperties.SetName(openTutBtn,"Открыть визуальный туториал из настроек");
-  var importKandoBtn=Command(ifaceBtns,"⬇ Импорт меню из Kando…",()=>{
-   string path=KandoImporter.HasDefaultKandoMenus()?KandoImporter.DefaultKandoMenusPath:null;
-   if(path==null) {
-    var dlg=new Microsoft.Win32.OpenFileDialog{Title="Выберите Kando menus.json",Filter="Kando menus.json|*.json"};
-    if(dlg.ShowDialog(this)!=true)return;
-    path=dlg.FileName;
-   }
-   if(document==null) {
-    var importedDoc=KandoImporter.CreateProjectFromKando(path,WorkspaceDocument.DefaultProjectsRoot);
-    Load(importedDoc);
-    status.Text="Создан новый проект из Kando menus.json.";
-   } else {
-    var res=KandoImporter.ImportIntoSettings(document.Settings,path);
-    Load(document,false);MarkDirty();
-    status.Text=$"Импортировано из Kando: меню — {res.MenusImported}, элементов — {res.ItemsImported}.";
-   }
-  });
+  var importKandoBtn=Command(ifaceBtns,"Импорт меню из Kando…",ImportKandoMenus);
   AutomationProperties.SetName(importKandoBtn,"Импортировать меню из Kando");
   ifaceInner.Children.Add(ifaceBtns);
   var ifaceCard=Card(ifaceInner,"OrbitControl");
@@ -585,8 +569,8 @@ public sealed partial class StudioWindow {
    settingsOptTrIdleReadout.Text=$"{idleMinutes:0.#} мин";
    settingsOptTrIdlePanel.Visibility=speedMode==FirefoxDesktopTranslator.SpeedNormal?Visibility.Visible:Visibility.Collapsed;
    settingsOptTrSpeedHint.Text=speedMode switch {
-    FirefoxDesktopTranslator.SpeedFast=>"Браузер остаётся открытым на отдельном рабочем столе, пока работает Runtime — быстрый ответ, но выше расход памяти.",
-    FirefoxDesktopTranslator.SpeedRelease=>"Не рекомендуется: браузер закрывается сразу после каждого перевода — минимум ОЗУ, но каждый запуск будет заметно медленнее.",
+    FirefoxDesktopTranslator.SpeedFast=>"Браузер остаётся открытым на отдельном рабочем столе, пока работает Runtime - быстрый ответ, но выше расход памяти.",
+    FirefoxDesktopTranslator.SpeedRelease=>"Не рекомендуется: браузер закрывается сразу после каждого перевода - минимум ОЗУ, но каждый запуск будет заметно медленнее.",
     _=>$"Браузер открывается на отдельном рабочем столе при переводе и закрывается через {idleMinutes:0.#} мин бездействия."
    };
    settingsOptTrAuto.IsChecked=tr.Automatic;

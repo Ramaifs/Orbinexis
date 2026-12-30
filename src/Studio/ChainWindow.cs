@@ -94,7 +94,7 @@ public sealed partial class ChainWindow : WorkspaceEditorWindow {
   perform.Margin=new Thickness(4,0,8,0);perform.VerticalAlignment=VerticalAlignment.Center;tests.Children.Add(perform);
   var liveLogBtn=Button(tests,"Журнал работающего меню",()=>{if(liveRuntime?.ConfigurationPath==null)throw new InvalidOperationException("Откройте Studio из трея работающего меню.");viewLive=true;poll.Start();ReadTestLog();});
   liveLogBtn.SetResourceReference(StyleProperty,"OrbitGhostButton");
-  var saveLogBtn=Button(tests,"Сохранить журнал…",()=>{var picker=new Microsoft.Win32.SaveFileDialog{Filter="Журнал JSON|*.json",FileName="chain-log.json"};if(picker.ShowDialog(DialogOwner)==true)File.WriteAllText(picker.FileName,lastLog);});
+  var saveLogBtn=Button(tests,"Сохранить журнал…",()=>{var picker=new Microsoft.Win32.SaveFileDialog{Filter="Журнал JSON|*.json",FileName="chain-log.json"};if(StudioPathPicker.Pick(picker,DialogOwner)==true)File.WriteAllText(picker.FileName,lastLog);});
   saveLogBtn.SetResourceReference(StyleProperty,"OrbitGhostButton");
   status.VerticalAlignment=VerticalAlignment.Center;status.Margin=new Thickness(8,0,0,0);status.FontSize=12;
   status.SetResourceReference(TextBlock.ForegroundProperty,"OrbitMuted");
@@ -357,7 +357,7 @@ public sealed partial class ChainWindow : WorkspaceEditorWindow {
    if(report.HasExternalEffects) {
     string actionsSummary=string.Join("\n• ",report.ExternalActions);
     string targetDesc=string.IsNullOrWhiteSpace(report.TargetProcessName)?"Текущее активное окно":$"{report.TargetProcessName} ({report.TargetWindowTitle})";
-    var answer=MessageBox.Show(DialogOwner,
+    var answer=StudioModalHost.Notify(DialogOwner,
      $"Цепочка «{report.MacroName}» выполнит действия с внешним эффектом:\n• {actionsSummary}\n\nЦелевое окно: {targetDesc}\nПри смене активного окна во время выполнения воспроизведение будет автоматически остановлено.\n\nПродолжить?",
      "Подтверждение выполнения цепочки",MessageBoxButton.YesNo,MessageBoxImage.Warning,MessageBoxResult.No);
     if(answer!=MessageBoxResult.Yes){status.Text="Выполнение отменено пользователем.";return;}

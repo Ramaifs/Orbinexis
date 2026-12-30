@@ -279,7 +279,7 @@ public sealed partial class StudioWindow {
   checkLiveClipBtn.Click+=(_,_)=>{
    string raw=text.Text??"";
    if(!SnippetPreview.UsesClipboard(raw))return;
-   if(MessageBox.Show(embedded?this:dialog,
+   if(StudioModalHost.Notify(embedded?this:dialog,
       "Прочитать текущее содержимое системного буфера обмена для предпросмотра подстановки?\nДанные останутся только на экране и не будут изменены.",
       "Подтверждение чтения буфера обмена",MessageBoxButton.YesNo,MessageBoxImage.Question,MessageBoxResult.No)!=MessageBoxResult.Yes)
     return;
@@ -386,7 +386,7 @@ public sealed partial class StudioWindow {
   }
   deleteButton=Command(footer,"Удалить выбранный",()=>Edit(()=>{
    if(selected==null)return;
-   if(MessageBox.Show(embedded?this:dialog,$"Удалить шаблон «{selected["name"]}» из черновика проекта?",
+   if(StudioModalHost.Notify(embedded?this:dialog,$"Удалить шаблон «{selected["name"]}» из черновика проекта?",
     "Удаление шаблона",MessageBoxButton.YesNo,MessageBoxImage.Question,MessageBoxResult.No)!=MessageBoxResult.Yes)return;
    values.Remove(selected);ApplyLibrary();Refresh(values.FirstOrDefault());
   }));

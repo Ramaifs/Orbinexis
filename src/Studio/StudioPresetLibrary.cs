@@ -135,7 +135,7 @@ public sealed partial class StudioWindow {
   var importFileBtn=new Button{Content="Импортировать пакет (.ahpprofile.json)…",Padding=new Thickness(12,6,12,6)};
   importFileBtn.Click+=(_,_)=>Guard(()=>{
    var picker=new OpenFileDialog{Filter="Пакет профиля AutoHotPie|*.ahpprofile.json"};
-   if(picker.ShowDialog(this)!=true)return;
+   if(StudioPathPicker.Pick(picker,this)!=true)return;
    string dir=Path.GetDirectoryName(document.FilePath);
    EndTextEdit();
    MenuPackage.ImportProfile(document.Settings,picker.FileName,dir);

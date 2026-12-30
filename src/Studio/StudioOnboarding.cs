@@ -107,7 +107,7 @@ public sealed partial class StudioWindow {
    string projectPath=document?.FilePath;
    string summary=$"Версия {update.CurrentVersion} → {update.LatestVersion} · {new FileInfo(installerExe).Length/1048576d:F1} МиБ\n"+
     $"Проект · {projectPath??"не открыт"}\n\nStudio сохранит изменения перед закрытием. Активное меню будет остановлено после проверки пакета. После обновления его можно запустить на Главной.";
-   if(MessageBox.Show(this,summary,"Установить обновление?",MessageBoxButton.YesNo,MessageBoxImage.Question,MessageBoxResult.No)!=MessageBoxResult.Yes) {
+   if(StudioModalHost.Notify(this,summary,"Установить обновление?",MessageBoxButton.YesNo,MessageBoxImage.Question,MessageBoxResult.No)!=MessageBoxResult.Yes) {
     if(feedbackText!=null)feedbackText.Text="Установка отменена. Studio продолжает работу.";
     return;
    }
@@ -596,7 +596,7 @@ public sealed partial class StudioWindow {
    AutomationProperties.SetName(pickFileBtn,"Выбрать JSON-файл для импорта");
    pickFileBtn.Click+=(_,_)=>{
     var picker=new OpenFileDialog{Title="Выберите файл настроек",Filter="Настройки JSON|*.json"};
-    if(picker.ShowDialog(this)==true) {
+    if(StudioPathPicker.Pick(picker,this)==true) {
      importedJsonPath=picker.FileName;
      importRadio.IsChecked=true;
      profileChoice="import";
@@ -617,7 +617,7 @@ public sealed partial class StudioWindow {
    AutomationProperties.SetName(pickKandoBtn,"Выбрать Kando menus.json");
    pickKandoBtn.Click+=(_,_)=>{
     var picker=new OpenFileDialog{Title="Выберите Kando menus.json",Filter="Kando menus.json|*.json"};
-    if(picker.ShowDialog(this)==true) {
+    if(StudioPathPicker.Pick(picker,this)==true) {
      importedJsonPath=picker.FileName;
      kandoRadio.IsChecked=true;
      profileChoice="kando";

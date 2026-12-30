@@ -93,7 +93,7 @@ public sealed partial class StudioWindow {
   var deleteRecording=Command(detailHead,"Удалить запись",()=> {
    if(macroList.SelectedItem is not MacroEntry entry)return;
    if(AutomationModel.Actions(document.Settings).Any(n=>n["function"]?.ToString()=="chain"&&n["params"]?["chainId"]?.ToString()==entry.Id))throw new InvalidOperationException("Сначала снимите назначения этой записи.");
-   if(MessageBox.Show(this,$"Удалить запись «{entry.Name}» из проекта?","Макросы",MessageBoxButton.YesNo,MessageBoxImage.Question,MessageBoxResult.No)!=MessageBoxResult.Yes)return;
+   if(StudioModalHost.Notify(this,$"Удалить запись «{entry.Name}» из проекта?","Макросы",MessageBoxButton.YesNo,MessageBoxImage.Question,MessageBoxResult.No)!=MessageBoxResult.Yes)return;
    EndTextEdit();AutomationModel.Chains(document.Settings).Remove(entry.Value);MarkDirty();Navigate(StudioPage.Macros);
   });deleteRecording.Content=WorkspaceGlyphs.Icon("Удалить",16,"#FA939F");deleteRecording.ToolTip="Удалить запись";deleteRecording.SetResourceReference(StyleProperty,"OrbitGhostButton");DockPanel.SetDock(deleteRecording,Dock.Right);detailHead.Children.Add(selectedMacroTitle);
   var captions=new DockPanel{Margin=new Thickness(0,10,0,0)};macroDetail.Children.Add(captions);
@@ -232,7 +232,7 @@ public sealed partial class StudioWindow {
   topFields.Children.Add(new TextBlock{Text="Кнопка и параметры распознавания общие для жестов меню.",TextWrapping=TextWrapping.Wrap,FontSize=11.5,Margin=new Thickness(0,10,0,10),Foreground=StudioTheme.Brush(StudioTheme.Palette.Muted)});
   var tryRuntime=Command(topFields,"Проверить в Runtime  →",()=>{
    if(key?["studioGestures"]?["enabled"]?.GetValue<bool>()!=true){status.Text="Сначала включите распознавание жестов.";return;}
-   if(MessageBox.Show(this,"Сохранить проект и запустить Runtime для проверки жестов? Назначенные действия могут выполняться.","Проверка жестов",MessageBoxButton.YesNo,MessageBoxImage.Question,MessageBoxResult.No)==MessageBoxResult.Yes)Run();
+   if(StudioModalHost.Notify(this,"Сохранить проект и запустить Runtime для проверки жестов? Назначенные действия могут выполняться.","Проверка жестов",MessageBoxButton.YesNo,MessageBoxImage.Question,MessageBoxResult.No)==MessageBoxResult.Yes)Run();
   });tryRuntime.IsEnabled=available;
 
   // Two-column Gesture Workspace: Left = bindings list, Right = canvas + 8-way compass + trainer
@@ -655,7 +655,7 @@ public sealed partial class StudioWindow {
   var summary=MacroSafety.Analyze(selected.Value,fg.Title,fg.ProcessName);
   string effects=summary.ExternalActions.Count==0?"Только внутренние шаги без внешнего ввода.":"• "+string.Join("\n• ",summary.ExternalActions);
   string targetDesc=string.IsNullOrWhiteSpace(summary.TargetProcessName)?"Активное окно после сворачивания Studio":$"{summary.TargetProcessName} ({summary.TargetWindowTitle})";
-  if(MessageBox.Show(this,
+  if(StudioModalHost.Notify(this,
      $"Выполнить макрос «{summary.MacroName}» ({summary.TotalSteps} шагов)?\n\nДействия с внешним эффектом:\n{effects}\n\nЦелевое окно: {targetDesc}\nЕсли активное окно сменится во время воспроизведения, выполнение будет автоматически остановлено.",
      "Подтверждение запуска макроса",MessageBoxButton.YesNo,MessageBoxImage.Warning,MessageBoxResult.No)!=MessageBoxResult.Yes)
    return;

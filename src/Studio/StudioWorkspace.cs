@@ -1430,7 +1430,7 @@ public sealed partial class StudioWindow {
    var picker=new Microsoft.Win32.OpenFileDialog{Filter="Иконки PNG|*.png"};
    string projIcons=System.IO.Path.Combine(System.IO.Path.GetDirectoryName(document.FilePath),"resources","icons");
    if(System.IO.Directory.Exists(projIcons))picker.InitialDirectory=projIcons;
-   if(picker.ShowDialog(this)==true) {
+   if(StudioPathPicker.Pick(picker,this)==true) {
     iconPathBox.Text=IconImport.Copy(picker.FileName,projIcons);
    }
   });

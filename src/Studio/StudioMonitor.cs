@@ -194,7 +194,7 @@ public sealed partial class StudioWindow {
     Filter="Отчёт JSON (*.json)|*.json",
     FileName=$"orbinexis-diagnostics-{DateTime.Now:yyyyMMdd-HHmmss}.json"
    };
-   if(picker.ShowDialog(embedded?this:dialog)!=true)return;
+   if(StudioPathPicker.Pick(picker,embedded?this:dialog)!=true)return;
    var snap=new DiagnosticsSnapshot(
     DateTime.UtcNow,
     StudioDistribution.CurrentVersion,

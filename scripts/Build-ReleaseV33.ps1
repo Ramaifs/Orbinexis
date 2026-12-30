@@ -1,8 +1,8 @@
 ﻿param(
     [string]$SourcePackage = "dist\OrbinexisStudio-V3.1-Translation",
-    [string]$ReleaseOutput = "dist\Release-v3.5.0",
+    [string]$ReleaseOutput = "dist\Release-v3.5.5",
     [string]$PersonalInstallDir = "D:\Programs\Orbinexis Studio",
-    [string]$Version = "3.5.0",
+    [string]$Version = "3.5.5",
     [string]$RepoUrl = "https://github.com/Ramaifs/Orbinexis",
     [switch]$SkipInstall
 )
@@ -12,10 +12,10 @@ $root = Resolve-Path (Join-Path $PSScriptRoot "..")
 Set-Location $root
 
 $srcPkg = Resolve-Path $SourcePackage
-$buildRoot = Join-Path $root "build\release-v350"
+$buildRoot = Join-Path $root "build\release-v355"
 $studioPub = Join-Path $buildRoot "studio-publish"
 $baseTree = Join-Path $buildRoot "base-tree"
-$stagingDir = Join-Path $root "build\installer-staging-v350"
+$stagingDir = Join-Path $root "build\installer-staging-v355"
 $releaseDir = Join-Path $root $ReleaseOutput
 
 if (Test-Path $buildRoot) { Remove-Item $buildRoot -Recurse -Force }
@@ -204,21 +204,16 @@ $starterEnvelopeText = ([ordered]@{ schemaVersion = 1; settings = $starterObj })
 $readmeText = @"
 Orbinexis Studio v$Version
 
-Быстрый старт:
-1. Запустите Studio.exe (или Open-Studio.cmd).
-2. При первом запуске откроется мастер первоначальной настройки (4 шага):
-   - выбор темы и акцентного цвета Studio;
-   - выбор стартовых примеров меню («Быстрые действия» и «Навигация и медиа»), чистого профиля или импорта вашего JSON;
-   - включение встроенного переводчика (Ctrl + E - текст, Ctrl + Shift + Y - экран/игры, Ctrl + Shift + E - картинки, Ctrl + Y - озвучка);
-   - настройка автозапуска Runtime.
-3. Нажмите «Запустить меню» в правом верхнем углу Studio, чтобы активировать радиальные меню и горячие клавиши переводчика.
+Быстрый старт
+1. Запустите Studio.exe.
+2. Выберите интерфейс, тему, стартовые меню, переводчик и параметры запуска.
+3. Проверьте меню в редакторе и запустите Runtime для работы в других приложениях.
 
 Что нового в v$Version
-- Восстановление черновиков при повторном открытии проекта и защита от перезаписи внешних изменений.
-- В настройках оптимизации можно очистить старые сессии Runtime и загруженные установщики.
-- На Главной «Разделы» открывают страницы. В «Закреплённых командах» можно оставить от нуля до четырёх действий. Для перемещения используйте Alt + ↑ или Alt + ↓.
-- Состояние Runtime и кнопка остановки разделены. На компактной Главной видны сочетание и конфликт клавиш.
-- Остановить Runtime можно в боковой панели, приостановить сочетания — через значок в трее.
+- В Kando Style можно перетаскивать элементы из дока и удалять секторы через корзину.
+- В AutoHotPie Classic появились перестановка секторов и настройка геометрии и цветов меню.
+- Настройки, переводчик и жесты открываются внутри выбранного интерфейса.
+- При закрытии проекта Studio предлагает сохранить изменения в самом редакторе.
 
 Хранение данных:
 - Все настройки Studio хранятся портативно в папке Settings\ рядом со Studio.exe.
@@ -286,7 +281,7 @@ $releaseFeed = ([ordered]@{
     releasesUrl = "$RepoUrl/releases/tag/v$Version"
     installerUrl = "$RepoUrl/releases/download/v$Version/OrbinexisStudio-v$Version-Setup.exe"
     sha256 = $setupHash
-    notes = "Orbinexis Studio v$Version · Исправлен вылет расширенных параметров и скачки окна перевода, добавлены живой захват горячих клавиш переводчика и профиля, переработаны условия/правила/симуляция профилей и интерактивные примеры в Справке."
+    notes = "Orbinexis Studio v$Version · Обновлены Kando Style и AutoHotPie Classic. Диалоги и подтверждение сохранения открываются внутри Studio."
 }) | ConvertTo-Json -Depth 4
 [System.IO.File]::WriteAllText((Join-Path $releaseDir "latest-release.json"), $releaseFeed, $utf8NoBom)
 

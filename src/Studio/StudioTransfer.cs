@@ -54,13 +54,13 @@ public sealed partial class StudioWindow {
   string directory=Path.GetDirectoryName(document.FilePath);
   Command(buttons,"Экспортировать профиль…",()=>{
    var picker=new SaveFileDialog{Filter="Профиль AutoHotPie|*.ahpprofile.json",FileName="profile.ahpprofile.json"};
-   if(picker.ShowDialog(this)!=true)return;
+   if(StudioPathPicker.Pick(picker,this)!=true)return;
    WorkspaceDocument.WriteAtomic(picker.FileName,MenuPackage.ExportProfile(document.Settings,profiles.SelectedIndex,directory,MenuVisuals.AssetsRoot));
    status.Text="Профиль экспортирован: "+picker.FileName;StudioModalHost.Close(dialog,true);
   });
   Command(buttons,"Импортировать профиль…",()=>{
    var picker=new OpenFileDialog{Filter="Профиль AutoHotPie|*.ahpprofile.json"};
-   if(picker.ShowDialog(this)!=true)return;
+   if(StudioPathPicker.Pick(picker,this)!=true)return;
    EndTextEdit();MenuPackage.ImportProfile(document.Settings,picker.FileName,directory);
    Load(document,false);MarkDirty();status.Text="Профиль, его цепочки и иконки импортированы.";StudioModalHost.Close(dialog,true);
   });

@@ -3,8 +3,13 @@ using System.Net.Http;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Windows;
+using System.Windows.Automation;
+using System.Windows.Controls;
+using System.Windows.Threading;
 using Studio;
 
+string isolated=Directory.CreateTempSubdirectory("studio-v355-").FullName;
+Environment.SetEnvironmentVariable("ORBINEXIS_SETTINGS_ROOT",Path.Combine(isolated,"Settings"));
 int passed=0,failed=0;
 void Check(string name,Action test) {
  try {
@@ -362,10 +367,10 @@ Check("Stage6.Item34 Provider capability summary and error classification",()=>{
 
 // --- STAGE 7 TESTS ---
 Check("Stage7.Item11 Version sync and practical Help topics in HELP.md",()=>{
- Assert(StudioDistribution.CurrentVersion=="3.5.0","Expected CurrentVersion 3.5.0");
+ Assert(StudioDistribution.CurrentVersion=="3.5.5","Expected CurrentVersion 3.5.5");
  string helpPath=Path.GetFullPath(Path.Combine(AppContext.BaseDirectory,"..","..","..","..","..","docs","HELP.md"));
  string help=File.ReadAllText(helpPath);
- Assert(help.Contains("v3.5.0"),"HELP.md must reference v3.5.0");
+ Assert(help.Contains("v3.5.5"),"HELP.md must reference v3.5.5");
  Assert(help.Contains("Как остановить меню")&&help.Contains("Как распознать китайский")&&help.Contains("Как освободить место")&&help.Contains("Какой способ перевода быстрее"),"HELP.md missing required practical topics");
 });
 
@@ -499,11 +504,11 @@ Check("v3.4.0 3x3 trigger/selection modes, direct profile trigger, and legacy fa
  Assert(conflicts.Any(c=>c.Contains("клавиша вызова профиля")),"Duplicate profileTriggerKey across profiles must report a conflict");
 });
 
-Check("v3.5.0 Kando importer, screenArea condition, dynamic variables, Kando presets, and 3 interfaces",()=>{
+Check("v3.5.5 Kando importer, screenArea condition, dynamic variables, Kando presets, and 3 interfaces",()=>{
  // K1: KandoImporter shortcut conversion & full menu/submenu/condition import
  Assert(KandoImporter.ConvertShortcut("Control+Space")=="^space","Control+Space must normalize to ^space");
  Assert(KandoImporter.ConvertShortcut("Alt+Shift+Q")=="!+q","Alt+Shift+Q must normalize to !+q");
- string tmp=Path.Combine(Path.GetTempPath(),"orbinexis-v350-"+Guid.NewGuid().ToString("N"));
+ string tmp=Path.Combine(Path.GetTempPath(),"orbinexis-v355-"+Guid.NewGuid().ToString("N"));
  Directory.CreateDirectory(tmp);
  try {
   string kandoFile=Path.Combine(tmp,"menus.json");
@@ -559,27 +564,229 @@ Check("v3.5.0 Kando importer, screenArea condition, dynamic variables, Kando pre
    Assert(MenuAppearance.Color(resolved.Accent)&&MenuAppearance.Color(resolved.Background),$"Preset {pal} failed to resolve");
   }
 
-  // Stage 4 & 5: Switch all 3 interfaces + open 3D tutorial verifying studio.json stays byte-identical!
+  // Stage 4 & 5 + Impeccable Refactor: Strict interface isolation, real Runtime preview in Kando, and 3D Tutorial!
+  impKey["name"]="Браузер";
+  profs[1]["name"]="Работа";
+  int labelIndex=0;
+  foreach(var item in impKey["pieMenus"][0]["functions"].AsArray().Skip(1))item["label"]=new[]{"Поиск","Координаты","Вкладки"}[labelIndex++];
+  proj.Save();
   byte[] beforeBytes=File.ReadAllBytes(proj.FilePath);
+  string shotDir=Path.GetFullPath(Path.Combine("verification","alt-interfaces"));
+  Directory.CreateDirectory(shotDir);
   Exception uiEx=null;
   var th=new Thread(()=>{
    try {
-    Environment.SetEnvironmentVariable("ORBINEXIS_SETTINGS_ROOT",Path.Combine(tmp,"Settings"));
-    var win=new StudioWindow();
+    static void Pump(System.Windows.Threading.Dispatcher d,int ms=80) {
+     var frame=new System.Windows.Threading.DispatcherFrame();
+     var t=new System.Windows.Threading.DispatcherTimer(TimeSpan.FromMilliseconds(ms),System.Windows.Threading.DispatcherPriority.Background,(_,__)=>{frame.Continue=false;},d);
+     t.Start();
+     System.Windows.Threading.Dispatcher.PushFrame(frame);
+     t.Stop();
+    }
+    static void SaveShot(System.Windows.Window w,string file) {
+     w.UpdateLayout();Pump(w.Dispatcher,110);
+     int pw=Math.Max(1,(int)Math.Round(w.ActualWidth)),ph=Math.Max(1,(int)Math.Round(w.ActualHeight));
+     var rtb=new System.Windows.Media.Imaging.RenderTargetBitmap(pw,ph,96,96,System.Windows.Media.PixelFormats.Pbgra32);
+     rtb.Render(w);
+     var enc=new System.Windows.Media.Imaging.PngBitmapEncoder();
+     enc.Frames.Add(System.Windows.Media.Imaging.BitmapFrame.Create(rtb));
+     using var fs=File.Create(file);enc.Save(fs);
+    }
+    static IEnumerable<System.Windows.DependencyObject> WalkVisual(System.Windows.DependencyObject root) {
+     if(root==null)yield break;
+     yield return root;
+     int n=System.Windows.Media.VisualTreeHelper.GetChildrenCount(root);
+     for(int i=0;i<n;i++)foreach(var c in WalkVisual(System.Windows.Media.VisualTreeHelper.GetChild(root,i)))yield return c;
+    }
+
+
+    var win=new StudioWindow{WindowStyle=WindowStyle.None,ResizeMode=ResizeMode.NoResize,ShowInTaskbar=false,ShowActivated=false,Width=1280,Height=800,WindowStartupLocation=System.Windows.WindowStartupLocation.Manual,Left=40,Top=40};
     win.Show();
     typeof(StudioWindow).GetMethod("Load",System.Reflection.BindingFlags.Instance|System.Reflection.BindingFlags.NonPublic).Invoke(win,[proj,true]);
-    win.ApplyInterfaceMode("kando");
-    Assert(win.CurrentInterfaceMode=="kando","Failed to switch to Kando Style");
-    win.ApplyInterfaceMode("autohotpie");
-    Assert(win.CurrentInterfaceMode=="autohotpie","Failed to switch to AutoHotPie Classic");
-    win.ApplyInterfaceMode("orbinexis");
-    Assert(win.CurrentInterfaceMode=="orbinexis","Failed to return to Orbinexis Studio");
+    Pump(win.Dispatcher,90);
+
+    void Click(Button b)=>b.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
+    IEnumerable<T> Visible<T>(DependencyObject root) where T:FrameworkElement=>WalkVisual(root).OfType<T>().Where(v=>v.IsVisible);
+    Button Find(DependencyObject root,string title)=>Visible<Button>(root).First(b=>AutomationProperties.GetName(b)==title||b.Content as string==title);
+    void AfterOpen(Action inspect) {
+     win.Dispatcher.BeginInvoke(DispatcherPriority.ApplicationIdle,new Action(()=>{
+      try{Pump(win.Dispatcher,180);Assert(win.ModalHost.IsBlurred&&win.ModalHost.Depth==1,"Expected one blurred modal");inspect();}
+      catch(Exception error){uiEx=error;}
+      finally{if(win.ModalHost.Depth>0)win.ModalHost.CloseTop();}
+     }));
+    }
+    void Unchanged()=>Assert(File.ReadAllBytes(proj.FilePath).SequenceEqual(beforeBytes),"Interface switch wrote studio.json");
+    foreach(var (width,height) in new[]{(1280,800),(900,640),(680,460)}) {
+     win.Width=width;win.Height=height;
+     foreach(string mode in new[]{"kando","autohotpie"}) {
+      bool kando=mode=="kando";
+      win.ApplyInterfaceMode(mode);Pump(win.Dispatcher,140);Unchanged();
+      FrameworkElement shell=kando?Visible<KandoShellView>(win).Single():Visible<AutoHotPieShellView>(win).Single();
+      void Shot(string screen) {
+       Pump(win.Dispatcher,120);
+       Assert(win.CurrentInterfaceMode==mode&&shell.IsVisible,mode+" lost while showing "+screen);
+       Assert(Math.Round(win.ActualWidth)==width&&Math.Round(win.ActualHeight)==height,"Unexpected window size");
+       SaveShot(win,Path.Combine(shotDir,$"{mode}-{screen}-{width}x{height}.png"));
+      }
+      if(!kando){
+       Visible<ComboBox>(shell).Single(c=>AutomationProperties.GetName(c)=="Выбор профиля").SelectedIndex=1;
+       Pump(win.Dispatcher);Shot("profiles");
+       var advanced=Visible<Expander>(shell).First(c=>AutomationProperties.GetName(c)=="Дополнительные настройки профиля");
+       advanced.IsExpanded=true;Shot("advanced");advanced.IsExpanded=false;
+       Click(Find(shell,"Редактировать"));Pump(win.Dispatcher);
+      }
+      var preview=Visible<MenuTestPreview>(shell).Single();
+      Assert(preview.ActualWidth>160&&preview.ActualHeight>90&&Visible<Button>(preview).Any(b=>b.Tag is int),mode+" real preview missing");
+      Shot("editor");
+      if(kando&&width==1280) {
+       int visibleWindows=PresentationSource.CurrentSources.OfType<PresentationSource>().Count(s=>s.RootVisual is Window{IsVisible:true});
+       void CheckOverlay(string control,string title) {
+        AfterOpen(()=>{
+         Assert(win.ModalHost.TopTitle.Contains(title)&&win.CurrentInterfaceMode==mode,"Wrong dialog for "+control);
+         Assert(PresentationSource.CurrentSources.OfType<PresentationSource>().Count(s=>s.RootVisual is Window{IsVisible:true})==visibleWindows,"A separate window appeared");
+        });
+        Click(Find(shell,control));
+        if(uiEx!=null)throw uiEx;
+       }
+       CheckOverlay("Импорт Kando menus.json","Импорт");
+       CheckOverlay("Темы меню","Оформление");
+       CheckOverlay("Условия и профили приложений…","Профил");
+       Click(Find(shell,"Скрыть или показать панель коллекций"));Pump(win.Dispatcher,260);
+       double wide=preview.ActualWidth;
+       Click(Find(shell,"Скрыть или показать панель коллекций"));Pump(win.Dispatcher,260);
+       Assert(wide>preview.ActualWidth+180,"Sidebar did not collapse");
+       Click(Find(shell,"Режим живого теста Runtime"));
+       Assert(!preview.EditorSelectionMode,"Live preview did not start");
+       Click(Find(shell,"Режим редактирования на холсте Runtime"));
+       Click(Visible<Button>(preview).First(b=>b.Tag is 3));Pump(win.Dispatcher);
+       Click(Find(shell,"Открыть подменю"));Pump(win.Dispatcher);
+       Assert(Visible<TextBlock>(shell).Any(t=>t.Text.Contains("Браузер  ›  Вкладки")),"Missing submenu breadcrumb");
+       Click(Find(shell,"Назад к родительскому меню"));Pump(win.Dispatcher);
+       Assert(Visible<Button>(preview).Count(b=>b.Tag is int)==3,"Parent not restored");
+       Click(Visible<Button>(preview).First(b=>b.Tag is 1));Pump(win.Dispatcher);
+       CheckOverlay("Выбрать иконку сектора","Библиотека");
+       Unchanged();
+      }
+      if(kando){
+       Click(Visible<Button>(preview).First(b=>b.Tag is 1));
+       Shot("sector");
+       Click(Find(shell,"Свойства меню"));
+      } else {
+       var tabs=Visible<TabControl>(shell).Single();
+       Assert(tabs.Items.Count==3,"Expected three Classic tabs");
+       tabs.SelectedIndex=1;Shot("appearance");
+       tabs.SelectedIndex=2;Shot("launch");
+       tabs.SelectedIndex=0;
+      }
+      AfterOpen(()=>{
+       Assert(Visible<MenuTestPreview>(win.ModalHost.TopCard).Any(v=>v.ActualHeight>80),"No modal preview");
+       Shot("test");
+      });
+      Click(Find(shell,kando?"Окно теста":"Тест меню"));
+      if(uiEx!=null)throw uiEx;
+      if(width==1280) {
+       win.GuardStartup(["--settings"]);Pump(win.Dispatcher);
+       shell=kando?Visible<KandoShellView>(win).Single():Visible<AutoHotPieShellView>(win).Single();
+       Assert(win.CurrentInterfaceMode==mode&&Visible<TabControl>(shell).Any(),"Startup settings changed mode");
+       win.GuardStartup(["--gestures"]);Pump(win.Dispatcher);
+       shell=kando?Visible<KandoShellView>(win).Single():Visible<AutoHotPieShellView>(win).Single();
+       Assert(win.CurrentInterfaceMode==mode&&Visible<TextBlock>(shell).Any(t=>t.Text=="Макросы"),"Startup gestures changed mode");
+       win.GuardStartup(["--translator-settings"]);Pump(win.Dispatcher);
+       shell=kando?Visible<KandoShellView>(win).Single():Visible<AutoHotPieShellView>(win).Single();
+       Assert(win.CurrentInterfaceMode==mode&&Visible<CheckBox>(shell).Any(c=>AutomationProperties.GetName(c)=="Включить переводчик"),"Startup translator changed mode");
+      }
+      win.HandleForwardedActivation(["--translator-settings"]);Pump(win.Dispatcher);
+      Assert(Visible<CheckBox>(shell).Any(c=>AutomationProperties.GetName(c)=="Включить переводчик"),"Missing translator power");
+      Shot("translator");
+      win.HandleForwardedActivation(["--settings"]);Pump(win.Dispatcher);
+      Assert(Visible<TabControl>(shell).Any(),"Missing settings tabs");
+      Shot("settings");
+      win.HandleForwardedActivation(["--gestures"]);Pump(win.Dispatcher);
+      Assert(win.CurrentInterfaceMode==mode&&Visible<TextBlock>(shell).Any(t=>t.Text=="Макросы"),"Missing gestures");
+      win.InvokeOpenTranslatorFromAlt();win.InvokeOpenSettingsFromAlt();Pump(win.Dispatcher);
+      Assert(win.CurrentInterfaceMode==mode&&shell.IsVisible,"Direct command left active shell");
+      if(kando)((KandoShellView)shell).OpenEditor();else ((AutoHotPieShellView)shell).OpenEditor();
+      Pump(win.Dispatcher);
+      if(!kando&&width==1280)Assert(Visible<ComboBox>(shell).Any(c=>AutomationProperties.GetName(c)=="Выбор профиля"),"Profile screen did not return");
+      else Assert(Visible<MenuTestPreview>(shell).Any(),"Editor did not return");
+      Unchanged();
+     }
+     win.ApplyInterfaceMode("orbinexis");Pump(win.Dispatcher);
+     Assert(win.CurrentInterfaceMode=="orbinexis","Failed to return to Orbinexis Studio");Unchanged();
+    }
+    win.Width=1280;win.Height=800;
+    win.ApplyInterfaceMode("kando");Pump(win.Dispatcher);
+    var editor=Visible<KandoShellView>(win).Single();
+    Click(Find(editor,"Добавить: Подменю"));Pump(win.Dispatcher);
+    Assert(impKey["pieMenus"].AsArray().Count==3,"Missing submenu");
+    SettingsDocument.Parse(proj.Envelope.ToJsonString());
+    Click(Find(editor,"Отменить · Ctrl+Z"));Pump(win.Dispatcher);
+    Assert(!win.IsDirty,"Undo add did not restore project");
+    impKey=proj.Settings["appProfiles"][1]["pieKeys"][0].AsObject();
+    var nameBox=Visible<TextBox>(Visible<KandoShellView>(win).Single()).First(b=>AutomationProperties.GetName(b)=="Название меню");
+    nameBox.Text="Черновик";
+    win.ApplyInterfaceMode("autohotpie");win.ApplyInterfaceMode("orbinexis");Pump(win.Dispatcher);
+    Assert(win.IsDirty,"Draft lost");
+    AfterOpen(()=>{
+     SaveShot(win,Path.Combine(shotDir,"unsaved-1280x800.png"));
+     Click(Find(win.ModalHost.TopCard,"Отмена"));
+    });
+    win.Close();
+    if(uiEx!=null)throw uiEx;
+    Assert(win.IsVisible&&win.IsDirty&&impKey["name"]?.ToString()=="Черновик","Cancel must keep the draft");Unchanged();
+    win.InvokeUndoRedo(false);
+    Assert(!win.IsDirty,"Undo draft must return to clean state");
+
+    // 4. 3D Tutorial in blurred modal: capture Slide 1, Slide 6 (Selection modes), Slide 9 (3 Interfaces), and compact 900x640
     win.Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.ApplicationIdle,new Action(()=>{
      Assert(win.ModalHost.IsBlurred&&win.ModalHost.TopCard!=null,"3D tutorial must open inside blurred StudioModalHost");
+     SaveShot(win,Path.Combine(shotDir,"tutorial-slide0-1280.png"));
+     var nextBtn=WalkVisual(win.ModalHost.TopCard).OfType<System.Windows.Controls.Button>().FirstOrDefault(b=>System.Windows.Automation.AutomationProperties.GetName(b)=="Следующий слайд");
+     Assert(nextBtn!=null,"Tutorial Next button must exist");
+     for(int step=0;step<5;step++){nextBtn.RaiseEvent(new System.Windows.RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));Pump(win.Dispatcher,40);}
+     SaveShot(win,Path.Combine(shotDir,"tutorial-slide5-1280.png"));
+     for(int step=0;step<3;step++){nextBtn.RaiseEvent(new System.Windows.RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));Pump(win.Dispatcher,40);}
+     SaveShot(win,Path.Combine(shotDir,"tutorial-slide8-1280.png"));
+     win.Width=900;win.Height=640;win.UpdateLayout();Pump(win.Dispatcher,120);
+     SaveShot(win,Path.Combine(shotDir,"tutorial-compact-900.png"));
      win.ModalHost.CloseTop(true);
     }));
     win.InvokeOpenTutorial();
+    win.ApplyInterfaceMode("autohotpie");Pump(win.Dispatcher);
+    var classic=Visible<AutoHotPieShellView>(win).Single();
+    Visible<ComboBox>(classic).Single(c=>AutomationProperties.GetName(c)=="Выбор профиля").SelectedIndex=1;Pump(win.Dispatcher);
+    Click(Find(classic,"Редактировать"));Pump(win.Dispatcher);
+    Click(Find(classic,"Вниз"));Pump(win.Dispatcher);
+    var editKey=win.ActiveDocument.Settings["appProfiles"][1]["pieKeys"][0];
+    Assert(editKey["pieMenus"][0]["functions"][2]["label"].ToString()=="Поиск","Move lost the sector");
+    var classicTabs=Visible<TabControl>(classic).Single();
+    classicTabs.SelectedIndex=1;Pump(win.Dispatcher);
+    Visible<Slider>(classic).First(s=>AutomationProperties.GetName(s)=="Толщина кольца").Value=13;
+    Visible<TextBox>(classic).First(b=>AutomationProperties.GetName(b)=="Цвет: Фон").Text="#253038";
+    var editedMenu=editKey["pieMenus"][0].AsObject();
+    Assert(editedMenu["thickness"].GetValue<int>()==13&&MenuAppearance.Resolve(win.ActiveDocument.Settings,editedMenu).Background=="#253038","Appearance not reflected");
+    classicTabs.SelectedIndex=2;Pump(win.Dispatcher);
+    Visible<ComboBox>(classic).Single(b=>AutomationProperties.GetName(b)=="Выбор опций").SelectedValue="hoverFurther";
+    Assert(editKey["activationMode"]["submenuMode"].GetValue<int>()==4,"Legacy submenu mode out of sync");
+    SettingsDocument.Parse(win.ActiveDocument.Envelope.ToJsonString());
+    var activeKey=win.ActiveDocument.Settings["appProfiles"][1]["pieKeys"][0];
+    activeKey["name"]="Проверка отмены";win.InvokeMarkDirty();
+    AfterOpen(()=>{SaveShot(win,Path.Combine(shotDir,"unsaved-900x640.png"));Click(Find(win.ModalHost.TopCard,"Не сохранять"));});
     win.Close();
+    if(uiEx!=null)throw uiEx;
+    Assert(!win.IsVisible,"Discard did not close the window");Unchanged();
+    var saved=WorkspaceDocument.Open(proj.FilePath);
+    var separate=Path.Combine(tmp,"save-test");Directory.CreateDirectory(separate);
+    var saveFile=Path.Combine(separate,"studio.json");File.Copy(saved.FilePath,saveFile);
+    win=new StudioWindow{ShowInTaskbar=false,ShowActivated=false};
+    win.Show();
+    typeof(StudioWindow).GetMethod("Load",System.Reflection.BindingFlags.Instance|System.Reflection.BindingFlags.NonPublic).Invoke(win,[WorkspaceDocument.Open(saveFile),true]);
+    win.ApplyInterfaceMode("kando");Pump(win.Dispatcher);
+    win.ActiveDocument.Settings["appProfiles"][1]["pieKeys"][0]["name"]="Сохранено";win.InvokeMarkDirty();
+    AfterOpen(()=>Click(Find(win.ModalHost.TopCard,"Сохранить")));
+    win.Close();
+    if(uiEx!=null)throw uiEx;
+    Assert(!win.IsVisible&&WorkspaceDocument.Open(saveFile).Settings["appProfiles"][1]["pieKeys"][0]["name"]?.ToString()=="Сохранено","Save on close failed");
    } catch(Exception ex){uiEx=ex;}
   });
   th.SetApartmentState(ApartmentState.STA);
@@ -591,5 +798,6 @@ Check("v3.5.0 Kando importer, screenArea condition, dynamic variables, Kando pre
  }
 });
 
+Directory.Delete(isolated,true);
 Console.WriteLine($"\nStudioV337 total: {passed} passed, {failed} failed.");
 return failed==0?0:1;

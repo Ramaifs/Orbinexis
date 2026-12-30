@@ -285,7 +285,7 @@ internal static class OcrPackages {
    try{
     var pre=CheckPreflight(codes);
     if(!pre.DiskSpaceOk){status.Text=pre.Summary;return;}
-    if((!Engine||codes.Length>1)&&MessageBox.Show(
+    if((!Engine||codes.Length>1)&&StudioModalHost.Notify(
       $"Языков для загрузки · {codes.Length}\nТрафик ≈ {pre.DownloadTrafficBytes/1048576d:F1} МиБ. Свободное место с запасом ≈ {pre.RequiredDiskBytes/1048576d:F0} МиБ.\n"+
       (pre.PythonReady?"":"Дополнительно будет установлен Python 3.12 (около 26 МиБ).\n")+"Начать загрузку?",
       "Языки для изображений",MessageBoxButton.YesNo,MessageBoxImage.Question,MessageBoxResult.No)!=MessageBoxResult.Yes)return;
@@ -361,7 +361,7 @@ internal static class OcrPackages {
    var existing=files.Where(File.Exists).ToArray();
    if(existing.Length==0){state.Text="Нет файлов для удаления.";return;}
    double size=existing.Sum(f=>new FileInfo(f).Length)/1048576d;
-   if(MessageBox.Show($"{title} · {existing.Length} файлов · {size:F2} МиБ. Удалить?","Хранилище переводчика",MessageBoxButton.YesNo,MessageBoxImage.Question,MessageBoxResult.No)!=MessageBoxResult.Yes)return;
+   if(StudioModalHost.Notify($"{title} · {existing.Length} файлов · {size:F2} МиБ. Удалить?","Хранилище переводчика",MessageBoxButton.YesNo,MessageBoxImage.Question,MessageBoxResult.No)!=MessageBoxResult.Yes)return;
    foreach(string file in existing)File.Delete(file);
    Refresh();state.Text=$"Удалено файлов · {existing.Length}. Освобождено {size:F2} МиБ.";
   }
@@ -370,7 +370,7 @@ internal static class OcrPackages {
    var s=GetStorageBreakdown();
    if(!Directory.Exists(Root)){state.Text="Локальный OCR не установлен.";return;}
    double totalMiB=(s.EngineBytes+s.ModelsBytes)/1048576d;
-   if(MessageBox.Show($"Удалить весь локальный OCR (библиотеки Python/RapidOCR и {s.InstalledModelCount} языковых моделей, всего {totalMiB:F1} МиБ)?\n\nСловарь, OPUS, PaddleOCR и настройки переводчика останутся нетронутыми. При необходимости OCR можно установить снова.","Удаление локального OCR",MessageBoxButton.YesNo,MessageBoxImage.Warning,MessageBoxResult.No)!=MessageBoxResult.Yes)return;
+   if(StudioModalHost.Notify($"Удалить весь локальный OCR (библиотеки Python/RapidOCR и {s.InstalledModelCount} языковых моделей, всего {totalMiB:F1} МиБ)?\n\nСловарь, OPUS, PaddleOCR и настройки переводчика останутся нетронутыми. При необходимости OCR можно установить снова.","Удаление локального OCR",MessageBoxButton.YesNo,MessageBoxImage.Warning,MessageBoxResult.No)!=MessageBoxResult.Yes)return;
    var (removed,freed)=RemoveAllLocalOcr();
    Refresh();
    state.Text=$"Локальный OCR удалён ({removed} файлов, освобождено {freed/1048576d:F1} МиБ). Словарь и остальные модули сохранены.";

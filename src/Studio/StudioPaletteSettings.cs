@@ -146,12 +146,12 @@ public sealed partial class StudioWindow {
  }
  void ImportStudioPalette() {
   var dialog=new OpenFileDialog{Title="Импорт палитры Studio",Filter="Палитра Studio (*.json)|*.json"};
-  if(dialog.ShowDialog(this)!=true)return;
+  if(StudioPathPicker.Pick(dialog,this)!=true)return;
   ApplyStudioPalette(StudioPalette.Parse(JsonNode.Parse(File.ReadAllText(dialog.FileName))));
  }
  void ExportStudioPalette() {
   var dialog=new SaveFileDialog{Title="Экспорт палитры Studio",Filter="Палитра Studio (*.json)|*.json",FileName="studio-palette.json"};
-  if(dialog.ShowDialog(this)!=true)return;
+  if(StudioPathPicker.Pick(dialog,this)!=true)return;
   WorkspaceDocument.WriteAtomic(dialog.FileName,StudioTheme.Palette.ToJson());
   status.Text="Палитра Studio экспортирована.";
  }
